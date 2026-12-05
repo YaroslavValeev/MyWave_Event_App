@@ -36,8 +36,9 @@ class ParticipantOut(BaseModel):
     region: str | None = None
     city: str | None = None
     federation: str | None = None
-    # Public bool only — never expose medical_cert_url here.
-    has_medical_cert: bool = False
+    # Tri-state: true / false / null(unknown). Never expose medical_cert_url.
+    # null must not be treated as "no certificate" by clients.
+    has_medical_cert: bool | None = None
     status: str
     created_at: datetime
 

@@ -170,7 +170,7 @@ export type ParticipantOut = {
   region: string | null;
   city: string | null;
   federation: string | null;
-  has_medical_cert?: boolean;
+  has_medical_cert?: boolean | null;
   status: string;
 };
 

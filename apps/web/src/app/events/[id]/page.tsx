@@ -87,6 +87,7 @@ import {
   PROTOCOL_KIND_LABELS,
   labelOf,
 } from "@/lib/labels";
+import { medicalStatus, medicalSummary } from "@/lib/medical-status";
 import { isBroadcastRole, isJudgeRole, isStaffRole } from "@/lib/roles";
 import {
   listScoreDrafts,
@@ -350,10 +351,7 @@ export default function EventDetailPage() {
     });
   }, [filter, participants]);
 
-  const medicalStats = useMemo(() => {
-    const withMed = participants.filter((p) => p.has_medical_cert).length;
-    return { withMed, total: participants.length };
-  }, [participants]);
+  const medicalStats = useMemo(() => medicalSummary(participants), [participants]);
 
   const catById = useMemo(() => {
     const map = new Map<number, CategoryOut>();
@@ -2040,10 +2038,7 @@ export default function EventDetailPage() {
             {tab === "participants" ? (
               <>
                 <h2 className={styles.itemTitle}>Участники ({filtered.length})</h2>
-                <p className={styles.muted}>
-                  Медсправка: {medicalStats.withMed} из {medicalStats.total} (без ссылок в публичном
-                  списке).
-                </p>
+                <p className={styles.muted}>{medicalStats}</p>
                 <label className={styles.muted}>
                   Поиск{" "}
                   <input
@@ -2056,12 +2051,25 @@ export default function EventDetailPage() {
                 <ul className={styles.list}>
                   {filtered.map((p) => {
                     const cat = p.category_id ? catById.get(p.category_id) : null;
+                    const medical = medicalStatus(p.has_medical_cert);
                     return (
                       <li key={p.id} className={styles.item}>
                         <div className={styles.itemHead}>
                           <strong>{p.full_name}</strong>
-                          <span className={p.has_medical_cert ? styles.medOk : styles.medMiss}>
-                            {p.has_medical_cert ? "Справка есть" : "Справки нет"}
+                          <span
+                            className={
+                              medical === "present"
+                                ? styles.medOk
+                                : medical === "absent"
+                                  ? styles.medMiss
+                                  : styles.muted
+                            }
+                          >
+                            {medical === "present"
+                              ? "Справка есть"
+                              : medical === "absent"
+                                ? "Справки нет"
+                                : "Сведения недоступны"}
                           </span>
                         </div>
                         {p.name_latin ? (
