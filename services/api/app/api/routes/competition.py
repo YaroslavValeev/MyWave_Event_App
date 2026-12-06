@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.api.deps import AppSettings, CurrentUser, DbSession, OptionalUser
 from app.api.errors import raise_api_error
+from app.domain.medical_visibility import may_view_event_medical, project_medical_flag
 from app.schemas.competition import (
     ApplicationCreate,
     ApplicationDecision,
@@ -209,11 +210,15 @@ def participants(
     if user_ids:
         for row in db.scalars(select(UserModel).where(UserModel.id.in_(user_ids))).all():
             athlete_map[row.id] = row.athlete_id
+    medical_allowed = may_view_event_medical(user)
     for item in items:
         out = ParticipantOut.model_validate(item)
         out.full_name = public_participant_name(db, item, user)
         if item.user_id:
             out.athlete_id = athlete_map.get(item.user_id)
+        out.has_medical_cert = project_medical_flag(
+            item.has_medical_cert, allowed=medical_allowed
+        )
         masked.append(out)
     return ParticipantListResponse(items=masked, total=len(masked))
 
