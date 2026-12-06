@@ -1,0 +1,26 @@
+{
+  "slug": "m02-moscow-2027-06-syn",
+  "title": "Чемпионат и Первенство Москвы 2027 (синтетика)",
+  "description": "Учебный профиль M02. Без персональных данных. Не для production.",
+  "city": "Москва",
+  "venue": "площадка не подтверждена",
+  "starts_at": "2027-06-26T09:00:00+03:00",
+  "ends_at": "2027-06-27T20:00:00+03:00",
+  "status": "draft",
+  "rules_profile": {
+    "governing_body": "FVLS",
+    "sanction_body": "IWWF",
+    "discipline_codes": ["wakeboard_boat", "wakesurf_boat", "wakeskim"],
+    "scoring_mode": "photo_protocol"
+  },
+  "expected_rules_packs": {
+    "wakeboard_boat": "IWWF_BOAT_EIC_2025",
+    "wakesurf_boat": "WSWS_WAKESURF_DRIVE",
+    "wakeskim": "MANUAL_PLACE_v1"
+  },
+  "notes": [
+    "Один scoring_mode на событие в текущей модели API — photo_protocol.",
+    "Пакет wakeskim остаётся MANUAL_PLACE_v1.",
+    "Медполя и production не входят в этот профиль."
+  ]
+}
