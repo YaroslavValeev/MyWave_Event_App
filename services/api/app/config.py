@@ -66,6 +66,16 @@ class Settings(BaseSettings):
     enable_audit_log: bool = Field(default=True, alias="ENABLE_AUDIT_LOG")
     enable_event_report_llm: bool = Field(default=True, alias="ENABLE_EVENT_REPORT_LLM")
     enable_event_report_stt: bool = Field(default=False, alias="ENABLE_EVENT_REPORT_STT")
+    # FVLS Contract / Media / Profile / Finance adapters (ADR-0018). Default off.
+    enable_fvls_contracts: bool = Field(default=False, alias="ENABLE_FVLS_CONTRACTS")
+    enable_fvls_media: bool = Field(default=False, alias="ENABLE_FVLS_MEDIA")
+    enable_fvls_profile: bool = Field(default=False, alias="ENABLE_FVLS_PROFILE")
+    enable_fvls_finance: bool = Field(default=False, alias="ENABLE_FVLS_FINANCE")
+    fvls_contracts_base_url: str | None = Field(default=None, alias="FVLS_CONTRACTS_BASE_URL")
+    fvls_contracts_client_id: str | None = Field(default=None, alias="FVLS_CONTRACTS_CLIENT_ID")
+    fvls_contracts_client_secret: str | None = Field(
+        default=None, alias="FVLS_CONTRACTS_CLIENT_SECRET"
+    )
     openai_api_key: str | None = Field(default=None, alias="OPENAI_API_KEY")
     openai_model: str = Field(default="gpt-4o-mini", alias="OPENAI_MODEL")
     # OpenAI-compatible base, e.g. https://api.openai.com/v1 or a regional proxy / OpenRouter.
@@ -104,7 +114,15 @@ class Settings(BaseSettings):
     def parse_cors_origins(cls, value: object) -> list[str]:
         return _split_cors(value)
 
-    @field_validator("redis_url", "openai_api_key", "data_dir_override", mode="before")
+    @field_validator(
+        "redis_url",
+        "openai_api_key",
+        "data_dir_override",
+        "fvls_contracts_base_url",
+        "fvls_contracts_client_id",
+        "fvls_contracts_client_secret",
+        mode="before",
+    )
     @classmethod
     def empty_optional_to_none(cls, value: object) -> object:
         if value == "":

@@ -77,12 +77,33 @@ def create_event(
         ends_at=data.ends_at,
         status=data.status.value,
     )
+    from app.services.external_ref_service import (
+        SYSTEM_FVLS_CALENDAR,
+        ENTITY_EVENT,
+        apply_venue_id,
+        upsert_external_ref,
+    )
+
+    apply_venue_id(event, data.venue_id)
+    if data.calendar_event_id and data.calendar_event_id.strip():
+        event.calendar_event_id = data.calendar_event_id.strip()
+
     db.add(event)
     try:
         db.flush()
     except IntegrityError as exc:
         db.rollback()
         raise EventServiceError("slug_taken", f"Event slug already exists: {data.slug}", 409) from exc
+
+    if event.calendar_event_id:
+        upsert_external_ref(
+            db,
+            system=SYSTEM_FVLS_CALENDAR,
+            external_id=event.calendar_event_id,
+            entity_type=ENTITY_EVENT,
+            entity_id=event.id,
+            label="FVLS Digital Calendar",
+        )
 
     if data.rules_profile is not None:
         from app.services.rules_profile_service import create_rules_profile

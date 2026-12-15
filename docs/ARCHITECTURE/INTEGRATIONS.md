@@ -18,12 +18,17 @@
 | MAX | 4 | Adapter ↔ API | Feature flag off |
 | Analytics sink | 2+ | API/Web → sink | События описаны; sink TBD |
 | Object storage (S3/local) | 2 | Artifacts | TBD |
+| FVLS Contract System | 2 (adapter) | Champ ↔ Contracts | ADR-0018; план `docs/PRODUCT/FVLS_CONTRACT_INTEGRATION.md`; flag `ENABLE_FVLS_CONTRACTS` |
+| FVLS Digital Calendar | 2 (external SoT) | Calendar ↔ Event refs | только `ExternalRef`; не ядро Champ |
+| FVLS Media Center | 2+ | rights rights / permits | после Contract bindings |
+| Sports profile / Finance | 2+ | outbound confirmed artifacts | только published/confirmed |
 
 ## 3. Feature flags (.env)
 
 ```text
 ENABLE_TELEGRAM_ADAPTER=0
 ENABLE_MAX_ADAPTER=0
+ENABLE_FVLS_CONTRACTS=0
 ENABLE_AUDIT_LOG=1
 ```
 
@@ -42,3 +47,5 @@ ENABLE_AUDIT_LOG=1
 
 - Не делать Telegram primary UX Stage 1.
 - Не синхронизировать Event SoT в сайт двусторонне без отдельного ADR.
+- Не дублировать полный Contract System внутри Champ App (только refs + eligibility).
+- Не блокировать спортивный допуск из‑за отсутствия рекламного/медиа commercial consent (ADR-0018).

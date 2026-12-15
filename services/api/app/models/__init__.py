@@ -8,6 +8,7 @@ from app.models.document import Document
 from app.models.event import Event, EventStatus
 from app.models.event_report import EventReport
 from app.models.event_rules import EventRulesProfile
+from app.models.external_ref import ExternalRef
 from app.models.protocol_capture import ProtocolCapture
 from app.models.publication import Publication, PublicationMedia
 from app.models.protocol_revision import OfficialProtocolRevision
@@ -48,4 +49,5 @@ __all__ = [
     "Publication",
     "PublicationMedia",
     "OfficialProtocolRevision",
+    "ExternalRef",
 ]

@@ -17,6 +17,8 @@ class EventCreate(BaseModel):
     city: str | None = Field(default=None, max_length=128)
     location: str | None = Field(default=None, max_length=255)
     venue: str | None = Field(default=None, max_length=255)
+    venue_id: str | None = Field(default=None, max_length=128)
+    calendar_event_id: str | None = Field(default=None, max_length=255)
     disciplines: str | None = None
     starts_at: datetime | None = None
     ends_at: datetime | None = None
@@ -38,6 +40,8 @@ class EventRead(BaseModel):
     city: str | None = None
     location: str | None = None
     venue: str | None = None
+    venue_id: str | None = None
+    calendar_event_id: str | None = None
     disciplines: str | None = None
     starts_at: datetime | None
     ends_at: datetime | None

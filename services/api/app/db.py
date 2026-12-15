@@ -89,6 +89,25 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                 )
             )
 
+        event_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(events)")).fetchall()
+        }
+        if event_cols:
+            if "venue_id" not in event_cols:
+                conn.execute(text("ALTER TABLE events ADD COLUMN venue_id VARCHAR(128)"))
+                conn.execute(
+                    text("CREATE INDEX IF NOT EXISTS ix_events_venue_id ON events (venue_id)")
+                )
+            if "calendar_event_id" not in event_cols:
+                conn.execute(text("ALTER TABLE events ADD COLUMN calendar_event_id VARCHAR(255)"))
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_events_calendar_event_id "
+                        "ON events (calendar_event_id)"
+                    )
+                )
+
 
 def get_engine():
     if _engine is None:
