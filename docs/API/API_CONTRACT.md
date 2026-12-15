@@ -43,10 +43,12 @@
 | Method | Path | Auth | Описание |
 |--------|------|------|----------|
 | GET | `/api/v1/events` | optional | список; без токена — только published / registration_open / live / completed |
-| POST | `/api/v1/events` | Bearer organizer+ | создать (optional `rules_profile`: governing_body, sanction_body, discipline_codes[], scoring_mode) |
+| POST | `/api/v1/events` | Bearer organizer+ | создать (optional `rules_profile`, `venue_id`, `calendar_event_id`) |
 | GET | `/api/v1/events/{id}` | optional | получить (гости — только публичные статусы) |
 | PATCH | `/api/v1/events/{id}` | Bearer organizer+ | обновить |
 | GET | `/api/v1/events/{id}/detail` | optional | сводка + counts |
+| GET | `/api/v1/events/{id}/external-refs` | optional | внешние связи (календарь и др.) |
+| PUT | `/api/v1/events/{id}/calendar-link` | Bearer organizer+ | привязать `calendar_event_id` + ExternalRef |
 
 ## Competition
 
@@ -86,6 +88,8 @@
 | Method | Path | Auth | Описание |
 |--------|------|------|----------|
 | GET | `/api/v1/rules/catalog` | no | governing bodies, disciplines, rules packs, scoring modes |
+| GET | `/api/v1/rules/venues` | no | операционный каталог Venue ID (фаза A) |
+| GET | `/api/v1/rules/legal-basis-codes` | no | каталог `legal_basis_code` v0.1 (eligibility) |
 | GET | `/api/v1/events/{id}/rules-profile` | Bearer | профиль правил (null если не задан) |
 | PUT | `/api/v1/events/{id}/rules-profile` | Bearer organizer+ | создать/обновить профиль |
 | GET | `/api/v1/events/{id}/protocol-captures` | Bearer | список фото/PDF протоколов (`?heat_id=`) |

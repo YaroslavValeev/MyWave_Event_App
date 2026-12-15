@@ -7,6 +7,16 @@
 
 Публичные id в runtime — **integer autoincrement**, не UUID. UUID остаётся целевым для внешних интеграций (TD-01). Ниже — логическая модель; колонки кода см. SQLAlchemy models.
 
+### ExternalRef + Event venue/calendar (фаза A, 2026-11-07, ADR-0018)
+
+| Сущность / поле | Описание |
+|-----------------|----------|
+| `external_refs` | `system`, `external_id`, `entity_type`, `entity_id`, `label` — связь Champ ↔ FVLS calendar/contracts/… |
+| `events.venue_id` | стабильный код площадки (`venues_catalog`) |
+| `events.calendar_event_id` | denormalized ID слота в FVLS Digital Calendar |
+
+Каталоги: `GET /api/v1/rules/venues`, `GET /api/v1/rules/legal-basis-codes`. Discipline codes — уже в `rules_catalog`.
+
 ### ConsentRecord (добавлено 2026-08-24)
 
 | Поле | Тип | Обяз. | Описание |

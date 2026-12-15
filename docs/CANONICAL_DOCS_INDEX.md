@@ -27,6 +27,8 @@
 | Guidance ADR | `docs/ARCHITECTURE/decisions/ADR-0015-journey-guidance.md` | ролевые подсказки | UX |
 | Scoreboard ADR | `docs/ARCHITECTURE/decisions/ADR-0016-live-scoreboard.md` | SSE табло | live |
 | Protocol revisions ADR | `docs/ARCHITECTURE/decisions/ADR-0017-protocol-revisions.md` | снимки протоколов | docs |
+| FVLS Contracts ADR | `docs/ARCHITECTURE/decisions/ADR-0018-fvls-contract-system-adapter.md` | договорной адаптер | интеграции |
+| FVLS Contract plan | `docs/PRODUCT/FVLS_CONTRACT_INTEGRATION.md` | 12 задач + dry-run | Contract System |
 | Android build | `docs/OPERATIONS/ANDROID_BUILD.md` | Capacitor / APK blockers | mobile |
 | Playwright E2E | `e2e/README.md` | SC01–SC10 | QA |
 | API | `docs/API/API_CONTRACT.md` | контракт | endpoint |
@@ -34,6 +36,7 @@
 | Security | `docs/SECURITY/SECURITY.md` | безопасность | auth/uploads |
 | Privacy | `docs/SECURITY/PRIVACY_AND_CONSENT.md` | согласия | consent |
 | Legal texts | `docs/LEGAL/` | рабочие тексты документов | смена версии consent |
+| Legal basis codes | `docs/LEGAL/legal_basis_codes_v0.1.md` | основания допуска/отказа | eligibility |
 | Threat model | `docs/SECURITY/THREAT_MODEL.md` | угрозы | новые поверхности |
 | Runbook | `docs/OPERATIONS/RUNBOOK.md` | запуск | ops |
 | **How to use** | `docs/OPERATIONS/HOW_TO_USE.md` | состав + сценарии UI | первый вход владельца |

@@ -30,6 +30,10 @@ class Event(Base):
     city: Mapped[str | None] = mapped_column(String(128), nullable=True)
     location: Mapped[str | None] = mapped_column(String(255), nullable=True)
     venue: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Stable operational venue code (venues_catalog); display remains in `venue`.
+    venue_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    # Denormalized FVLS calendar link; also mirrored in external_refs when set.
+    calendar_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     disciplines: Mapped[str | None] = mapped_column(Text, nullable=True)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
