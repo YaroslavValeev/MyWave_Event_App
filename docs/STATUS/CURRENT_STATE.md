@@ -1,6 +1,6 @@
 # CURRENT_STATE
 
-Дата: 2026-11-07
+Дата: 2026-12-17
 Версия продукта: **0.5.19** (SCORE-13C offline judge drafts + version/409; PDF/DOCX 0.5.18; APK BLOCKED)
 Путь до DoD v1 (аудит): ~**80%** — остаток почти целиком **пилот на площадке**, не «дыры» ядра Stage 1.
 План дожима: [NEXT_HARDENING_PLAN.md](../OPERATIONS/NEXT_HARDENING_PLAN.md).
@@ -26,9 +26,9 @@
 - **Guidance / Scoreboard / Protocol revisions 0.5.17:** ролевые подсказки; табло + SSE; immutable protocol revisions; workflow Mermaid A–I.
 - **Protocol PDF/DOCX 0.5.18:** native export (reportlab/python-docx) для live и утверждённых ревизий.
 - **JudgeScore offline/idempotency 0.5.19:** version lock, Idempotency-Key, local score queue, DNS/DNF на табло.
-- **Field Ops UX v3 (PR1, draft):** фазы навигации события + кликабельный checklist (`PreparationActionList`) + светлые `fieldControl`; spec/прототип в `docs/PRODUCT/field-ops-v3/`. Без смены API/SoT.
+- **Field Ops UX v3 (PR1, merged):** фазы навигации + `PreparationActionList` + `fieldControl`; spec в `docs/PRODUCT/field-ops-v3/`.
 - **E2E 0.5.18+:** Playwright API SC01–SC09 **PASS**; SC10 Xiaomi — manual/NOT RUN; UI smoke — при поднятом web.
-- **FVLS Contract System:** ADR-0018; §10a **утверждено owner 2026-11-07**. Фаза A в коде: `ExternalRef`, `Event.venue_id` / `calendar_event_id`, каталоги venues + `legal_basis_code` v0.1. Адаптер Contract HTTP — flag off. Медиа-consent ≠ отказ в спортивном допуске.
+- **FVLS Contract System:** ADR-0018; §10a утверждено. Фазы **A–E в API** + pytest dry-run F: ExternalRef, contract-pack stub, EligibilityGate, guardian, delegation, media permits, outbox stubs, cancel-cascade. HTTP Contract/Media/Finance — flags off (stub). Медиа-consent ≠ отказ в спортивном допуске.
 
 ## Частично / нет
 
@@ -47,8 +47,8 @@
 - Native iOS/Android APK — **нет** (PWA / ADR-0014)
 - Полевой dry-run судья+организатор на площадке — **не выполнен** (главный блокер DoD v1)
 - Проверка на Xiaomi 14 — **не выполнена** (чек-лист готов)
-- FVLS Contract HTTP adapter / guardian / EligibilityGate / Media·Finance outbound — **после фазы A**
-- Интеграционный dry-run (организатор + судья + взрослый + minor+guardian) — **не выполнен**
+- FVLS Contract **реальный HTTP** к Contracts/Media/Finance — stub/outbox only (нужны URL/ключи owner)
+- Полевой интеграционный dry-run с живыми людьми — **автотест есть**, ручной pilot — нет
 
 ## Следующий P0
 

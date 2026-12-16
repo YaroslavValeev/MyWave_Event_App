@@ -10,6 +10,7 @@ from app.api.routes import (
     competition,
     consent,
     events,
+    fvls_integration,
     guidance,
     health,
     notifications,
@@ -33,4 +34,5 @@ v1_router.include_router(publications.router)
 v1_router.include_router(guidance.router)
 v1_router.include_router(scoreboard.router)
 v1_router.include_router(protocol_revisions.router)
+v1_router.include_router(fvls_integration.router)
 v1_router.include_router(audit.router)

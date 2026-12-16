@@ -235,9 +235,9 @@ PWA: сценарий на телефоне + desktop; без раздувани
 
 ## 11. Что делаем сейчас / что откладываем
 
-**Сделано:** ADR-0018 + план; §10a утверждено; **фаза A в коде** (ExternalRef, venue_id, calendar link, catalogs, flags).  
-**Не сейчас:** HTTP Contract adapter, UI «юридический кабинет», prod deploy, обязательный Telegram.  
-**Далее:** фаза B — EligibilityGate + guardian + contract-pack stub.
+**Сделано:** ADR-0018 + план; §10a; фазы **A–E в API** + авто dry-run F (`test_fvls_contract_phases_b_f.py`).  
+**Не сейчас:** реальный HTTP Contract/Media/Finance, UI «юридический кабинет», prod deploy, обязательный Telegram.  
+**Далее:** подключить credentials owner → включить flags; ручной pilot 4 ролей на staging.
 
 ## 12. Отчёт агента
 

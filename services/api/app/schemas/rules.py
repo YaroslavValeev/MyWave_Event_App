@@ -31,6 +31,7 @@ class EventRulesProfileCreate(BaseModel):
     sanction_body: str = Field(default=DEFAULT_SANCTION_BODY, max_length=32)
     discipline_codes: list[str] = Field(default_factory=list, min_length=1)
     scoring_mode: str = Field(default=DEFAULT_SCORING_MODE, max_length=32)
+    require_medical_cert: bool = False
 
     @field_validator("discipline_codes")
     @classmethod
@@ -65,6 +66,7 @@ class EventRulesProfileOut(BaseModel):
     discipline_codes: list[str]
     rules_packs: dict[str, str]
     scoring_mode: str
+    require_medical_cert: bool = False
     created_at: datetime
     updated_at: datetime
 
