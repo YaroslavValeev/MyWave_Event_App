@@ -108,6 +108,18 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                     )
                 )
 
+        rules_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(event_rules_profiles)")).fetchall()
+        }
+        if rules_cols and "require_medical_cert" not in rules_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE event_rules_profiles "
+                    "ADD COLUMN require_medical_cert BOOLEAN DEFAULT 0 NOT NULL"
+                )
+            )
+
 
 def get_engine():
     if _engine is None:

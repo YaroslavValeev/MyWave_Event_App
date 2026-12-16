@@ -11,9 +11,10 @@ PURPOSE_TERMS = "terms_of_use"
 PURPOSE_PRIVACY = "privacy_policy"
 PURPOSE_PUBLISH = "publish_name_and_results"
 PURPOSE_ANALYTICS = "product_analytics"
+PURPOSE_GUARDIAN_SPORT = "guardian_sport_participation"
 
 REQUIRED_PURPOSES = (PURPOSE_TERMS, PURPOSE_PRIVACY)
-OPTIONAL_PURPOSES = (PURPOSE_PUBLISH, PURPOSE_ANALYTICS)
+OPTIONAL_PURPOSES = (PURPOSE_PUBLISH, PURPOSE_ANALYTICS, PURPOSE_GUARDIAN_SPORT)
 ALL_PURPOSES = REQUIRED_PURPOSES + OPTIONAL_PURPOSES
 
 
@@ -64,6 +65,15 @@ CATALOG: dict[str, LegalDocument] = {
         revocable=True,
         filename="product_analytics.md",
         summary="Согласие на обезличенные события продукта (без телефона и документов).",
+    ),
+    PURPOSE_GUARDIAN_SPORT: LegalDocument(
+        purpose=PURPOSE_GUARDIAN_SPORT,
+        title="Согласие законного представителя на участие",
+        version=CURRENT_VERSION,
+        required=False,
+        revocable=True,
+        filename="guardian_sport_participation.md",
+        summary="Согласие родителя/опекуна на спортивное участие несовершеннолетнего (не медиа).",
     ),
 }
 

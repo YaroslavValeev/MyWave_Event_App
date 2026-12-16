@@ -33,6 +33,7 @@ def profile_to_out(profile: EventRulesProfile) -> EventRulesProfileOut:
         discipline_codes=json.loads(profile.discipline_codes_json or "[]"),
         rules_packs=json.loads(profile.rules_packs_json or "{}"),
         scoring_mode=profile.scoring_mode,
+        require_medical_cert=bool(getattr(profile, "require_medical_cert", False)),
         created_at=profile.created_at,
         updated_at=profile.updated_at,
     )
@@ -73,6 +74,7 @@ def create_rules_profile(
         discipline_codes_json=json.dumps(data.discipline_codes, ensure_ascii=False),
         rules_packs_json=json.dumps(packs, ensure_ascii=False),
         scoring_mode=data.scoring_mode,
+        require_medical_cert=bool(getattr(data, "require_medical_cert", False)),
     )
     db.add(profile)
     if not event.disciplines:
@@ -131,6 +133,7 @@ def upsert_rules_profile(
     profile.discipline_codes_json = json.dumps(data.discipline_codes, ensure_ascii=False)
     profile.rules_packs_json = json.dumps(packs, ensure_ascii=False)
     profile.scoring_mode = data.scoring_mode
+    profile.require_medical_cert = bool(getattr(data, "require_medical_cert", False))
     event.disciplines = _disciplines_label(data.discipline_codes)
     db.flush()
 

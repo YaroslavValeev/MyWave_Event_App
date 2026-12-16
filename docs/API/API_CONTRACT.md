@@ -49,6 +49,15 @@
 | GET | `/api/v1/events/{id}/detail` | optional | сводка + counts |
 | GET | `/api/v1/events/{id}/external-refs` | optional | внешние связи (календарь и др.) |
 | PUT | `/api/v1/events/{id}/calendar-link` | Bearer organizer+ | привязать `calendar_event_id` + ExternalRef |
+| POST/GET | `/api/v1/events/{id}/contract-pack` | write / read | stub комплект ContractBinding |
+| PATCH | `/api/v1/events/{id}/contract-pack/{purpose}` | Bearer organizer+ | status draft\|signed\|void |
+| POST | `/api/v1/events/{id}/guardian-links` | Bearer | связь minor↔guardian |
+| POST | `/api/v1/events/{id}/guardian-links/{id}/activate` | Bearer guardian/staff | активировать |
+| POST/GET | `/api/v1/events/{id}/participants/{pid}/eligibility` | Bearer | EligibilityGate + legal_basis_code |
+| POST | `/api/v1/events/{id}/delegations` | Bearer organizer+ | список делегации |
+| POST | `/api/v1/events/{id}/media-permits` | Bearer organizer+ | аккредитация photo/camera/broadcast |
+| POST | `/api/v1/events/{id}/outbound/push` | Bearer organizer+ | outbox stub Media/Profile/Finance |
+| POST | `/api/v1/events/{id}/cancel-cascade` | Bearer organizer+ | отмена + void bindings + eligibility |
 
 ## Competition
 

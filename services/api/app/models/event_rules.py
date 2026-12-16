@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -26,6 +26,8 @@ class EventRulesProfile(Base):
     # JSON object discipline_code -> rules_pack_id
     rules_packs_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     scoring_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="photo_protocol")
+    # When true, missing medical cert blocks sport eligibility (ADR-0018 / legal_basis).
+    require_medical_cert: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
