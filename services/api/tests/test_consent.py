@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from conftest import auth_header, register_payload
+from app.domain.consent import PURPOSE_GUARDIAN_SPORT
+from app.models.participant import Participant
 
 
 def test_legal_catalog_is_public(client):
@@ -16,9 +18,100 @@ def test_legal_catalog_is_public(client):
         "publish_name_and_results",
         "product_analytics",
     }
+    assert PURPOSE_GUARDIAN_SPORT not in purposes
     terms = client.get("/api/v1/legal/documents/terms_of_use")
     assert terms.status_code == 200
     assert "MyWave Event App" in terms.json()["body"]
+
+
+def test_guardian_purpose_absent_from_public_catalog_but_guardian_flow_works(client, db_session):
+    """Owner rule: guardian_sport_participation is not public-catalog, but grant + eligibility work."""
+    catalog = client.get("/api/v1/legal/documents")
+    assert catalog.status_code == 200
+    purposes = {item["purpose"] for item in catalog.json()["items"]}
+    assert PURPOSE_GUARDIAN_SPORT not in purposes
+    assert len(purposes) == 4
+
+    # Direct fetch by purpose remains available for guardian UI / informed grant.
+    doc = client.get(f"/api/v1/legal/documents/{PURPOSE_GUARDIAN_SPORT}")
+    assert doc.status_code == 200
+    assert doc.json()["purpose"] == PURPOSE_GUARDIAN_SPORT
+    assert "законного представителя" in doc.json()["body"].lower() or "представител" in doc.json()["summary"].lower()
+
+    org = auth_header(client, "guard.catalog.org@example.com", "organizer")
+    created = client.post(
+        "/api/v1/events",
+        headers=org,
+        json={
+            "slug": "guard-catalog-cup",
+            "title": "Guard Catalog Cup",
+            "status": "registration_open",
+            "rules_profile": {
+                "governing_body": "FVLS",
+                "require_medical_cert": True,
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    event_id = created.json()["id"]
+    assert client.post(f"/api/v1/events/{event_id}/contract-pack", headers=org).status_code == 200
+    client.patch(
+        f"/api/v1/events/{event_id}/contract-pack/sport_participation",
+        headers=org,
+        json={"status": "signed"},
+    )
+
+    minor_h = auth_header(client, "guard.catalog.minor@example.com", "participant")
+    guardian_h = auth_header(client, "guard.catalog.guardian@example.com", "participant")
+    minor_id = int(client.get("/api/v1/me", headers=minor_h).json()["id"])
+    guardian_id = int(client.get("/api/v1/me", headers=guardian_h).json()["id"])
+
+    db_session.add(
+        Participant(
+            event_id=event_id,
+            user_id=minor_id,
+            full_name="Минор Каталог",
+            birth_year=2012,
+            status="registered",
+            has_medical_cert=True,
+        )
+    )
+    db_session.commit()
+    pid = db_session.query(Participant).filter_by(user_id=minor_id).one().id
+
+    link = client.post(
+        f"/api/v1/events/{event_id}/guardian-links",
+        headers=org,
+        json={
+            "minor_user_id": minor_id,
+            "guardian_user_id": guardian_id,
+            "relation": "parent",
+        },
+    )
+    assert link.status_code == 201, link.text
+
+    grant = client.post(
+        "/api/v1/me/consents",
+        headers=guardian_h,
+        json={"purpose": PURPOSE_GUARDIAN_SPORT},
+    )
+    assert grant.status_code == 200, grant.text
+    assert grant.json()["purpose"] == PURPOSE_GUARDIAN_SPORT
+    assert grant.json()["granted"] is True
+
+    act = client.post(
+        f"/api/v1/events/{event_id}/guardian-links/{link.json()['id']}/activate",
+        headers=guardian_h,
+    )
+    assert act.status_code == 200, act.text
+    assert act.json()["status"] == "active"
+
+    allowed = client.post(
+        f"/api/v1/events/{event_id}/participants/{pid}/eligibility",
+        headers=org,
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["allowed"] is True
 
 
 def test_register_requires_consents(client):

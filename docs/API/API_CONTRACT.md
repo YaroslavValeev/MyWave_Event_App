@@ -30,8 +30,8 @@
 | GET | `/api/v1/me/notifications/unread-count` | Bearer | число непрочитанных |
 | POST | `/api/v1/me/notifications/read-all` | Bearer | отметить все прочитанными |
 | POST | `/api/v1/me/notifications/{id}/read` | Bearer | отметить одно |
-| GET | `/api/v1/legal/documents` | no | каталог согласий/документов |
-| GET | `/api/v1/legal/documents/{purpose}` | no | текст текущей версии |
+| GET | `/api/v1/legal/documents` | no | публичный каталог (без `guardian_sport_participation`) |
+| GET | `/api/v1/legal/documents/{purpose}` | no | текст текущей версии (в т.ч. guardian purpose по прямому URL) |
 | GET | `/api/v1/me/consents` | Bearer | согласия текущего пользователя |
 | POST | `/api/v1/me/consents` | Bearer | выдать согласие (`purpose`, опционально `version`) |
 | POST | `/api/v1/me/consents/{purpose}/revoke` | Bearer | отозвать опциональное согласие |
