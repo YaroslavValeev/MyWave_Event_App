@@ -6,7 +6,7 @@ from fastapi import APIRouter
 
 from app.api.deps import AppSettings, CurrentUser, DbSession
 from app.api.errors import raise_api_error
-from app.domain.consent import ALL_PURPOSES, CATALOG, CURRENT_VERSION, document_body, get_document
+from app.domain.consent import CATALOG, CURRENT_VERSION, PUBLIC_PURPOSES, document_body, get_document
 from app.schemas.consent import (
     ConsentGrantRequest,
     ConsentListResponse,
@@ -34,7 +34,8 @@ def _doc_out(purpose: str, *, include_body: bool, repo_root) -> LegalDocumentOut
 
 @router.get("/legal/documents", response_model=LegalDocumentListResponse)
 def list_legal_documents(settings: AppSettings) -> LegalDocumentListResponse:
-    items = [_doc_out(purpose, include_body=False, repo_root=settings.repo_root) for purpose in ALL_PURPOSES]
+    # Public catalog only: guardian_sport_participation is internal (grant via /me/consents).
+    items = [_doc_out(purpose, include_body=False, repo_root=settings.repo_root) for purpose in PUBLIC_PURPOSES]  # pragma: allowlist secret
     return LegalDocumentListResponse(items=items, current_version=CURRENT_VERSION)
 
 
