@@ -2,6 +2,7 @@
 
 ## 0.5.20 — 2026-12-18
 
+- API `__version__` / `/health.version` = **0.5.20** (синхрон с package.json).
 - UI: профиль — группы согласий + helper для `guardian_sport_participation`; ссылки publish/analytics на регистрации; legal → профиль если сессия есть.
 - Staff: панель допуска/guardian link на вкладке «Участники» события.
 - Табло: RU-лейблы DNS/DNF, danger tone, сортировка scored→DNF→DNS, фильтр и счётчик.
