@@ -1,7 +1,7 @@
 # CURRENT_STATE
 
-Дата: 2026-12-17
-Версия продукта: **0.5.19** (SCORE-13C offline judge drafts + version/409; PDF/DOCX 0.5.18; APK BLOCKED)
+Дата: 2026-12-18
+Версия продукта: **0.5.20** (guardian UX + DNS/DNF scoreboard polish; legal catalog fix #13; APK BLOCKED)
 Путь до DoD v1 (аудит): ~**80%** — остаток почти целиком **пилот на площадке**, не «дыры» ядра Stage 1.
 План дожима: [NEXT_HARDENING_PLAN.md](../OPERATIONS/NEXT_HARDENING_PLAN.md).
 Программа Champ modernization: [CHAMP_MODERNIZATION_PROGRAM.md](./CHAMP_MODERNIZATION_PROGRAM.md).
@@ -29,10 +29,12 @@
 - **Field Ops UX v3 (PR1, merged):** фазы навигации + `PreparationActionList` + `fieldControl`; spec в `docs/PRODUCT/field-ops-v3/`.
 - **E2E 0.5.18+:** Playwright API SC01–SC09 **PASS**; SC10 Xiaomi — manual/NOT RUN; UI smoke — при поднятом web.
 - **FVLS Contract System:** ADR-0018; §10a утверждено. Фазы **A–E в API** + pytest dry-run F: ExternalRef, contract-pack stub, EligibilityGate, guardian, delegation, media permits, outbox stubs, cancel-cascade. HTTP Contract/Media/Finance — flags off (stub). Медиа-consent ≠ отказ в спортивном допуске.
+- **Legal catalog:** `guardian_sport_participation` **не** в публичном `GET /legal/documents` (PR #13); grant через `/me/consents`, текст по прямому URL.
+- **0.5.20 UI:** профиль группирует согласия + guardian helper; register links на publish/analytics; staff-панель допуска/guardian на вкладке «Участники»; табло — RU DNS/DNF, danger tone, сортировка, фильтр, счётчик.
 
 ## Частично / нет
 
-- Live board polish / DNS-DNF UX (базовый scoreboard 0.5.17 есть; polish остаётся)
+- ~~Live board polish / DNS-DNF UX~~ — базовый polish 0.5.20 (RU labels / danger / filter); дальнейший mobile start-list compact — optional
 - ~~Offline scoring queue~~ — локальная очередь JudgeScore + 409 version (0.5.19); полный IndexedDB Stage 3 — нет
 - Field moments / STT — flags off; ParserNews только published report
 - Media / Photographer Mode Stage 5 (EXIF ↔ heat) — ещё нет; лента публикаций — первый слой
@@ -54,8 +56,8 @@
 
 | # | Что | Кто | Зачем |
 |---|-----|-----|-------|
-| 1 | Pilot dry-run одного события (судья + организатор) | owner + 1–2 роли | закрыть DoD v1 |
-| 2 | SMTP + публичный staging (nginx/домен) | owner | OTP на почту + доступ без туннеля |
+| 1 | Pilot dry-run одного события (судья + организатор) | owner + 1–2 роли | закрыть DoD v1; см. [OWNER_ONLY_CHECKLIST.md](../OPERATIONS/OWNER_ONLY_CHECKLIST.md) |
+| 2 | SMTP + публичный staging (nginx/домен) | owner | OTP на почту + доступ без туннеля; чеклист §A–B |
 | 3 | ~~Deep-link / UI Отчёт / Ollama AI~~ | **done 0.5.9–0.5.14** | — |
 | 4 | ~~PDF protocol export~~ | **done 0.5.18** | JSON/HTML live + PDF/DOCX |
 | 5 | Media / photographer mode | код Stage 5 | после стабильного дня старта |

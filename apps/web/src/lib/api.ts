@@ -325,6 +325,74 @@ export function revokeMyConsent(token: string, purpose: string) {
   );
 }
 
+/** Internal consent: not in public /legal/documents catalog; grant via /me/consents. */
+export const PURPOSE_GUARDIAN_SPORT = "guardian_sport_participation";
+
+export type GuardianLinkOut = {
+  id: number;
+  event_id: number;
+  minor_user_id: number;
+  guardian_user_id: number;
+  relation: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EligibilityDecisionOut = {
+  id: number;
+  event_id: number;
+  participant_id: number;
+  allowed: boolean;
+  legal_basis_code: string | null;
+  reason: string;
+  decided_at: string;
+};
+
+export function createGuardianLink(
+  token: string,
+  eventId: number | string,
+  payload: { minor_user_id: number; guardian_user_id: number; relation?: string },
+) {
+  return apiFetch<GuardianLinkOut>(
+    `/api/v1/events/${eventId}/guardian-links`,
+    { method: "POST", body: JSON.stringify(payload) },
+    token,
+  );
+}
+
+export function activateGuardianLink(token: string, eventId: number | string, linkId: number) {
+  return apiFetch<GuardianLinkOut>(
+    `/api/v1/events/${eventId}/guardian-links/${linkId}/activate`,
+    { method: "POST" },
+    token,
+  );
+}
+
+export function evaluateParticipantEligibility(
+  token: string,
+  eventId: number | string,
+  participantId: number,
+) {
+  return apiFetch<EligibilityDecisionOut>(
+    `/api/v1/events/${eventId}/participants/${participantId}/eligibility`,
+    { method: "POST" },
+    token,
+  );
+}
+
+export function getParticipantEligibility(
+  token: string | null | undefined,
+  eventId: number | string,
+  participantId: number,
+) {
+  return apiFetch<EligibilityDecisionOut>(
+    `/api/v1/events/${eventId}/participants/${participantId}/eligibility`,
+    { method: "GET" },
+    token,
+  );
+}
+
 export type RegisterResponse = {
   user_id: number;
   email: string;

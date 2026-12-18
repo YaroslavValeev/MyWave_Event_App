@@ -7,6 +7,7 @@ import { AppHeader } from "@/components/AppHeader";
 import { EventReportPanel } from "@/components/EventReportPanel";
 import { EventSectionNav } from "@/components/EventSectionNav";
 import { JourneyGuidancePanel } from "@/components/JourneyGuidancePanel";
+import { EligibilityStaffPanel } from "@/components/EligibilityStaffPanel";
 import { LiveScoreboardPanel } from "@/components/LiveScoreboardPanel";
 import { PreparationActionList } from "@/components/PreparationActionList";
 import { PublicationFeedPanel } from "@/components/PublicationFeedPanel";
@@ -2048,6 +2049,13 @@ export default function EventDetailPage() {
                     className={styles.fieldControl} style={{marginLeft: "0.5rem"}}
                   />
                 </label>
+                {canOrganize ? (
+                  <EligibilityStaffPanel
+                    eventId={eventId}
+                    participants={participants}
+                    disabled={isArchived}
+                  />
+                ) : null}
                 <ul className={styles.list}>
                   {filtered.map((p) => {
                     const cat = p.category_id ? catById.get(p.category_id) : null;
@@ -2083,6 +2091,7 @@ export default function EventDetailPage() {
                             p.region,
                             p.gender,
                             p.birth_year,
+                            p.user_id != null ? `user ${p.user_id}` : null,
                           ]
                             .filter(Boolean)
                             .join(" · ")}

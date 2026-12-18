@@ -18,7 +18,8 @@
 | 8 | Owner: `docker system prune` при диске ≥85% | owner | pending |
 | 9 | Owner: полевой dry-run судья+организатор | owner | **блокер DoD v1** |
 | 10 | Media / FieldMoment / STT | код Stage 5+ | после пилота |
-| 11 | Live board polish / PDF protocol | код optional | после пилота |
+| 11 | ~~Live board polish / PDF protocol~~ | код | PDF 0.5.18; DNS/DNF polish 0.5.20 |
+| 12 | Owner checklist (SMTP/HTTPS/pilot) | owner | [OWNER_ONLY_CHECKLIST.md](./OWNER_ONLY_CHECKLIST.md) |
 
 ## Критерий «staging hardened»
 

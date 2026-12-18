@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
-import { ApiError, fetchLegalDocument, type LegalDocument } from "@/lib/api";
+import { ApiError, fetchLegalDocument, getStoredToken, type LegalDocument } from "@/lib/api";
 import styles from "../../login/login.module.css";
 
 export default function LegalDocumentPage() {
@@ -12,8 +12,10 @@ export default function LegalDocumentPage() {
   const purpose = params.purpose;
   const [doc, setDoc] = useState<LegalDocument | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
 
   useEffect(() => {
+    setSignedIn(Boolean(getStoredToken()));
     void fetchLegalDocument(purpose)
       .then(setDoc)
       .catch((err) => {
@@ -35,7 +37,7 @@ export default function LegalDocumentPage() {
             <h1 className={styles.title}>{doc.title}</h1>
             <p className={styles.hint}>
               Версия {doc.version}.{" "}
-              <Link href="/register">К регистрации</Link>
+              {signedIn ? <Link href="/profile">К профилю</Link> : <Link href="/register">К регистрации</Link>}
             </p>
             <article className={styles.prose} aria-label={doc.title}>
               {(doc.body || doc.summary).split("\n").map((line, index) =>

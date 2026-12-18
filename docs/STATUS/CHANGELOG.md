@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.20 — 2026-12-18
+
+- UI: профиль — группы согласий + helper для `guardian_sport_participation`; ссылки publish/analytics на регистрации; legal → профиль если сессия есть.
+- Staff: панель допуска/guardian link на вкладке «Участники» события.
+- Табло: RU-лейблы DNS/DNF, danger tone, сортировка scored→DNF→DNS, фильтр и счётчик.
+- Docs: `OWNER_ONLY_CHECKLIST.md` (SMTP/HTTPS/диск/pilot/Xiaomi/APK/FVLS keys).
+- Legal catalog fix (#13) уже в main: guardian purpose не в публичном каталоге.
+
 ## 0.5.19 — 2026-11-04
 
 - SCORE-13C: `JudgeScore.version` + `Idempotency-Key` / `expected_version` → 409 без silent overwrite.
