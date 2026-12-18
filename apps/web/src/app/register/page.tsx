@@ -200,7 +200,11 @@ export default function RegisterPage() {
               disabled={pending}
             />
             <label htmlFor="accept_publish_name">
-              Разрешаю публиковать ФИО и результаты в открытом списке события
+              Разрешаю{" "}
+              <Link href="/legal/publish_name_and_results" target="_blank" rel="noreferrer">
+                публиковать ФИО и результаты
+              </Link>{" "}
+              в открытом списке события
             </label>
           </div>
 
@@ -212,7 +216,13 @@ export default function RegisterPage() {
               onChange={(e) => setAcceptAnalytics(e.target.checked)}
               disabled={pending}
             />
-            <label htmlFor="accept_analytics">Разрешаю продуктовую аналитику без телефона и документов</label>
+            <label htmlFor="accept_analytics">
+              Разрешаю{" "}
+              <Link href="/legal/product_analytics" target="_blank" rel="noreferrer">
+                продуктовую аналитику
+              </Link>{" "}
+              без телефона и документов
+            </label>
           </div>
 
           {error ? (

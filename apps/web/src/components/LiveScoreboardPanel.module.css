@@ -84,6 +84,38 @@
   color: #8a4b08;
 }
 
+.runFlagDns,
+.runFlagDnf {
+  display: inline-flex;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, white);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, white);
+}
+
+.flaggedRow td {
+  color: var(--mist);
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.75rem;
+  color: var(--mist);
+  font-size: 0.9rem;
+}
+
+.note {
+  margin: 0.75rem 0 0;
+  color: var(--mist);
+  font-size: 0.85rem;
+}
+
 .empty {
   margin: 0;
   padding: 1rem 0;

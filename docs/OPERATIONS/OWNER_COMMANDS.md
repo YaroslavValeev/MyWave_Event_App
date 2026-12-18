@@ -155,11 +155,14 @@ UI: `/events/1#report` · уведомления с кнопкой «Откры�
 
 ## 9) Что дальше по продукту
 
-Сделано до 0.5.10: день старта, протокол, Athlete ID, AI-отчёт, Excel, handoffs, UI «Отчёт», deep-link уведомлений, автопорт, dry-run Казань.
+Сделано до 0.5.20: день старта, протокол, Athlete ID, AI-отчёт, Excel, handoffs, guardian UX, DNS/DNF polish табло.
 
-Остаётся за владельцем:
+**Актуальный owner-only чеклист (пошагово):** [OWNER_ONLY_CHECKLIST.md](./OWNER_ONLY_CHECKLIST.md)
+
+Кратко остаётся за владельцем:
 1. SMTP → реальные OTP/approve
-2. Staging/VPS + `.env` с `OPENAI_API_KEY`
+2. Публичный HTTPS staging (nginx/домен)
 3. Полевой pilot (судья+организатор) — цифровой dry-run уже прогнан скриптом
-4. (опционально) реальные email вместо `*.mywave.local`
+4. Xiaomi SC10 / APK tooling (JDK/SDK)
+5. (после пилота) ключи HTTP Contracts/Media/Finance
 

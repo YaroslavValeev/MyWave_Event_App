@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ApiError,
   Scoreboard,
@@ -8,6 +8,12 @@ import {
   getScoreboard,
   getStoredToken,
 } from "@/lib/api";
+import {
+  countRunFlags,
+  runFlagLabel,
+  runFlagTone,
+  sortScoreboardEntries,
+} from "@/lib/scoreboard-flags";
 import styles from "./LiveScoreboardPanel.module.css";
 
 type LiveScoreboardPanelProps = {
@@ -22,6 +28,7 @@ export function LiveScoreboardPanel({
   const [scoreboard, setScoreboard] = useState<Scoreboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [usePolling, setUsePolling] = useState(includeUnofficial);
+  const [hideDnsDnf, setHideDnsDnf] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -71,23 +78,54 @@ export function LiveScoreboardPanel({
     return () => window.clearInterval(timer);
   }, [load, usePolling]);
 
+  const flagCounts = useMemo(
+    () => (scoreboard ? countRunFlags(scoreboard.entries) : { dns: 0, dnf: 0 }),
+    [scoreboard],
+  );
+
+  const visibleEntries = useMemo(() => {
+    if (!scoreboard) return [];
+    const sorted = sortScoreboardEntries(scoreboard.entries);
+    if (!hideDnsDnf) return sorted;
+    return sorted.filter((entry) => {
+      const tone = runFlagTone(entry.run_flag);
+      return tone !== "dns" && tone !== "dnf";
+    });
+  }, [scoreboard, hideDnsDnf]);
+
   return (
     <section className={styles.panel} aria-labelledby="scoreboard-title">
       <div className={styles.heading}>
         <div>
           <h2 id="scoreboard-title">Табло результатов</h2>
-          <p>Обновляется автоматически</p>
+          <p>
+            Обновляется автоматически
+            {flagCounts.dns || flagCounts.dnf
+              ? ` · DNS: ${flagCounts.dns} · DNF: ${flagCounts.dnf}`
+              : ""}
+          </p>
         </div>
         {scoreboard?.revision ? (
           <code title={scoreboard.revision}>ревизия {scoreboard.revision.slice(0, 8)}</code>
         ) : null}
       </div>
 
+      {(flagCounts.dns > 0 || flagCounts.dnf > 0) && (
+        <label className={styles.filter}>
+          <input
+            type="checkbox"
+            checked={hideDnsDnf}
+            onChange={(e) => setHideDnsDnf(e.target.checked)}
+          />
+          Скрыть DNS/DNF
+        </label>
+      )}
+
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {!scoreboard && !error ? <p className={styles.muted}>Загрузка табло…</p> : null}
 
       {scoreboard ? (
-        scoreboard.entries.length ? (
+        visibleEntries.length ? (
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead>
@@ -99,28 +137,48 @@ export function LiveScoreboardPanel({
                 </tr>
               </thead>
               <tbody>
-                {scoreboard.entries.map((entry) => (
-                  <tr key={entry.result_id}>
-                    <td className={styles.place}>{entry.place ?? "—"}</td>
-                    <td>{entry.display_name}</td>
-                    <td className={styles.score}>{entry.score ?? "—"}</td>
-                    <td>
-                      {entry.run_flag ? (
-                        <span className={styles.unofficial}>{entry.run_flag}</span>
-                      ) : (
-                        <span className={entry.official ? styles.official : styles.unofficial}>
-                          {entry.official ? "официальный" : "предварительный"}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {visibleEntries.map((entry) => {
+                  const tone = runFlagTone(entry.run_flag);
+                  const flagClass =
+                    tone === "dns"
+                      ? styles.runFlagDns
+                      : tone === "dnf"
+                        ? styles.runFlagDnf
+                        : styles.unofficial;
+                  return (
+                    <tr
+                      key={entry.result_id}
+                      className={tone === "dns" || tone === "dnf" ? styles.flaggedRow : undefined}
+                    >
+                      <td className={styles.place}>{entry.place ?? "—"}</td>
+                      <td>{entry.display_name}</td>
+                      <td className={styles.score}>
+                        {tone === "dns" || tone === "dnf" ? "—" : (entry.score ?? "—")}
+                      </td>
+                      <td>
+                        {entry.run_flag ? (
+                          <span className={flagClass}>{runFlagLabel(entry.run_flag)}</span>
+                        ) : (
+                          <span className={entry.official ? styles.official : styles.unofficial}>
+                            {entry.official ? "официальный" : "предварительный"}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         ) : (
-          <p className={styles.empty}>Результатов для табло пока нет.</p>
+          <p className={styles.empty}>
+            {hideDnsDnf ? "После фильтра DNS/DNF строк не осталось." : "Результатов для табло пока нет."}
+          </p>
         )
+      ) : null}
+
+      {scoreboard && (flagCounts.dns > 0 || flagCounts.dnf > 0) ? (
+        <p className={styles.note}>DNS/DNF берутся из стартового списка.</p>
       ) : null}
     </section>
   );

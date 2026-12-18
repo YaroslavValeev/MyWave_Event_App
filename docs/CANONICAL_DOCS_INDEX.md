@@ -41,6 +41,7 @@
 | Runbook | `docs/OPERATIONS/RUNBOOK.md` | запуск | ops |
 | **How to use** | `docs/OPERATIONS/HOW_TO_USE.md` | состав + сценарии UI | первый вход владельца |
 | Owner cmds | `docs/OPERATIONS/OWNER_COMMANDS.md` | команды владельца | ops |
+| Owner-only checklist | `docs/OPERATIONS/OWNER_ONLY_CHECKLIST.md` | SMTP/HTTPS/pilot/Xiaomi — только владелец | ops |
 | Auth phone | `docs/OPERATIONS/AUTH_PHONE.md` | phone OTP | auth |
 | Server cmds | `docs/OPERATIONS/SERVER_COMMANDS.md` | сервер | деплой |
 | Backup | `docs/OPERATIONS/BACKUP_RESTORE.md` | backup | storage |
