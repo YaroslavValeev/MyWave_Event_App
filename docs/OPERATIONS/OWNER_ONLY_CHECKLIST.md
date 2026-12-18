@@ -53,14 +53,20 @@ docker compose -f docker-compose.staging.yml --env-file .env.staging up -d api
 curl -sS http://127.0.0.1:8001/health
 ```
 
-5. Проверка: запросите OTP на известный телефон seed / свой аккаунт; письмо должно прийти на email аккаунта. Копия всё равно пишется в outbox:
+5. Проверка: запросите OTP; копия всегда в outbox. Читайте **письмо**, не `*_ERROR.txt`:
 
 ```bash
+# только команды по одной строке (не склеивайте)
 docker compose -f docker-compose.staging.yml exec api \
-  sh -c 'ls -t /data/mail_outbox/*.txt | head -n 1 | xargs cat'
+  sh -c "ls -t /data/mail_outbox/*_at_*.txt | head -n 1 | xargs -r cat"
+
+docker compose -f docker-compose.staging.yml exec api \
+  sh -c "ls -t /data/mail_outbox/*ERROR*.txt | head -n 1 | xargs -r cat"
 ```
 
-**Критерий готовности:** OTP приходит на почту ≤2 минут; `/health` → `db_ok: true`.
+Если ERROR = `Network is unreachable`, а `getent hosts smtp.gmail.com` показывает только IPv6: на VPS нет IPv6-маршрута. Обход для пилота — OTP из outbox. Исправление SMTP: исходящий TCP 587 + предпочтение IPv4 (см. PR smtp-prefer-ipv4) или открыть IPv6 у хостера.
+
+**Критерий готовности:** OTP в outbox (и желательно на почте); `/health` → `db_ok: true`.
 
 ---
 
