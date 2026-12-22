@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import smtplib
 import socket
+import ssl
 from datetime import datetime, timezone
 from email.message import EmailMessage
 
 from app.config import Settings
 
+_SMTP_TIMEOUT = 12.0
 
-def _connect_smtp(host: str, port: int, timeout: float) -> smtplib.SMTP:
-    """Open SMTP preferring IPv4.
 
-    Many VPS resolve smtp.gmail.com to AAAA first but have no IPv6 route
-    (OSError Errno 101 Network is unreachable). Dial A records first, then AAAA.
-    Keep logical hostname on the session for STARTTLS / SNI.
-    """
+def _dial_socket(host: str, port: int, timeout: float) -> socket.socket:
+    """Open TCP preferring IPv4 (VPS often has AAAA but no IPv6 route)."""
     errors: list[str] = []
     for family in (socket.AF_INET, socket.AF_INET6):
         try:
@@ -26,23 +24,95 @@ def _connect_smtp(host: str, port: int, timeout: float) -> smtplib.SMTP:
             continue
         for _family, _type, _proto, _canon, sockaddr in addrinfos:
             ip = sockaddr[0]
-            smtp: smtplib.SMTP | None = None
             try:
-                smtp = smtplib.SMTP(timeout=timeout)
-                smtp.connect(ip, port)
-                # connect() sets _host to the IP; restore hostname for TLS cert checks.
-                smtp._host = host  # noqa: SLF001 — required for starttls server_hostname
-                return smtp
+                return socket.create_connection((ip, port), timeout=timeout)
             except OSError as exc:
-                errors.append(f"{ip}: {exc}")
-                if smtp is not None:
-                    try:
-                        smtp.close()
-                    except Exception:  # noqa: BLE001
-                        pass
+                errors.append(f"{ip}:{port}: {exc}")
     raise OSError(
         f"SMTP unreachable {host}:{port} (tried IPv4 then IPv6): " + "; ".join(errors)
     )
+
+
+def _connect_smtp(
+    host: str,
+    port: int,
+    timeout: float,
+    *,
+    implicit_tls: bool = False,
+) -> smtplib.SMTP:
+    """Open SMTP; keep logical hostname for TLS certificate checks."""
+    raw = _dial_socket(host, port, timeout)
+    smtp: smtplib.SMTP
+    try:
+        if implicit_tls:
+            context = ssl.create_default_context()
+            tls_sock = context.wrap_socket(raw, server_hostname=host)
+            smtp = smtplib.SMTP(timeout=timeout)
+            smtp.sock = tls_sock
+            smtp.file = tls_sock.makefile("rb")
+            smtp._host = host  # noqa: SLF001
+            code, msg = smtp.getreply()
+            if code != 220:
+                raise smtplib.SMTPConnectError(code, msg)
+            smtp.ehlo()
+            return smtp
+        smtp = smtplib.SMTP(timeout=timeout)
+        smtp.sock = raw
+        smtp.file = raw.makefile("rb")
+        smtp._host = host  # noqa: SLF001 — required for starttls server_hostname
+        code, msg = smtp.getreply()
+        if code != 220:
+            raise smtplib.SMTPConnectError(code, msg)
+        smtp.ehlo()
+        return smtp
+    except Exception:
+        try:
+            raw.close()
+        except OSError:
+            pass
+        raise
+
+
+def _smtp_attempts(settings: Settings) -> list[tuple[int, bool]]:
+    """Configured port first; Gmail-style 587 also tries implicit TLS 465."""
+    port = int(settings.smtp_port)
+    implicit = port == 465
+    attempts = [(port, implicit)]
+    if port == 587:
+        attempts.append((465, True))
+    return attempts
+
+
+def _deliver_smtp(settings: Settings, message: EmailMessage) -> None:
+    errors: list[str] = []
+    for port, implicit in _smtp_attempts(settings):
+        smtp: smtplib.SMTP | None = None
+        try:
+            smtp = _connect_smtp(
+                settings.smtp_host or "",
+                port,
+                _SMTP_TIMEOUT,
+                implicit_tls=implicit,
+            )
+            if not implicit and settings.smtp_use_tls:
+                smtp.starttls()
+                smtp.ehlo()
+            if settings.smtp_user and settings.smtp_password:
+                smtp.login(settings.smtp_user, settings.smtp_password)
+            smtp.send_message(message)
+            try:
+                smtp.quit()
+            except Exception:  # noqa: BLE001
+                smtp.close()
+            return
+        except Exception as exc:  # noqa: BLE001 — collect and try next port
+            errors.append(f"{port}: {exc}")
+            if smtp is not None:
+                try:
+                    smtp.close()
+                except Exception:  # noqa: BLE001
+                    pass
+    raise OSError("SMTP delivery failed: " + "; ".join(errors))
 
 
 def send_email(
@@ -76,12 +146,7 @@ def send_email(
             message["From"] = settings.smtp_from
             message["To"] = to_email
             message.set_content(body)
-            with _connect_smtp(settings.smtp_host, settings.smtp_port, timeout=20) as smtp:
-                if settings.smtp_use_tls:
-                    smtp.starttls()
-                if settings.smtp_user and settings.smtp_password:
-                    smtp.login(settings.smtp_user, settings.smtp_password)
-                smtp.send_message(message)
+            _deliver_smtp(settings, message)
             delivered = True
         except Exception as exc:  # noqa: BLE001 — surface mail errors without crashing request
             error = str(exc)

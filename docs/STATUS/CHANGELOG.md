@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- SMTP: при недоступности порта 587 пробуем implicit TLS 465 (Gmail), IPv4 first.
+- Script: `scripts/dry_run_judge_organizer.py` — виртуальный organizer+judge (не замена полевого пилота).
+
 ## 0.5.20 — 2026-12-18
 
 - API `__version__` / `/health.version` = **0.5.20** (синхрон с package.json).
