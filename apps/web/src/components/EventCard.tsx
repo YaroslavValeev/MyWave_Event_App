@@ -2,7 +2,7 @@ import Link from "next/link";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatEventPeriod } from "@/lib/format";
 import type { EventOut } from "@/lib/api";
-import styles from "@/app/events/events.module.css";
+import styles from "./EventCard.module.css";
 
 type EventCardProps = {
   event: EventOut;
@@ -11,14 +11,15 @@ type EventCardProps = {
 
 export function EventCard({ event, cta = "Открыть" }: EventCardProps) {
   return (
-    <li className={styles.cardItem}>
-      <div className={styles.itemHead}>
-        <h2 className={styles.itemTitle}>
-          <Link href={`/events/${event.id}`}>{event.title}</Link>
-        </h2>
+    <li className={styles.card}>
+      <div className={styles.top}>
+        <p className={styles.kicker}>{event.city || "Площадка уточняется"}</p>
         <StatusBadge status={event.status} />
       </div>
-      {event.description ? <p className={styles.itemDesc}>{event.description}</p> : null}
+      <h2 className={styles.title}>
+        <Link href={`/events/${event.id}`}>{event.title}</Link>
+      </h2>
+      {event.description ? <p className={styles.desc}>{event.description}</p> : null}
       <dl className={styles.meta}>
         <div>
           <dt>Город</dt>
@@ -33,7 +34,7 @@ export function EventCard({ event, cta = "Открыть" }: EventCardProps) {
           <dd>{event.disciplines || "—"}</dd>
         </div>
       </dl>
-      <Link href={`/events/${event.id}`} className="btn btnPrimary btnSm" style={{ marginTop: "0.75rem" }}>
+      <Link href={`/events/${event.id}`} className={`btn btnPrimary btnSm ${styles.cta}`}>
         {cta}
       </Link>
     </li>
