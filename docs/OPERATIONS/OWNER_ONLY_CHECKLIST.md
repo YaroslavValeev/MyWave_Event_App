@@ -68,6 +68,29 @@ docker compose -f docker-compose.staging.yml exec api \
 
 **Критерий готовности:** OTP в outbox (и желательно на почте); `/health` → `db_ok: true`.
 
+### A2. Если письма не доходят: проверка исходящих портов Gmail
+
+На VPS (агент панель хостера открыть не может):
+
+```bash
+python3 - <<'PY'
+import socket
+for port in (587, 465):
+    try:
+        infos = socket.getaddrinfo("smtp.gmail.com", port, socket.AF_INET, socket.SOCK_STREAM)
+        ip = infos[0][4][0]
+        s = socket.create_connection((ip, port), timeout=8)
+        s.close()
+        print(f"OK {ip}:{port}")
+    except Exception as exc:
+        print(f"FAIL {port}: {exc}")
+PY
+```
+
+- `FAIL 587: timed out` — в панели хостера разрешите **исходящий TCP 587** (и при необходимости 465).
+- После merge fallback 465: `git pull` и `docker compose ... up -d --build api`, затем новый OTP.
+- Пока почта закрыта — вход по коду из outbox (см. выше).
+
 ---
 
 ## B. Публичный HTTPS URL (nginx + DNS)
@@ -125,7 +148,9 @@ df -h /
 
 ## D. Полевой pilot dry-run (блокер DoD v1)
 
-**Нужны:** 1 организатор + 1 судья (можно вы), телефон с браузером, событие на staging.
+Агент может прогнать только виртуальный контур (`python3 scripts/dry_run_judge_organizer.py` на локальном development API). Полевой день с людьми — только вы.
+
+**Нужны:** 1 организатор + 1 судья (можно вы), телефон с браузером, событие на staging (`https://event.mywavewake.ru`).
 
 1. Убедитесь, что A+B сделаны (или стабильный туннель + outbox).
 2. Войдите как организатор → создайте/откройте событие → статус `registration_open` / `live`.
