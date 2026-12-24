@@ -31,7 +31,7 @@
 - **FVLS Contract System:** ADR-0018; §10a утверждено. Фазы **A–E в API** + pytest dry-run F: ExternalRef, contract-pack stub, EligibilityGate, guardian, delegation, media permits, outbox stubs, cancel-cascade. HTTP Contract/Media/Finance — flags off (stub). Медиа-consent ≠ отказ в спортивном допуске.
 - **Legal catalog:** `guardian_sport_participation` **не** в публичном `GET /legal/documents` (PR #13); grant через `/me/consents`, текст по прямому URL.
 - **0.5.20 UI:** профиль группирует согласия + guardian helper; register links на publish/analytics; staff-панель допуска/guardian на вкладке «Участники»; табло — RU DNS/DNF, danger tone, сортировка, фильтр, счётчик.
-- **Публичный UI (локально, без выкладки):** водный hero, WaveMark в шапке, афиша `/events`, карточки входа/регистрации. Гость по-прежнему видит только опубликованные события.
+- **Публичный UI (PR #19, стенд `b393adb`):** водный hero, WaveMark в шапке, афиша `/events`, карточки входа/регистрации. Гость по-прежнему видит только опубликованные события.
 
 ## Частично / нет
 
@@ -44,8 +44,8 @@
 - Score-now / Excel import adapters (seed Excel есть; live-import — нет)
 - ~~PDF protocol export~~ — PDF/DOCX есть (0.5.18); юридическая «официальность» только через revision
 - **SMTP на staging** — код 587→465 есть; исходящие порты VPS и доставка писем — **owner**
-- **Публичный HTTPS URL** — `https://event.mywavewake.ru` уже открыт; выкладка нового web-дизайна — **owner**
-- Диск VPS — **94%** на 2026-12-24 (`/` 47G/50G); prune/очистка — **owner**
+- **Публичный HTTPS URL** — `https://event.mywavewake.ru` открыт, web `b393adb` выложен 2026-12-24
+- Диск VPS — после prune/rebuild **92%** (`/` 46G/50G); дальнейшая очистка — **owner**
 - Telegram/MAX — не Stage 1 этого репо
 - Native iOS/Android APK — **нет** (PWA / ADR-0014)
 - Полевой dry-run судья+организатор на площадке — **не выполнен** (главный блокер DoD v1)
@@ -58,7 +58,7 @@
 | # | Что | Кто | Зачем |
 |---|-----|-----|-------|
 | 1 | Pilot dry-run одного события (судья + организатор) | owner + 1–2 роли | закрыть DoD v1; см. [OWNER_ONLY_CHECKLIST.md](../OPERATIONS/OWNER_ONLY_CHECKLIST.md) |
-| 2 | SMTP-доставка OTP + диск VPS 94% + выкладка нового web | owner | письма на почту; место на диске; новый публичный вид на `event.mywavewake.ru` |
+| 2 | SMTP-доставка OTP + диск VPS 92% | owner | письма на почту; место на диске до следующей пересборки |
 | 3 | ~~Deep-link / UI Отчёт / Ollama AI~~ | **done 0.5.9–0.5.14** | — |
 | 4 | ~~PDF protocol export~~ | **done 0.5.18** | JSON/HTML live + PDF/DOCX |
 | 5 | Media / photographer mode | код Stage 5 | после стабильного дня старта |
@@ -76,7 +76,7 @@
 - Android: `apps/mobile` Capacitor scaffold; doctor — Java/ANDROID_HOME **MISSING** → APK **BLOCKED**
 - Xiaomi 14: чек-лист X14-01…20 готов; device **NOT RUN**
 - UI: светлый фон; бирюза на кнопках; истекшая сессия → «Войти снова»
-- UI public redesign: локальная проверка desktop/mobile на `/`, `/events`, `/login`, `/register`, `/legal/privacy_policy`, `/events/1` (Kazan dry-run DB). Вкладки табло и гостевой CTA сохранены. Staging web ещё без этой вёрстки.
+- UI public redesign: локальная проверка desktop/mobile; стенд 2026-12-24 — `/`, `/events`, `/login`, `/register` с новой вёрсткой. Гостевая афиша стенда пустая (`items: []`).
 - pytest 2026-12-24: `test_public_events` + `test_mail_service` + `test_health` + `test_auth` — 24 passed.
 - Virtual dry-run 2026-12-24: `scripts/dry_run_judge_organizer.py` на изолированной БД — PASS (не замена полевого пилота).
 

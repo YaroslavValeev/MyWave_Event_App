@@ -95,7 +95,7 @@ PY
 
 ## B. Публичный HTTPS URL
 
-**Факт на 2026-12-24:** `https://event.mywavewake.ru` уже открыт, `/health` отвечает `0.5.20`. DNS/nginx/сертификат стоят. Осталось выложить новый web после вашего ок и проверить вход с телефона.
+**Факт на 2026-12-24:** `https://event.mywavewake.ru` открыт, `/health` = `0.5.20`, web `b393adb` выложен. DNS/nginx/сертификат стоят. Осталось проверить вход с телефона владельца и SMTP.
 
 Рабочий корень на VPS:
 
@@ -138,7 +138,7 @@ docker system prune -af --volumes=false
 df -h /
 ```
 
-**Факт на 2026-12-24:** `/` = **94%** (47G из 50G). Docker images ~13.6G, build cache ~2.7G (из них reclaimable ~2.0G). `prune` снимет часть кэша и не заменяет разбор `/var/www/mywave` (~4.9G). Не удаляйте volume `staging_api_data`.
+**Факт на 2026-12-24:** до выкладки `/` = 95%. `docker system prune -af --volumes=false` освободил ~3.6G (диск 88%). После rebuild `/` = **92%** (46G/50G). Volume `staging_api_data` не удалялся. Дальше нужен разбор `/var/www/mywave` и прочих сервисов.
 
 **Критерий:** использование корневого раздела < 85%.
 
