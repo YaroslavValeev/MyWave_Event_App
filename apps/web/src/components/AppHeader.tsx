@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { clearSession, getStoredToken, getStoredUser, getUnreadCount, SESSION_CHANGED_EVENT, type UserOut } from "@/lib/api";
 import { loginHref } from "@/lib/format";
 import { ROLE_LABELS, isStaffRole, type Role } from "@/lib/roles";
+import { WaveMark } from "@/components/WaveMark";
 import styles from "./AppHeader.module.css";
 
 type AppHeaderProps = {
@@ -112,7 +113,8 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
     <header className={styles.header}>
       <div className={styles.brandRow}>
         <Link href="/" className={styles.brand}>
-          MyWave Event
+          <WaveMark className={styles.mark} decorative />
+          <span>MyWave Event</span>
         </Link>
         {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
         {user ? (

@@ -51,19 +51,27 @@ export default function EventsPage() {
     <>
       <AppHeader subtitle="Соревнования" />
       <main id="main" className={styles.main}>
-        <div className={styles.itemHead}>
-          <h1 className={styles.title}>События</h1>
-          {canCreate ? (
-            <Link href="/events/new" className="btn btnPrimary btnSm">
-              Создать соревнование
-            </Link>
-          ) : null}
-        </div>
+        <section className={styles.posterHero} aria-labelledby="events-title">
+          <p className={styles.posterKicker}>Афиша стартов</p>
+          <div className={styles.itemHead}>
+            <h1 id="events-title" className={styles.posterTitle}>
+              События
+            </h1>
+            {canCreate ? (
+              <Link href="/events/new" className="btn btnPrimary btnSm">
+                Создать соревнование
+              </Link>
+            ) : null}
+          </div>
+          <p className={styles.posterLead}>
+            Здесь только реальные события из системы. Гость видит опубликованные старты, черновики остаются у команды.
+          </p>
+        </section>
 
         {state.kind === "loading" ? (
-          <p className={styles.muted} aria-live="polite">
-            Загрузка…
-          </p>
+          <div className={styles.posterEmpty} aria-live="polite">
+            Загружаем афишу…
+          </div>
         ) : null}
 
         {state.kind === "error" ? (
@@ -74,23 +82,23 @@ export default function EventsPage() {
         ) : null}
 
         {state.kind === "empty" ? (
-          <div className={styles.panel} role="status">
+          <div className={styles.posterEmpty} role="status">
+            <strong>Пока нет открытых событий</strong>
             <p>
-              Пока нет открытых событий.
               {canCreate ? (
                 <>
-                  {" "}
+                  Черновик можно создать сейчас. Гости увидят старт только после публикации.{" "}
                   <Link href="/events/new">Создать черновик</Link>
                 </>
               ) : (
-                " Организатор опубликует старт здесь."
+                "Организатор опубликует старт здесь."
               )}
             </p>
           </div>
         ) : null}
 
         {state.kind === "ok" ? (
-          <ul className={styles.list}>
+          <ul className={styles.posterList}>
             {state.events.map((event) => (
               <EventCard key={event.id} event={event} />
             ))}

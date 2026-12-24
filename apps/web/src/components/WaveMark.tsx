@@ -1,15 +1,17 @@
 type WaveMarkProps = {
   className?: string;
   title?: string;
+  decorative?: boolean;
 };
 
-export function WaveMark({ className, title = "MyWave Event" }: WaveMarkProps) {
+export function WaveMark({ className, title = "MyWave Event", decorative = false }: WaveMarkProps) {
   return (
     <svg
       className={className}
       viewBox="0 0 48 48"
-      role="img"
-      aria-label={title}
+      role={decorative ? "presentation" : "img"}
+      aria-label={decorative ? undefined : title}
+      aria-hidden={decorative || undefined}
       focusable="false"
     >
       <rect width="48" height="48" rx="14" fill="#08343c" />

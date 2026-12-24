@@ -4,6 +4,8 @@
 
 - SMTP: при недоступности порта 587 пробуем implicit TLS 465 (Gmail), IPv4 first.
 - Script: `scripts/dry_run_judge_organizer.py` — виртуальный organizer+judge (не замена полевого пилота).
+- UI: публичные страницы в водном стиле — hero, шапка с WaveMark, афиша событий, карточки входа. Функции и состав данных не менялись.
+- Docs: HTTPS стенда `event.mywavewake.ru` отмечен как живой; диск VPS 94% и SMTP timeout зафиксированы как owner-шаги.
 
 ## 0.5.20 — 2026-12-18
 

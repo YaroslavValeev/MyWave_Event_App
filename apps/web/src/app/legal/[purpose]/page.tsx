@@ -26,7 +26,7 @@ export default function LegalDocumentPage() {
   return (
     <>
       <AppHeader subtitle="Документы" />
-      <main id="main" className={styles.main}>
+      <main id="main" className={`${styles.main} ${styles.legalMain}`}>
         {error ? (
           <p className={styles.error} role="alert">
             {error}

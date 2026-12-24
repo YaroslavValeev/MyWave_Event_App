@@ -88,7 +88,7 @@ function LoginForm() {
   return (
     <>
       <AppHeader subtitle="Вход по телефону" />
-      <main id="main" className={styles.main}>
+      <main id="main" className={`${styles.main} ${styles.authMain}`}>
         <h1 className={styles.title}>Вход</h1>
         {searchParams.get("next") ? (
           <p className={styles.hint} role="status">

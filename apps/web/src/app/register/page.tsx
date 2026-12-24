@@ -73,7 +73,7 @@ export default function RegisterPage() {
   return (
     <>
       <AppHeader subtitle="Регистрация" />
-      <main id="main" className={styles.main}>
+      <main id="main" className={`${styles.main} ${styles.authMain}`}>
         <h1 className={styles.title}>Создать аккаунт</h1>
         <p className={styles.hint}>
           Участник входит сразу. Доступ судьи или организатора подтверждает организатор события.
