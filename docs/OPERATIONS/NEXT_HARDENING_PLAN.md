@@ -1,4 +1,4 @@
-# План дожима staging / DoD v1 (2026-11-01)
+# План дожима staging / DoD v1 (сверка 2026-12-24)
 
 ## Цель
 
@@ -13,9 +13,9 @@
 | 3 | `scripts/staging_up.sh` — up + network + health | код 0.5.14 | в этом релизе |
 | 4 | Runbook: туннель SSH, UFW, диск, SMTP, nginx-пример | docs | в этом релизе |
 | 5 | `/health` отдаёт `version` | код 0.5.14 | в этом релизе |
-| 6 | Owner: SMTP в `.env.staging` + перезапуск api | owner | pending |
-| 7 | Owner: публичный URL (nginx/домен) или стабильный туннель | owner | pending |
-| 8 | Owner: `docker system prune` при диске ≥85% | owner | pending |
+| 6 | Owner: SMTP-доставка OTP (порты 465/587 с VPS сейчас timeout) | owner | pending |
+| 7 | Owner: публичный URL `https://event.mywavewake.ru` | owner | **done** (HTTPS живой; новый web ещё не выложен) |
+| 8 | Owner: освободить диск VPS (`/` = 94% на 2026-12-24) | owner | pending |
 | 9 | Owner: полевой dry-run судья+организатор | owner | **блокер DoD v1** |
 | 10 | Media / FieldMoment / STT | код Stage 5+ | после пилота |
 | 11 | ~~Live board polish / PDF protocol~~ | код | PDF 0.5.18; DNS/DNF polish 0.5.20 |
@@ -23,11 +23,11 @@
 
 ## Критерий «staging hardened»
 
-- [ ] `curl /health` → `version` = текущий semver, `db_ok` true  
-- [ ] OTP: либо SMTP delivered, либо файл в `/data/mail_outbox`  
+- [x] `curl /health` → `version` = текущий semver, `db_ok` true (стенд 0.5.20, 2026-12-24)  
+- [ ] OTP: либо SMTP delivered, либо файл в `/data/mail_outbox` (outbox есть; SMTP 465/587 timeout)  
 - [ ] EventReport assemble → `AI: openai` при profile ollama (или cloud proxy)  
-- [ ] Web доступен: публичный URL **или** документированный SSH `-L`  
-- [ ] Диск < 85% после prune  
+- [x] Web доступен: публичный URL `https://event.mywavewake.ru`  
+- [ ] Диск < 85% после prune (на 2026-12-24 `/` = 94%)  
 
 ## Rollback
 

@@ -1,6 +1,6 @@
 # Owner-only checklist — только то, что может сделать владелец
 
-Дата: 2026-12-18 (Europe/Moscow).  
+Дата: 2026-12-24 (Europe/Moscow).  
 Агенты закрывают код/CI/доки; ниже — шаги **только с вашими секретами, DNS, устройством и людьми**.
 
 Рабочий корень на VPS (подставьте свой путь, если другой):
@@ -93,40 +93,36 @@ PY
 
 ---
 
-## B. Публичный HTTPS URL (nginx + DNS)
+## B. Публичный HTTPS URL
 
-**Зачем:** доступ без SSH-туннеля для судьи/организатора на площадке.
+**Факт на 2026-12-24:** `https://event.mywavewake.ru` уже открыт, `/health` отвечает `0.5.20`. DNS/nginx/сертификат стоят. Осталось выложить новый web после вашего ок и проверить вход с телефона.
 
-1. Выберите отдельные хосты (не ломая Site_MyWave), например:
-   - web: `event.example.ru`
-   - api: `event-api.example.ru` (или path `/api` на одном хосте — как в вашем nginx-плане)
-2. DNS: A/AAAA на IP VPS.
-3. Скопируйте пример и подставьте `server_name` / upstream:
+Рабочий корень на VPS:
 
 ```bash
-sudo cp docs/OPERATIONS/nginx-mwe-staging.example.conf /etc/nginx/sites-available/mwe-staging
-sudo nano /etc/nginx/sites-available/mwe-staging
-sudo ln -sf /etc/nginx/sites-available/mwe-staging /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
+cd /var/www/mywave-event-app
+git pull origin main
 ```
 
-4. Certbot (если используете Let’s Encrypt):
+Проверьте в `.env.staging` (не коммитьте):
 
-```bash
-sudo certbot --nginx -d event.example.ru -d event-api.example.ru
+```env
+API_PUBLIC_URL=https://event.mywavewake.ru
+PUBLIC_WEB_URL=https://event.mywavewake.ru
+CORS_ORIGINS=https://event.mywavewake.ru
+NEXT_PUBLIC_API_BASE_URL=https://event.mywavewake.ru
 ```
 
-5. Обновите в `.env.staging` `PUBLIC_WEB_URL`, `API_PUBLIC_URL`, `CORS_ORIGINS` на **https**-URL.
-6. Пересоберите web с новым `NEXT_PUBLIC_API_BASE_URL`:
+Пересборка после merge нового UI:
 
 ```bash
-# в compose / .env.staging задайте NEXT_PUBLIC_API_BASE_URL=https://event-api.example.ru
 docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build web api
+curl -sS https://event.mywavewake.ru/health
 ```
 
-7. UFW / панель хостинга: открыть 80/443; **не** открывать 8001 наружу без необходимости.
+Гость видит только опубликованные события. Пустой список на стенде сейчас значит: события ещё в черновике.
 
-**Критерий готовности:** с телефона (мобильный интернет) открывается web, логин OTP работает, `curl https://…/health` ок.
+**Критерий готовности:** с телефона открывается `https://event.mywavewake.ru`, `/health` ок, OTP либо на почте, либо в outbox.
 
 Подробнее: [STAGING.md](./STAGING.md), [SERVER_COMMANDS.md](./SERVER_COMMANDS.md).
 
@@ -141,6 +137,8 @@ docker system prune -af --volumes=false
 # НЕ удаляйте volume staging_api_data без бэкапа
 df -h /
 ```
+
+**Факт на 2026-12-24:** `/` = **94%** (47G из 50G). Docker images ~13.6G, build cache ~2.7G (из них reclaimable ~2.0G). `prune` снимет часть кэша и не заменяет разбор `/var/www/mywave` (~4.9G). Не удаляйте volume `staging_api_data`.
 
 **Критерий:** использование корневого раздела < 85%.
 

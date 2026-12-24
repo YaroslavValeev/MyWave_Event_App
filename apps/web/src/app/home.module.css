@@ -1,35 +1,50 @@
+.page {
+  padding-bottom: 2.5rem;
+}
+
 .hero {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  min-height: auto;
-  padding: 1.5rem 0 2.5rem;
+  position: relative;
+  overflow: hidden;
+  margin: 0.75rem 0 2rem;
+  padding: clamp(1.6rem, 4vw, 3.2rem) clamp(1.15rem, 4vw, 3rem) 4.4rem;
+  border-radius: 1.5rem;
+  color: var(--foam-light);
+  background:
+    radial-gradient(ellipse 50% 70% at 88% 12%, color-mix(in srgb, #5eead4 28%, transparent), transparent 55%),
+    radial-gradient(ellipse 40% 50% at 8% 90%, color-mix(in srgb, #22d3ee 18%, transparent), transparent 50%),
+    linear-gradient(145deg, #08343c 0%, #0b4d55 48%, #0f766e 100%);
+  box-shadow: var(--shadow);
+}
+
+.heroInner {
+  position: relative;
+  z-index: 1;
   max-width: 40rem;
 }
 
-.brand {
-  margin: 0 0 0.5rem;
-  font-family: var(--font-display);
-  font-size: 0.95rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+.kicker {
+  margin: 0 0 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--teal-deep);
-  line-height: 1.15;
+  color: #99f6e4;
 }
 
 .headline {
-  margin: 0 0 0.85rem;
-  font-size: clamp(1.35rem, 5.5vw, 1.85rem);
-  font-weight: 600;
-  color: var(--ink);
+  margin: 0 0 0.9rem;
+  font-size: clamp(1.85rem, 6vw, 3.35rem);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.08;
+  color: #f4fffd;
 }
 
 .lead {
-  margin: 0 0 1.75rem;
-  font-size: clamp(0.98rem, 3.2vw, 1.08rem);
-  color: var(--mist);
-  max-width: 32rem;
+  margin: 0 0 1.6rem;
+  max-width: 34rem;
+  font-size: clamp(1rem, 2.4vw, 1.15rem);
+  color: color-mix(in srgb, #f4fffd 82%, #99f6e4);
 }
 
 .ctaGroup {
@@ -43,53 +58,118 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 2.75rem;
-  padding: 0.65rem 1.25rem;
-  font-weight: 600;
+  min-height: 2.85rem;
+  padding: 0.7rem 1.25rem;
+  font-weight: 700;
   text-decoration: none;
-  border-radius: 0.4rem;
-  border: 1px solid var(--teal-mid);
-  box-shadow: var(--shadow-sm);
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .ctaPrimary {
-  background: color-mix(in srgb, var(--sand-bright) 28%, white);
-  color: var(--teal-deep);
+  background: #f4fffd;
+  color: #08343c;
 }
 
 .ctaPrimary:hover {
-  background: color-mix(in srgb, var(--sand-bright) 42%, white);
-  box-shadow: var(--shadow);
+  background: #ffffff;
+  transform: translateY(-1px);
 }
 
 .ctaSecondary {
-  background: var(--surface);
-  color: var(--teal-deep);
+  background: color-mix(in srgb, #f4fffd 8%, transparent);
+  color: #f4fffd;
+  border-color: color-mix(in srgb, #99f6e4 45%, transparent);
 }
 
 .ctaSecondary:hover {
-  background: color-mix(in srgb, var(--teal-mid) 8%, white);
+  background: color-mix(in srgb, #f4fffd 16%, transparent);
 }
 
-.featured {
-  margin-top: 2.5rem;
+.waves {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  width: 100%;
+  height: 4.4rem;
 }
 
-.featuredTitle {
-  margin: 0 0 0.75rem;
-  font-size: 1rem;
+.section {
+  margin: 0 0 2rem;
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: clamp(1.25rem, 3vw, 1.6rem);
+}
+
+.sectionLead {
+  margin: 0.3rem 0 0;
   color: var(--mist);
-  font-weight: 600;
 }
 
-.featuredList {
+.featuredList,
+.roleGrid {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: grid;
+  gap: 1rem;
 }
 
-@media (max-width: 360px) {
+.featuredList {
+  grid-template-columns: repeat(auto-fit, minmax(16.5rem, 1fr));
+}
+
+.roleGrid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.roleCard {
+  padding: 1.15rem 1.2rem 1.25rem;
+  border-radius: 1.15rem;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, white 88%, #ccfbf1);
+  box-shadow: var(--shadow-sm);
+}
+
+.roleCard h3 {
+  margin: 0 0 0.45rem;
+  font-size: 1.05rem;
+}
+
+.roleCard p {
+  margin: 0;
+  color: var(--mist);
+}
+
+.emptyNote {
+  margin: 0;
+  padding: 1.1rem 1.2rem;
+  border-radius: 1rem;
+  border: 1px dashed var(--border);
+  background: color-mix(in srgb, white 80%, #ccfbf1);
+  color: var(--mist);
+}
+
+@media (max-width: 800px) {
+  .roleGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 420px) {
   .ctaGroup {
     flex-direction: column;
   }

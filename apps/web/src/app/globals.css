@@ -1,29 +1,31 @@
 :root {
-  --night: #f3fbfb;
-  --ink: #12383c;
-  --teal-deep: #0f766e;
+  --night: #eef7f6;
+  --ink: #102f34;
+  --teal-deep: #0f5f59;
   --teal-mid: #14b8a6;
   --foam: #12383c;
-  --mist: #5b7c80;
+  --mist: #4d6d72;
   --sand: #0d9488;
   --sand-bright: #2dd4bf;
+  --water-deep: #072f36;
+  --foam-light: #f4fffd;
   --focus: #14b8a6;
   --danger: #b42318;
   --success: #0f9f6e;
   --status-pending: #d97706;
   --surface: #ffffff;
-  --border: color-mix(in srgb, var(--teal-mid) 38%, white);
+  --border: color-mix(in srgb, var(--teal-mid) 32%, white);
   --line: var(--border);
-  --shadow: 0 6px 18px color-mix(in srgb, var(--teal-mid) 22%, transparent);
-  --shadow-sm: 0 3px 10px color-mix(in srgb, var(--teal-mid) 16%, transparent);
+  --shadow: 0 12px 30px color-mix(in srgb, #072f36 14%, transparent);
+  --shadow-sm: 0 4px 14px color-mix(in srgb, #072f36 10%, transparent);
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
   --space-5: 1.5rem;
   --space-6: 2rem;
-  --radius-sm: 0.5rem;
-  --radius-md: 0.75rem;
+  --radius-sm: 0.65rem;
+  --radius-md: 1rem;
   --touch: 2.75rem;
 
   --font-display: "Segoe UI", "Trebuchet MS", system-ui, sans-serif;
@@ -45,14 +47,15 @@ html {
 body {
   margin: 0;
   min-height: 100vh;
+  overflow-x: hidden;
   font-family: var(--font-body);
   font-size: 1rem;
   line-height: 1.55;
   color: var(--ink);
   background:
-    radial-gradient(ellipse 80% 50% at 8% -8%, color-mix(in srgb, var(--teal-mid) 18%, white), transparent 55%),
-    radial-gradient(ellipse 55% 40% at 100% 0%, color-mix(in srgb, var(--sand-bright) 20%, white), transparent 50%),
-    linear-gradient(180deg, #eefafa 0%, var(--night) 40%, #e7f6f4 100%);
+    radial-gradient(ellipse 70% 45% at 0% -10%, color-mix(in srgb, var(--teal-mid) 22%, white), transparent 58%),
+    radial-gradient(ellipse 50% 38% at 100% 0%, color-mix(in srgb, #67e8f9 18%, white), transparent 52%),
+    linear-gradient(180deg, #e7f6f4 0%, var(--night) 42%, #e4f3f1 100%);
   background-attachment: fixed;
 }
 
@@ -74,7 +77,7 @@ textarea:focus-visible {
 }
 
 .shell {
-  width: min(100% - 1.5rem, 60rem);
+  width: min(100% - 1.5rem, 72rem);
   margin-inline: auto;
   padding: 0.5rem 0 5.5rem;
 }
@@ -142,15 +145,16 @@ textarea {
 }
 
 .btnPrimary {
-  background: color-mix(in srgb, var(--sand-bright) 28%, white);
-  color: var(--teal-deep);
-  border-color: var(--teal-mid);
+  background: linear-gradient(180deg, #14998d 0%, var(--teal-deep) 100%);
+  color: #f4fffd;
+  border-color: #0c5852;
   box-shadow: var(--shadow);
 }
 
 .btnPrimary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--sand-bright) 42%, white);
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--teal-mid) 28%, transparent);
+  background: linear-gradient(180deg, #17aa9c 0%, #0d6b64 100%);
+  color: #ffffff;
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--teal-deep) 28%, transparent);
 }
 
 .btnSecondary {

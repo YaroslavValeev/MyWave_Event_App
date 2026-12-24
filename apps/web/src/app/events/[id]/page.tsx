@@ -1016,57 +1016,59 @@ export default function EventDetailPage() {
 
         {detail ? (
           <>
-            <div className={styles.itemHead}>
-              <h1 className={styles.title}>{detail.title}</h1>
-              <StatusBadge status={detail.status} />
-            </div>
-            {detail.archived ? (
-              <div className={styles.panel} role="status">
-                <strong>Архив</strong>
-                <p className={styles.muted}>
-                  Событие завершено или отменено — только просмотр. Экспорт протокола доступен.
-                </p>
-                {canOrganize ? (
-                  <button
-                    type="button"
-                    className="btn btnPrimary btnSm"
-                    onClick={() => {
-                      const token = getStoredToken();
-                      if (!token) return;
-                      void updateEventStatus(token, eventId, "live")
-                        .then(() => getEventDetail(token, eventId))
-                        .then((d) => setDetail(d))
-                        .catch((err) =>
-                          setError(err instanceof ApiError ? err.message : "Не удалось открыть событие"),
-                        );
-                    }}
-                  >
-                    Вернуть в работу
-                  </button>
-                ) : null}
+            <section className={styles.eventBanner}>
+              <div className={styles.itemHead}>
+                <h1 className={styles.bannerTitle}>{detail.title}</h1>
+                <StatusBadge status={detail.status} />
               </div>
-            ) : null}
-            {detail.description ? <p className={styles.itemDesc}>{detail.description}</p> : null}
-            <dl className={styles.meta}>
-              <div>
-                <dt>Город</dt>
-                <dd>{detail.city || "—"}</dd>
-              </div>
-              <div>
-                <dt>Даты</dt>
-                <dd>{formatEventPeriod(detail.starts_at, detail.ends_at)}</dd>
-              </div>
-              <div>
-                <dt>Дисциплины</dt>
-                <dd>{detail.disciplines || "—"}</dd>
-              </div>
-              <div>
-                <dt>Состав</dt>
-                <dd>
-                  {detail.participants_count} участников · {detail.categories_count} категорий
-                </dd>
-              </div>
-            </dl>
+              {detail.archived ? (
+                <div className={styles.panel} role="status">
+                  <strong>Архив</strong>
+                  <p className={styles.muted}>
+                    Событие завершено или отменено — только просмотр. Экспорт протокола доступен.
+                  </p>
+                  {canOrganize ? (
+                    <button
+                      type="button"
+                      className="btn btnPrimary btnSm"
+                      onClick={() => {
+                        const token = getStoredToken();
+                        if (!token) return;
+                        void updateEventStatus(token, eventId, "live")
+                          .then(() => getEventDetail(token, eventId))
+                          .then((d) => setDetail(d))
+                          .catch((err) =>
+                            setError(err instanceof ApiError ? err.message : "Не удалось открыть событие"),
+                          );
+                      }}
+                    >
+                      Вернуть в работу
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {detail.description ? <p className={styles.itemDesc}>{detail.description}</p> : null}
+              <dl className={styles.meta}>
+                <div>
+                  <dt>Город</dt>
+                  <dd>{detail.city || "—"}</dd>
+                </div>
+                <div>
+                  <dt>Даты</dt>
+                  <dd>{formatEventPeriod(detail.starts_at, detail.ends_at)}</dd>
+                </div>
+                <div>
+                  <dt>Дисциплины</dt>
+                  <dd>{detail.disciplines || "—"}</dd>
+                </div>
+                <div>
+                  <dt>Состав</dt>
+                  <dd>
+                    {detail.participants_count} участников · {detail.categories_count} категорий
+                  </dd>
+                </div>
+              </dl>
+            </section>
 
             <JourneyGuidancePanel eventId={String(eventId)} />
 

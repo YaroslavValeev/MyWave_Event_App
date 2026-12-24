@@ -3,6 +3,27 @@
   max-width: 28rem;
 }
 
+.authMain {
+  max-width: 32rem;
+  margin: 1.25rem auto 0;
+  padding: 1.35rem 1.3rem 1.5rem;
+  border-radius: 1.25rem;
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(180deg, #ffffff 0%, #f4fbfb 100%);
+  box-shadow: var(--shadow);
+}
+
+.legalMain {
+  max-width: 44rem;
+  margin: 1rem auto 0;
+  padding: 1.25rem 1.3rem 1.5rem;
+  border-radius: 1.2rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
 .title {
   margin: 0 0 0.5rem;
   font-size: clamp(1.4rem, 5vw, 1.75rem);
@@ -89,17 +110,17 @@
 .submit {
   min-height: 2.85rem;
   padding: 0.65rem 1.2rem;
-  border: 1px solid var(--teal-mid);
-  border-radius: 0.4rem;
-  background: color-mix(in srgb, var(--sand-bright) 28%, white);
-  color: var(--teal-deep);
+  border: 1px solid #0c5852;
+  border-radius: 0.7rem;
+  background: linear-gradient(180deg, #14998d 0%, var(--teal-deep) 100%);
+  color: #f4fffd;
   font-weight: 600;
   cursor: pointer;
   box-shadow: var(--shadow);
 }
 
 .submit:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--sand-bright) 42%, white);
+  background: linear-gradient(180deg, #17aa9c 0%, #0d6b64 100%);
 }
 
 .submit:disabled {

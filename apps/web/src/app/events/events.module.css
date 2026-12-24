@@ -2,9 +2,83 @@
   padding: 1.5rem 0 2rem;
 }
 
+.posterHero {
+  margin: 0 0 1.25rem;
+  padding: 1.25rem 1.3rem 1.35rem;
+  border-radius: 1.25rem;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, #08343c 92%, #0f766e), #0f766e);
+  color: #f4fffd;
+  box-shadow: var(--shadow);
+}
+
+.posterKicker {
+  margin: 0 0 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #99f6e4;
+}
+
+.posterTitle {
+  margin: 0;
+  color: #f4fffd;
+  font-size: clamp(1.6rem, 4vw, 2.2rem);
+}
+
+.posterLead {
+  margin: 0.7rem 0 0;
+  max-width: 40rem;
+  color: color-mix(in srgb, #f4fffd 82%, #99f6e4);
+}
+
+.posterList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 1rem;
+}
+
+.posterEmpty {
+  padding: 1.25rem 1.3rem;
+  border-radius: 1.1rem;
+  border: 1px dashed color-mix(in srgb, var(--teal-mid) 40%, white);
+  background: color-mix(in srgb, white 82%, #ccfbf1);
+  color: var(--mist);
+}
+
+.posterEmpty strong {
+  display: block;
+  margin-bottom: 0.4rem;
+  color: var(--ink);
+}
+
+.posterEmpty p {
+  margin: 0;
+}
+
+.eventBanner {
+  margin: 0.4rem 0 1rem;
+  padding: 1.15rem 1.2rem 1.2rem;
+  border-radius: 1.2rem;
+  border: 1px solid var(--border);
+  background:
+    linear-gradient(180deg, #ffffff 0%, #f3fbfb 100%);
+  box-shadow: var(--shadow-sm);
+}
+
 .title {
   margin: 0 0 1.25rem;
   font-size: clamp(1.4rem, 5vw, 1.75rem);
+}
+
+.bannerTitle {
+  margin: 0;
+  font-size: clamp(1.35rem, 4.4vw, 1.85rem);
+  line-height: 1.2;
 }
 
 .muted {

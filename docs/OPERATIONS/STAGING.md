@@ -1,7 +1,7 @@
 # Staging
 
-**Дата:** 2026-11-01  
-**Статус:** remote Docker staging на VPS; публичный URL — через туннель или nginx (owner).
+**Дата:** 2026-12-24  
+**Статус:** remote Docker staging на VPS; публичный HTTPS уже открыт: `https://event.mywavewake.ru`. Выкладка нового web и SMTP-доставка — owner.
 
 План дожима: [NEXT_HARDENING_PLAN.md](./NEXT_HARDENING_PLAN.md).
 
@@ -58,7 +58,7 @@ ENABLE_EVENT_REPORT_LLM=1
 
 Прямой `api.openai.com` с VPS в РФ часто даёт `403 unsupported_country_region_territory`.
 
-## Доступ с ПК владельца (пока нет публичного DNS)
+## Доступ с ПК владельца (запасной туннель, если HTTPS недоступен)
 
 ```powershell
 ssh -N -L 127.0.0.1:18001:127.0.0.1:8001 -L 127.0.0.1:13001:127.0.0.1:3001 root@SERVER_IP
@@ -85,10 +85,11 @@ docker compose -f docker-compose.staging.yml exec api \
 docker compose -f docker-compose.staging.yml --env-file .env.staging up -d api
 ```
 
-## Публичный URL (owner)
+## Публичный URL
 
+Рабочий хост: `https://event.mywavewake.ru` (один хост, API через тот же origin).  
 Пример vhost: [nginx-mwe-staging.example.conf](./nginx-mwe-staging.example.conf).  
-Нужны: DNS A-запись, отдельный `server_name` (не ломать Site_MyWave), rebuild web с новыми `NEXT_PUBLIC_*`, UFW/панель firewall для 80/443.
+После смены UI нужен rebuild web с актуальными `NEXT_PUBLIC_*`. DNS/nginx уже стоят; повторная выкладка — owner.
 
 ## Диск
 
