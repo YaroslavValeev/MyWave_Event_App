@@ -1,7 +1,7 @@
 # Staging
 
 **Дата:** 2026-12-24  
-**Статус:** remote Docker staging на VPS; публичный HTTPS уже открыт: `https://event.mywavewake.ru`. Выкладка нового web и SMTP-доставка — owner.
+**Статус:** remote Docker staging на VPS; публичный HTTPS `https://event.mywavewake.ru` открыт, web `b393adb` выложен 2026-12-24. SMTP-доставка — owner.
 
 План дожима: [NEXT_HARDENING_PLAN.md](./NEXT_HARDENING_PLAN.md).
 

@@ -14,8 +14,8 @@
 | 4 | Runbook: туннель SSH, UFW, диск, SMTP, nginx-пример | docs | в этом релизе |
 | 5 | `/health` отдаёт `version` | код 0.5.14 | в этом релизе |
 | 6 | Owner: SMTP-доставка OTP (порты 465/587 с VPS сейчас timeout) | owner | pending |
-| 7 | Owner: публичный URL `https://event.mywavewake.ru` | owner | **done** (HTTPS живой; новый web ещё не выложен) |
-| 8 | Owner: освободить диск VPS (`/` = 94% на 2026-12-24) | owner | pending |
+| 7 | Публичный URL `https://event.mywavewake.ru` + web `b393adb` | owner/агент | **done** 2026-12-24 |
+| 8 | Диск VPS (`/` = 92% после prune/rebuild 2026-12-24) | owner | pending, всё ещё ≥85% |
 | 9 | Owner: полевой dry-run судья+организатор | owner | **блокер DoD v1** |
 | 10 | Media / FieldMoment / STT | код Stage 5+ | после пилота |
 | 11 | ~~Live board polish / PDF protocol~~ | код | PDF 0.5.18; DNS/DNF polish 0.5.20 |
@@ -27,7 +27,7 @@
 - [ ] OTP: либо SMTP delivered, либо файл в `/data/mail_outbox` (outbox есть; SMTP 465/587 timeout)  
 - [ ] EventReport assemble → `AI: openai` при profile ollama (или cloud proxy)  
 - [x] Web доступен: публичный URL `https://event.mywavewake.ru`  
-- [ ] Диск < 85% после prune (на 2026-12-24 `/` = 94%)  
+- [ ] Диск < 85% после prune (после выкладки 2026-12-24 `/` = 92%)  
 
 ## Rollback
 
