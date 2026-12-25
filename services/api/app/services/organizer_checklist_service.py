@@ -7,6 +7,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.category import Category
@@ -25,7 +26,9 @@ from app.schemas.organizer_checklist import (
     OrganizerChecklistCustomCreate,
     OrganizerChecklistItemUpdate,
 )
+from app.domain.consent import PURPOSE_PUBLISH
 from app.services.audit_service import append_audit
+from app.services.consent_service import has_active_consent
 from app.services.event_service import EventServiceError, can_write_events, create_event, get_event
 from app.services.organizer_catalog import (
     CATALOG_ID,
@@ -60,11 +63,7 @@ def create_import_session(db: Session, data: ChecklistImportCreate) -> tuple[Che
     if unknown:
         raise EventServiceError("unknown_item", "Переданы неизвестные пункты чек-листа", 400)
 
-    existing = db.scalar(
-        select(ChecklistImportSession).where(
-            ChecklistImportSession.idempotency_key == data.idempotency_key
-        )
-    )
+    existing = _session_by_idempotency_key(db, data.idempotency_key)
     if existing is not None:
         return existing, True
 
@@ -78,9 +77,25 @@ def create_import_session(db: Session, data: ChecklistImportCreate) -> tuple[Che
         expires_at=_utcnow() + timedelta(hours=IMPORT_TTL_HOURS),
     )
     db.add(session)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Parallel retry with the same key: keep one import bound to one future event.
+        db.rollback()
+        raced = _session_by_idempotency_key(db, data.idempotency_key)
+        if raced is None:
+            raise
+        return raced, True
     db.refresh(session)
     return session, False
+
+
+def _session_by_idempotency_key(db: Session, idempotency_key: str) -> ChecklistImportSession | None:
+    return db.scalar(
+        select(ChecklistImportSession).where(
+            ChecklistImportSession.idempotency_key == idempotency_key
+        )
+    )
 
 
 def get_import_session(db: Session, import_id: str) -> ChecklistImportSession:
@@ -134,13 +149,11 @@ def consume_import(
             403,
         )
     session = get_import_session(db, import_id)
-    if session.consumed_event_id is not None:
-        event = db.get(Event, session.consumed_event_id)
-        if event is None:
-            raise EventServiceError("not_found", "Связанное событие не найдено", 404)
-        return event, True
+    bound = _event_bound_to_import(db, session)
+    if bound is not None:
+        return bound, True
 
-    slug = f"checklist-draft-{session.import_id[:10].lower().replace('_', 'x').replace('-', 'y')}"
+    slug = _draft_slug(session.import_id)
     try:
         event = create_event(
             db,
@@ -170,6 +183,11 @@ def consume_import(
         import_id=session.import_id,
         wished_ids=set(json.loads(session.wished_item_ids_json or "[]")),
     )
+    # Re-read after event create: a parallel consume may already have bound this import.
+    session = get_import_session(db, import_id)
+    bound = _event_bound_to_import(db, session)
+    if bound is not None and bound.id != event.id:
+        return bound, True
     session.consumed_event_id = event.id
     session.consumed_by_user_id = actor.id
     session.consumed_at = _utcnow()
@@ -183,9 +201,40 @@ def consume_import(
         payload={"import_id": session.import_id, "template_version": session.template_version},
         enabled=audit_enabled,
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        session = get_import_session(db, import_id)
+        bound = _event_bound_to_import(db, session)
+        if bound is None:
+            raise
+        return bound, True
     db.refresh(event)
     return event, False
+
+
+def _draft_slug(import_id: str) -> str:
+    return f"checklist-draft-{import_id[:10].lower().replace('_', 'x').replace('-', 'y')}"
+
+
+def _event_bound_to_import(db: Session, session: ChecklistImportSession) -> Event | None:
+    if session.consumed_event_id is not None:
+        event = db.get(Event, session.consumed_event_id)
+        if event is None:
+            raise EventServiceError("not_found", "Связанное событие не найдено", 404)
+        return event
+    instance = db.scalar(
+        select(EventOrganizerChecklist).where(EventOrganizerChecklist.import_id == session.import_id)
+    )
+    if instance is None:
+        return None
+    event = db.get(Event, instance.event_id)
+    if event is None:
+        return None
+    session.consumed_event_id = event.id
+    db.flush()
+    return event
 
 
 def ensure_organizer_checklist(
@@ -320,6 +369,19 @@ def build_event_preview(db: Session, *, event_id: int, kind: str, actor: User | 
     event = get_event(db, event_id=event_id, actor=actor)
     if kind not in {"official", "sport", "spectator"}:
         raise EventServiceError("unknown_preview", "Неизвестный тип предпросмотра", 400)
+    if kind == "sport":
+        if actor is None:
+            raise EventServiceError(
+                "unauthorized",
+                "Спортивный предпросмотр доступен только после входа организатора",
+                401,
+            )
+        if not can_write_events(actor):
+            raise EventServiceError(
+                "forbidden",
+                "Спортивный предпросмотр доступен организатору или администратору",
+                403,
+            )
 
     categories = list(
         db.scalars(select(Category).where(Category.event_id == event_id).order_by(Category.id)).all()
@@ -403,12 +465,18 @@ def build_event_preview(db: Session, *, event_id: int, kind: str, actor: User | 
         "promo": event.description,
         "program": [{"code": c.code, "title": c.title} for c in categories],
         "participants": [
-            {"display_name": p.full_name, "club": p.club}
-            for p in participants
+            _spectator_participant_card(participant)
+            for participant in participants
+            if _may_publish_spectator_name(db, participant)
         ],
         "published_results": [
-            {"participant_id": r.participant_id, "score": r.score, "place": getattr(r, "place", None)}
+            {
+                "participant_id": r.participant_id,
+                "score": r.score,
+                "place": getattr(r, "place", None),
+            }
             for r in published_results
+            if _result_name_may_be_public(db, r, participants)
         ],
         "hidden": [
             "medical",
@@ -421,6 +489,26 @@ def build_event_preview(db: Session, *, event_id: int, kind: str, actor: User | 
     return {"kind": kind, "event_id": event.id, "title": event.title, "status": event.status, "public_safe": True, "payload": payload}
 
 
+def _may_publish_spectator_name(db: Session, participant: Participant) -> bool:
+    if not participant.user_id:
+        return False
+    return has_active_consent(db, user_id=participant.user_id, purpose=PURPOSE_PUBLISH)
+
+
+def _spectator_participant_card(participant: Participant) -> dict:
+    return {
+        "display_name": participant.full_name,
+        "club": participant.club,
+    }
+
+
+def _result_name_may_be_public(db: Session, result: Result, participants: list[Participant]) -> bool:
+    participant = next((row for row in participants if row.id == result.participant_id), None)
+    if participant is None:
+        return False
+    return _may_publish_spectator_name(db, participant)
+
+
 def _seed_instance(
     db: Session,
     *,
@@ -430,6 +518,17 @@ def _seed_instance(
     import_id: str | None,
     wished_ids: set[str],
 ) -> EventOrganizerChecklist:
+    existing = db.scalar(
+        select(EventOrganizerChecklist).where(EventOrganizerChecklist.event_id == event_id)
+    )
+    if existing is not None:
+        return existing
+    if import_id:
+        by_import = db.scalar(
+            select(EventOrganizerChecklist).where(EventOrganizerChecklist.import_id == import_id)
+        )
+        if by_import is not None:
+            return by_import
     instance = EventOrganizerChecklist(
         event_id=event_id,
         template_id=template_id,

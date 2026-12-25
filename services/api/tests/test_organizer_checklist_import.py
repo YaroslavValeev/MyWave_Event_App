@@ -115,6 +115,204 @@ def test_import_consume_is_idempotent_and_keeps_wishes(client):
             ]
 
 
+def _publish_event_with_athlete_and_draft_score(client, db_session, org):
+    created = client.post(
+        "/api/v1/events",
+        headers=org,
+        json={
+            "slug": "preview-privacy-cup",
+            "title": "Preview Privacy Cup",
+            "city": "Казань",
+            "status": "published",
+        },
+    )
+    assert created.status_code in {200, 201}, created.text
+    event_id = created.json()["id"]
+
+    from app.models.participant import Participant
+    from app.models.result import Result
+
+    participant = Participant(
+        event_id=event_id,
+        full_name="Секретный Спортсмен",
+        club="Тайный клуб",
+        status="accepted",
+        phone="+79005550001",
+    )
+    db_session.add(participant)
+    db_session.flush()
+    db_session.add(
+        Result(
+            event_id=event_id,
+            participant_id=participant.id,
+            status="draft",
+            score=91.25,
+            place=1,
+        )
+    )
+    db_session.commit()
+    return event_id, participant.id
+
+
+def test_sport_preview_hides_names_and_unpublished_scores_without_auth(client, db_session):
+    org = auth_header(client, "preview-org@example.com", "organizer")
+    event_id, _participant_id = _publish_event_with_athlete_and_draft_score(client, db_session, org)
+
+    anonymous = client.get(f"/api/v1/events/{event_id}/previews/sport")
+    assert anonymous.status_code == 401, anonymous.text
+    leaked = anonymous.text
+    assert "Секретный Спортсмен" not in leaked
+    assert "91.25" not in leaked
+
+    athlete = auth_header(client, "preview-athlete@example.com", "participant")
+    denied = client.get(f"/api/v1/events/{event_id}/previews/sport", headers=athlete)
+    assert denied.status_code == 403, denied.text
+    assert "Секретный Спортсмен" not in denied.text
+    assert "91.25" not in denied.text
+
+    allowed = client.get(f"/api/v1/events/{event_id}/previews/sport", headers=org)
+    assert allowed.status_code == 200, allowed.text
+    payload = allowed.json()["payload"]
+    assert any(row["full_name"] == "Секретный Спортсмен" for row in payload["athletes"])
+    assert any(row["score"] == 91.25 and row["status"] == "draft" for row in payload["results"])
+
+
+def test_spectator_preview_hides_names_without_publish_consent(client):
+    org = auth_header(client, "spec-org@example.com", "organizer")
+    created = client.post(
+        "/api/v1/events",
+        headers=org,
+        json={
+            "slug": "spectator-consent-cup",
+            "title": "Spectator Consent Cup",
+            "status": "registration_open",
+        },
+    )
+    assert created.status_code in {200, 201}, created.text
+    event_id = created.json()["id"]
+
+    from conftest import register_payload
+
+    registered = client.post(
+        "/api/v1/auth/register",
+        json=register_payload(
+            email="hidden.spectator@example.com",
+            phone="+79001110077",
+            display_name="Скрытый Зрительский Атлет",
+            accept_publish_name=False,
+        ),
+    )
+    assert registered.status_code == 200, registered.text
+    athlete_headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+    applied = client.post(
+        f"/api/v1/events/{event_id}/applications",
+        headers=athlete_headers,
+        json={"region": "Татарстан"},
+    )
+    assert applied.status_code == 201, applied.text
+    accepted = client.patch(
+        f"/api/v1/events/{event_id}/applications/{applied.json()['id']}",
+        headers=org,
+        json={"status": "accepted"},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+    hidden = client.get(f"/api/v1/events/{event_id}/previews/spectator")
+    assert hidden.status_code == 200, hidden.text
+    hidden_text = hidden.text
+    assert "Скрытый Зрительский Атлет" not in hidden_text
+    names = [row.get("display_name") for row in hidden.json()["payload"]["participants"]]
+    assert "Скрытый Зрительский Атлет" not in names
+
+    grant = client.post(
+        "/api/v1/me/consents",
+        headers=athlete_headers,
+        json={"purpose": "publish_name_and_results"},
+    )
+    assert grant.status_code == 200, grant.text
+
+    visible = client.get(f"/api/v1/events/{event_id}/previews/spectator")
+    assert visible.status_code == 200, visible.text
+    visible_names = [row.get("display_name") for row in visible.json()["payload"]["participants"]]
+    assert "Скрытый Зрительский Атлет" in visible_names
+
+
+def test_second_event_and_parallel_import_retries(client, db_session, monkeypatch):
+    first_payload = {
+        "template_id": "organizer-checklist",
+        "template_version": "2026.12.1",
+        "idempotency_key": "site-event-one-key",
+        "wished_item_ids": ["judge-1-1"],
+        "source": "site_checklist",
+    }
+    second_payload = {
+        **first_payload,
+        "idempotency_key": "site-event-two-key",
+        "wished_item_ids": ["aqua-2-1"],
+    }
+
+    first = client.post("/api/v1/checklist-imports", json=first_payload)
+    retry = client.post("/api/v1/checklist-imports", json=first_payload)
+    assert first.status_code == 201, first.text
+    assert retry.status_code == 201, retry.text
+    first_import_id = first.json()["import_id"]
+    assert retry.json()["import_id"] == first_import_id
+    assert retry.json()["reused"] is True
+
+    second = client.post("/api/v1/checklist-imports", json=second_payload)
+    assert second.status_code == 201, second.text
+    second_import_id = second.json()["import_id"]
+    assert second_import_id != first_import_id
+
+    from app.schemas.organizer_checklist import ChecklistImportCreate
+    from app.services import organizer_checklist_service as import_service
+
+    lookups = {"count": 0}
+    real_lookup = import_service._session_by_idempotency_key
+
+    def miss_once(db, key):
+        lookups["count"] += 1
+        if lookups["count"] == 1:
+            return None
+        return real_lookup(db, key)
+
+    monkeypatch.setattr(import_service, "_session_by_idempotency_key", miss_once)
+    raced, reused = import_service.create_import_session(
+        db_session,
+        ChecklistImportCreate(**first_payload),
+    )
+    assert reused is True
+    assert raced.import_id == first_import_id
+
+    org = auth_header(client, "second-event-org@example.com", "organizer")
+    first_consume = client.post(
+        f"/api/v1/checklist-imports/{first_import_id}/consume",
+        headers=org,
+    )
+    first_retry = client.post(
+        f"/api/v1/checklist-imports/{first_import_id}/consume",
+        headers=org,
+    )
+    second_consume = client.post(
+        f"/api/v1/checklist-imports/{second_import_id}/consume",
+        headers=org,
+    )
+    assert first_consume.status_code == 200, first_consume.text
+    assert first_retry.status_code == 200, first_retry.text
+    assert second_consume.status_code == 200, second_consume.text
+    first_event_id = first_consume.json()["event_id"]
+    assert first_retry.json()["event_id"] == first_event_id
+    assert first_retry.json()["reused"] is True
+    second_event_id = second_consume.json()["event_id"]
+    assert second_event_id != first_event_id
+
+    replay_second = client.post(
+        f"/api/v1/checklist-imports/{second_import_id}/consume",
+        headers=org,
+    )
+    assert replay_second.json()["event_id"] == second_event_id
+
+
 def test_participant_cannot_consume_import(client):
     created = client.post(
         "/api/v1/checklist-imports",

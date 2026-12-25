@@ -76,13 +76,13 @@
 | GET | `/api/v1/events/{id}/checklist` | Bearer | чеклист подготовки (auto-seed + auto-tick) |
 | PATCH | `/api/v1/events/{id}/checklist/{item_id}` | Bearer organizer+ | `{"is_done": true\|false}` |
 | GET | `/api/v1/checklist-templates/organizer` | no | каталог 73 пунктов организатора |
-| POST | `/api/v1/checklist-imports` | no | создать одноразовый import_id; повтор idempotency_key безопасен |
+| POST | `/api/v1/checklist-imports` | no | один `idempotency_key` = одно будущее событие; параллельный повтор безопасен; новый ключ создаёт новое соревнование |
 | GET | `/api/v1/checklist-imports/{import_id}` | no | предпросмотр импорта без ПДн |
-| POST | `/api/v1/checklist-imports/{import_id}/consume` | Bearer organizer+ | один draft Event ID; повтор возвращает то же событие |
+| POST | `/api/v1/checklist-imports/{import_id}/consume` | Bearer organizer+ | один draft Event ID на ключ импорта; повтор возвращает то же событие |
 | GET | `/api/v1/events/{id}/organizer-checklist` | Bearer | экземпляр 73 пунктов + свои пункты |
 | PATCH | `/api/v1/events/{id}/organizer-checklist/{item_pk}` | Bearer organizer+ | статус / комментарий / доказательство |
 | POST | `/api/v1/events/{id}/organizer-checklist/custom` | Bearer organizer+ | свой пункт |
-| GET | `/api/v1/events/{id}/previews/{kind}` | optional | `official` \| `sport` \| `spectator` |
+| GET | `/api/v1/events/{id}/previews/{kind}` | sport: Bearer organizer+; spectator: optional | `official` \| `sport` \| `spectator`. Без входа sport не отдаёт ФИО и неопубликованные оценки. Spectator показывает ФИО только при согласии `publish_name_and_results`. |
 | GET | `/api/v1/events/{id}/heats` | optional | heats на публичном событии; start list — отдельно с Bearer |
 | POST | `/api/v1/events/{id}/heats` | Bearer organizer+ | создать heat |
 | PATCH | `/api/v1/events/{id}/heats/{heat_id}/status` | Bearer organizer+ | planned\|ready\|on_water\|completed\|cancelled |

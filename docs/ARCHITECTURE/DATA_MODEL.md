@@ -223,8 +223,8 @@ Document upload пишет в существующую таблицу `documents
 | Сущность | Поля | Владелец |
 |----------|------|----------|
 | Catalog `organizer-checklist` `2026.12.1` | 73 стабильных ID сайта | предложен Knowledge, pinned copy в `packages/shared-schema` |
-| `checklist_import_sessions` | `import_id`, `idempotency_key`, wishes, `consumed_event_id` | Event App |
-| `event_organizer_checklists` | `event_id`, `template_version`, `import_id` | Event App |
+| `checklist_import_sessions` | `import_id`, уникальный `idempotency_key` одного будущего события, wishes, `consumed_event_id` | Event App |
+| `event_organizer_checklists` | `event_id`, `template_version`, уникальный `import_id` | Event App |
 | `event_organizer_checklist_items` | `item_id`, status, assignee, due, comment, evidence, `imported_wish` | Event App |
 
 Операционная таблица `event_checklist_items` не заменяется.
