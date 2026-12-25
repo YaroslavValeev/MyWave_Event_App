@@ -39,6 +39,7 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
   const pathname = usePathname() || "/";
   const [user, setUser] = useState<UserOut | null>(null);
   const [unread, setUnread] = useState(0);
+  const [loginNext, setLoginNext] = useState(pathname);
 
   useEffect(() => {
     function refresh() {
@@ -53,6 +54,7 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
         .catch(() => setUnread(0));
     }
     refresh();
+    setLoginNext(`${window.location.pathname}${window.location.search}${window.location.hash}`);
     window.addEventListener(SESSION_CHANGED_EVENT, refresh);
     return () => window.removeEventListener(SESSION_CHANGED_EVENT, refresh);
   }, [pathname]);
@@ -96,7 +98,7 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
       ) : (
         <>
           <Link
-            href={loginHref(pathname)}
+            href={loginHref(loginNext)}
             className={`${styles.navLink} ${pathname === "/login" || pathname.startsWith("/login") ? styles.navLinkActive : ""}`}
           >
             Вход
