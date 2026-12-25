@@ -1264,6 +1264,12 @@ export type ScoringEngineMeta = {
   drop_extremes_if_judges_ge: number | null;
   best_of_runs: boolean;
   placement_overrides_score: boolean;
+  min_score?: number;
+  max_score?: number;
+  score_step?: number;
+  rules_pack?: string | null;
+  scale_source?: string | null;
+  scale_note?: string | null;
 };
 
 export type JudgeScoreOut = {

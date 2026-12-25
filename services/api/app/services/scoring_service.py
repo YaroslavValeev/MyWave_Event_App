@@ -11,11 +11,11 @@ from app.domain.roles import EVENT_WRITE_ROLES, Role
 from app.domain.scoring_engines import (
     ScoringError,
     aggregate_panel,
-    engine_meta,
     judge_sheet_total,
     normalize_criteria_scores,
 )
 from app.domain.rules_catalog import RULES_PACKS, default_rules_pack_for
+from app.models.heat import Heat, StartListEntry
 from app.models.judge_score import JudgeScore
 from app.models.participant import Participant
 from app.models.user import User
@@ -36,18 +36,30 @@ def can_submit_judge_score(user: User) -> bool:
     return _role(user) in JUDGE_SCORE_ROLES
 
 
-def resolve_engine_for_event(db: Session, *, event_id: int, actor: User) -> str:
+def resolve_pack_for_event(db: Session, *, event_id: int, actor: User) -> tuple[str, dict]:
     profile = get_rules_profile(db, event_id=event_id, actor=actor)
     if profile is None:
-        return "MANUAL_PLACE"
+        return "MANUAL_PLACE_v1", dict(RULES_PACKS.get("MANUAL_PLACE_v1") or {})
     packs = json.loads(profile.rules_packs_json or "{}")
     codes = json.loads(profile.discipline_codes_json or "[]")
     if not codes:
-        return "MANUAL_PLACE"
+        return "MANUAL_PLACE_v1", dict(RULES_PACKS.get("MANUAL_PLACE_v1") or {})
     # Primary discipline = first selected
     pack_id = packs.get(codes[0]) or default_rules_pack_for(codes[0])
-    meta = RULES_PACKS.get(pack_id) or {}
+    meta = dict(RULES_PACKS.get(pack_id) or {})
+    meta["id"] = pack_id
+    return str(pack_id), meta
+
+
+def resolve_engine_for_event(db: Session, *, event_id: int, actor: User) -> str:
+    _pack_id, meta = resolve_pack_for_event(db, event_id=event_id, actor=actor)
     return str(meta.get("engine") or "MANUAL_PLACE")
+
+
+def pack_scale(meta: dict) -> tuple[float, float]:
+    min_score = float(meta.get("min_score", 0) or 0)
+    max_score = float(meta.get("max_score", 100) or 100)
+    return min_score, max_score
 
 
 def list_judge_scores(
@@ -64,6 +76,8 @@ def list_judge_scores(
         stmt = stmt.where(JudgeScore.participant_id == participant_id)
     if heat_id is not None:
         stmt = stmt.where(JudgeScore.heat_id == heat_id)
+    if _role(actor) == Role.judge:
+        stmt = stmt.where(JudgeScore.judge_user_id == actor.id)
     return list(db.scalars(stmt.order_by(JudgeScore.id.desc())).all())
 
 
@@ -83,6 +97,30 @@ def submit_judge_score(
     if part is None or part.event_id != event_id:
         raise EventServiceError("invalid_participant", "Participant not found for event", 400)
 
+    event_has_heats = db.scalar(select(Heat.id).where(Heat.event_id == event_id).limit(1)) is not None
+    if event_has_heats and data.heat_id is None:
+        raise EventServiceError(
+            "heat_required",
+            "Для события с заездами укажите heat_id: оценка привязывается к заезду.",
+            400,
+        )
+    if data.heat_id is not None:
+        heat = db.get(Heat, data.heat_id)
+        if heat is None or heat.event_id != event_id:
+            raise EventServiceError("invalid_heat", "Heat not found for event", 400)
+        on_list = db.scalar(
+            select(StartListEntry.id).where(
+                StartListEntry.heat_id == data.heat_id,
+                StartListEntry.participant_id == data.participant_id,
+            )
+        )
+        if on_list is None:
+            raise EventServiceError(
+                "athlete_not_in_heat",
+                "Спортсмен не входит в стартовый список этого заезда.",
+                400,
+            )
+
     idem = (data.idempotency_key or "").strip() or None
     if idem:
         by_key = db.scalar(
@@ -95,7 +133,8 @@ def submit_judge_score(
         if by_key is not None:
             return by_key
 
-    engine = data.engine or resolve_engine_for_event(db, event_id=event_id, actor=actor)
+    _pack_id, pack = resolve_pack_for_event(db, event_id=event_id, actor=actor)
+    engine = data.engine or str(pack.get("engine") or "MANUAL_PLACE")
     if engine == "MANUAL_PLACE":
         raise EventServiceError(
             "engine_manual",
@@ -103,20 +142,32 @@ def submit_judge_score(
             400,
         )
 
+    min_score, max_score = pack_scale(pack)
     try:
-        criteria_norm = normalize_criteria_scores(engine, data.criteria)
-        total = judge_sheet_total(engine, criteria_norm)
+        criteria_norm = normalize_criteria_scores(
+            engine,
+            data.criteria,
+            min_score=min_score,
+            max_score=max_score,
+        )
+        total = judge_sheet_total(
+            engine,
+            criteria_norm,
+            min_score=min_score,
+            max_score=max_score,
+        )
     except ScoringError as exc:
         raise EventServiceError(exc.code, exc.message, 400) from exc
 
-    existing = db.scalar(
-        select(JudgeScore).where(
-            JudgeScore.event_id == event_id,
-            JudgeScore.participant_id == data.participant_id,
-            JudgeScore.judge_user_id == actor.id,
-            JudgeScore.attempt_no == data.attempt_no,
-        )
+    existing_stmt = select(JudgeScore).where(
+        JudgeScore.event_id == event_id,
+        JudgeScore.participant_id == data.participant_id,
+        JudgeScore.judge_user_id == actor.id,
+        JudgeScore.attempt_no == data.attempt_no,
     )
+    if data.heat_id is not None:
+        existing_stmt = existing_stmt.where(JudgeScore.heat_id == data.heat_id)
+    existing = db.scalar(existing_stmt)
     if existing is not None:
         server_version = int(existing.version or 1)
         if data.expected_version is not None and data.expected_version != server_version:

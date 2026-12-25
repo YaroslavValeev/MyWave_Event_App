@@ -1,7 +1,7 @@
 # Offline Sync — целевая модель
 
 **Дата:** 2026-08-04  
-**Статус Stage 1 / 0.5.19:** online SoT; локальная очередь **judge-score drafts** (SCORE-13C) + publication drafts. Полный IndexedDB Stage 3 — ещё нет.
+**Статус Stage 1 / 0.5.21:** online SoT; локальная очередь **judge-score drafts** изолирована по `userId+eventId` (CHAMP-01) + publication drafts. Полный IndexedDB Stage 3 — ещё нет.
 
 ## 1. Зачем
 

@@ -72,3 +72,9 @@ class ScoringEngineMetaOut(BaseModel):
     drop_extremes_if_judges_ge: int | None = None
     best_of_runs: bool = False
     placement_overrides_score: bool = False
+    min_score: float = 0
+    max_score: float = 100
+    score_step: float = 0.1
+    rules_pack: str | None = None
+    scale_source: str | None = None
+    scale_note: str | None = None

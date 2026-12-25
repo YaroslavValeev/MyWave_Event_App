@@ -178,7 +178,8 @@ def public_participant_name(db: Session, participant: Participant, actor: User |
     privileged = False
     if actor is not None:
         try:
-            privileged = Role(actor.role) in EVENT_WRITE_ROLES
+            role = Role(actor.role)
+            privileged = role in EVENT_WRITE_ROLES or role == Role.judge
         except ValueError:
             privileged = False
     if privileged:

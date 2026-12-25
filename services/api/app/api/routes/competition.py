@@ -128,7 +128,7 @@ from app.services.event_report_service import (
 from app.services.scoring_service import (
     aggregate_to_result,
     list_judge_scores,
-    resolve_engine_for_event,
+    resolve_pack_for_event,
     score_out,
     submit_judge_score,
 )
@@ -847,8 +847,9 @@ def protocol_capture_file(
 @router.get("/{event_id}/scoring/engine", response_model=ScoringEngineMetaOut)
 def scoring_engine_meta(event_id: int, db: DbSession, user: CurrentUser) -> ScoringEngineMetaOut:
     try:
-        engine = resolve_engine_for_event(db, event_id=event_id, actor=user)
-        meta = engine_meta(engine)
+        _pack_id, pack = resolve_pack_for_event(db, event_id=event_id, actor=user)
+        engine = str(pack.get("engine") or "MANUAL_PLACE")
+        meta = engine_meta(engine, pack)
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     return ScoringEngineMetaOut.model_validate(meta)

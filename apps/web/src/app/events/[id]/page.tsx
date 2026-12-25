@@ -92,6 +92,7 @@ import { medicalStatus, medicalSummary } from "@/lib/medical-status";
 import { isBroadcastRole, isJudgeRole, isStaffRole } from "@/lib/roles";
 import {
   listScoreDrafts,
+  markScoreDraftBlocked,
   markScoreDraftConflict,
   removeScoreDraft,
   saveScoreDraft,
@@ -180,6 +181,7 @@ export default function EventDetailPage() {
     Awaited<ReturnType<typeof listJudgeScores>>
   >([]);
   const [scoreParticipantId, setScoreParticipantId] = useState("");
+  const [scoreAttemptNo, setScoreAttemptNo] = useState(1);
   const [criteriaValues, setCriteriaValues] = useState<Record<string, string>>({});
   const [scoreBusy, setScoreBusy] = useState(false);
   const [scoreDrafts, setScoreDrafts] = useState<LocalScoreDraft[]>([]);
@@ -265,11 +267,18 @@ export default function EventDetailPage() {
         setProtocols(protoItems);
         setScoringEngine(engine);
         setJudgeScores(scores);
-        setScoreDrafts(listScoreDrafts(eventId));
+        setScoreDrafts(listScoreDrafts(String(getStoredUser()?.id ?? ""), eventId));
         if (engine?.criteria?.length) {
           setCriteriaValues(Object.fromEntries(engine.criteria.map((c) => [c, ""])));
         }
-        if (heatItems.length > 0) setSelectedHeatId(heatItems[0].id);
+        if (heatItems.length > 0) {
+          setSelectedHeatId(heatItems[0].id);
+          try {
+            setStartList(await listStartList(token, eventId, heatItems[0].id));
+          } catch {
+            setStartList([]);
+          }
+        }
         const stored = getStoredUser();
         if (stored && isStaffRole(stored.role)) {
           try {
@@ -633,7 +642,12 @@ export default function EventDetailPage() {
   }
 
   function refreshScoreDrafts() {
-    setScoreDrafts(listScoreDrafts(eventId));
+    const uid = getStoredUser()?.id;
+    if (!uid) {
+      setScoreDrafts([]);
+      return;
+    }
+    setScoreDrafts(listScoreDrafts(String(uid), eventId));
   }
 
   async function onSubmitJudgeScore() {
@@ -657,7 +671,7 @@ export default function EventDetailPage() {
     const existingMine = judgeScores.find(
       (s) =>
         s.participant_id === pid &&
-        s.attempt_no === 1 &&
+        s.attempt_no === scoreAttemptNo &&
         user &&
         String(s.judge_user_id) === String(user.id),
     );
@@ -665,7 +679,7 @@ export default function EventDetailPage() {
     const payload = {
       participant_id: pid,
       heat_id: selectedHeatId,
-      attempt_no: 1,
+      attempt_no: scoreAttemptNo,
       criteria,
       expected_version: existingMine?.version ?? null,
       idempotency_key: idempotencyKey,
@@ -685,10 +699,11 @@ export default function EventDetailPage() {
         err.status >= 500 ||
         /Failed to fetch|NetworkError|network/i.test(err.message);
       if (offline || networkish) {
-        saveScoreDraft(eventId, {
+        const uid = String(user?.id ?? "");
+        saveScoreDraft(uid, eventId, {
           participant_id: pid,
           heat_id: selectedHeatId,
-          attempt_no: 1,
+          attempt_no: scoreAttemptNo,
           criteria,
           expected_version: existingMine?.version ?? null,
           idempotency_key: idempotencyKey,
@@ -713,9 +728,10 @@ export default function EventDetailPage() {
     setScoreBusy(true);
     setError(null);
     try {
-      const drafts = listScoreDrafts(eventId);
+      const uid = String(getStoredUser()?.id ?? "");
+      const drafts = listScoreDrafts(uid, eventId);
       for (const draft of drafts) {
-        if (draft.status === "conflict") continue;
+        if (draft.status === "conflict" || draft.status === "blocked") continue;
         try {
           await submitJudgeScore(token, eventId, {
             participant_id: draft.participant_id,
@@ -726,13 +742,14 @@ export default function EventDetailPage() {
             expected_version: draft.expected_version,
             idempotency_key: draft.idempotency_key,
           });
-          removeScoreDraft(eventId, draft.id);
+          removeScoreDraft(uid, eventId, draft.id);
         } catch (err) {
           if (err instanceof ApiError && err.status === 409) {
-            markScoreDraftConflict(eventId, draft.id, err.message);
+            markScoreDraftConflict(uid, eventId, draft.id, err.message);
             setError(err.message);
           } else if (err instanceof ApiError && err.status === 403) {
-            markScoreDraftConflict(eventId, draft.id, err.message);
+            markScoreDraftBlocked(uid, eventId, draft.id, err.message);
+            setError(err.message);
           } else {
             throw err;
           }
@@ -762,7 +779,7 @@ export default function EventDetailPage() {
       const panel = await aggregateJudgeScores(token, eventId, {
         participant_id: pid,
         heat_id: selectedHeatId,
-        attempt_no: 1,
+        attempt_no: scoreAttemptNo,
         write_result_draft: true,
       });
       setJudgeScores(await listJudgeScores(token, eventId));
@@ -1667,8 +1684,43 @@ export default function EventDetailPage() {
                     ? " — для этого события введите место на вкладке «Результаты» или приложите фото протокола."
                     : " — каждый судья вводит критерии; организатор считает итог и отправляет в результаты."}
                 </p>
+                {canJudge ? (
+                  <p>
+                    <Link className="btn btnPrimary" href={`/events/${eventId}/judge`}>
+                      Открыть рабочее место судьи
+                    </Link>
+                  </p>
+                ) : null}
                 {scoringEngine && scoringEngine.engine !== "MANUAL_PLACE" && canJudge ? (
                   <div className={styles.panel}>
+                    <label className={styles.muted}>
+                      Заезд{" "}
+                      <select
+                        value={selectedHeatId ?? ""}
+                        onChange={(e) => void onSelectHeat(Number(e.target.value))}
+                        className={styles.fieldControl} style={{marginLeft: "0.35rem"}}
+                      >
+                        {heats.map((heat) => (
+                          <option key={heat.id} value={heat.id}>
+                            {heat.code}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className={styles.muted} style={{ marginLeft: "0.75rem" }}>
+                      Попытка{" "}
+                      <select
+                        value={scoreAttemptNo}
+                        onChange={(e) => setScoreAttemptNo(Number(e.target.value))}
+                        className={styles.fieldControl} style={{marginLeft: "0.35rem"}}
+                      >
+                        {[1, 2, 3].map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <label className={styles.muted}>
                       Участник{" "}
                       <select
@@ -1677,11 +1729,20 @@ export default function EventDetailPage() {
                         className={styles.fieldControl} style={{marginLeft: "0.35rem"}}
                       >
                         <option value="">— выберите —</option>
-                        {participants.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.full_name}
-                          </option>
-                        ))}
+                        {(startList.length > 0
+                          ? startList.map((entry) => {
+                              const athlete = participants.find((p) => p.id === entry.participant_id);
+                              return (
+                                <option key={entry.id} value={entry.participant_id}>
+                                  {entry.start_order}. {athlete?.full_name || `Участник ${entry.participant_id}`}
+                                </option>
+                              );
+                            })
+                          : participants.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.full_name}
+                              </option>
+                            )))}
                       </select>
                     </label>
                     <div style={{ marginTop: "0.75rem", display: "grid", gap: "0.5rem" }}>
@@ -1690,9 +1751,9 @@ export default function EventDetailPage() {
                           {scoringEngine.criteria_labels_ru[key] || key}{" "}
                           <input
                             type="number"
-                            min={0}
-                            max={100}
-                            step={0.1}
+                            min={scoringEngine.min_score ?? 0}
+                            max={scoringEngine.max_score ?? 100}
+                            step={scoringEngine.score_step ?? 0.1}
                             value={criteriaValues[key] ?? ""}
                             onChange={(e) =>
                               setCriteriaValues((prev) => ({ ...prev, [key]: e.target.value }))
