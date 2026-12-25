@@ -17,4 +17,17 @@ Event App endpoints:
 Сайтовые галочки сохраняются как `imported_wish`, статус остаётся `not_started`.
 
 Предпросмотр `sport` без авторизации организатора не отдаёт ФИО участников и неопубликованные оценки.
+Предпросмотр `official` доступен только организатору или администратору.
 Предпросмотр `spectator` не показывает ФИО без согласия `publish_name_and_results`.
+
+Матрица прав CHECKLIST-01:
+
+| Действие | anonymous | athlete | judge | organizer | admin |
+|---|---|---|---|---|---|
+| GET organizer-checklist | 401 | 403 | 403 | 200 | 200 |
+| PATCH / custom organizer-checklist | 401 | 403 | 403 | 200/201 | 200/201 |
+| GET official / sport preview | 401 | 403 | 403 | 200 | 200 |
+| GET spectator preview | 200 | 200 | 200 | 200 | 200 |
+| POST consume import | 401 | 403 | 403 | 200 | 200 |
+
+Истёкший неиспользованный `import_id` возвращает 410. Повтор consume другим организатором возвращает тот же Event ID.

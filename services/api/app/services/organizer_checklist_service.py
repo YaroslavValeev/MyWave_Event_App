@@ -7,7 +7,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.models.category import Category
@@ -142,12 +142,39 @@ def consume_import(
     actor: User,
     audit_enabled: bool = True,
 ) -> tuple[Event, bool]:
-    if not can_write_events(actor):
-        raise EventServiceError(
-            "forbidden",
-            "Создать черновик соревнования может организатор или администратор",
-            403,
-        )
+    require_organizer_staff(
+        actor,
+        unauthorized_message="Создать черновик соревнования можно только после входа",
+        forbidden_message="Создать черновик соревнования может организатор или администратор",
+    )
+    last_error: Exception | None = None
+    for _attempt in range(8):
+        try:
+            return _consume_import_once(
+                db,
+                import_id=import_id,
+                actor=actor,
+                audit_enabled=audit_enabled,
+            )
+        except (IntegrityError, OperationalError) as exc:
+            last_error = exc
+            db.rollback()
+            session = get_import_session(db, import_id)
+            bound = _event_bound_to_import(db, session)
+            if bound is not None:
+                return bound, True
+    if last_error is not None:
+        raise last_error
+    raise EventServiceError("conflict", "Не удалось завершить импорт чек-листа", 409)
+
+
+def _consume_import_once(
+    db: Session,
+    *,
+    import_id: str,
+    actor: User,
+    audit_enabled: bool,
+) -> tuple[Event, bool]:
     session = get_import_session(db, import_id)
     bound = _event_bound_to_import(db, session)
     if bound is not None:
@@ -189,29 +216,23 @@ def consume_import(
     if bound is not None and bound.id != event.id:
         return bound, True
     session.consumed_event_id = event.id
-    session.consumed_by_user_id = actor.id
-    session.consumed_at = _utcnow()
-    append_audit(
-        db,
-        action="checklist.import.consume",
-        actor_user_id=actor.id,
-        actor_email=actor.email,
-        entity_type="event",
-        entity_id=str(event.id),
-        payload={"import_id": session.import_id, "template_version": session.template_version},
-        enabled=audit_enabled,
-    )
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        session = get_import_session(db, import_id)
-        bound = _event_bound_to_import(db, session)
-        if bound is None:
-            raise
-        return bound, True
+    if session.consumed_by_user_id is None:
+        session.consumed_by_user_id = actor.id
+        session.consumed_at = _utcnow()
+        append_audit(
+            db,
+            action="checklist.import.consume",
+            actor_user_id=actor.id,
+            actor_email=actor.email,
+            entity_type="event",
+            entity_id=str(event.id),
+            payload={"import_id": session.import_id, "template_version": session.template_version},
+            enabled=audit_enabled,
+        )
+    db.commit()
     db.refresh(event)
-    return event, False
+    reused = session.consumed_by_user_id != actor.id
+    return event, reused
 
 
 def _draft_slug(import_id: str) -> str:
@@ -237,12 +258,30 @@ def _event_bound_to_import(db: Session, session: ChecklistImportSession) -> Even
     return event
 
 
+def require_organizer_staff(
+    actor: User | None,
+    *,
+    unauthorized_message: str,
+    forbidden_message: str,
+) -> User:
+    if actor is None:
+        raise EventServiceError("unauthorized", unauthorized_message, 401)
+    if not can_write_events(actor):
+        raise EventServiceError("forbidden", forbidden_message, 403)
+    return actor
+
+
 def ensure_organizer_checklist(
     db: Session,
     *,
     event_id: int,
     actor: User,
 ) -> EventOrganizerChecklist:
+    require_organizer_staff(
+        actor,
+        unauthorized_message="Внутренний чек-лист организатора доступен только после входа",
+        forbidden_message="Внутренний чек-лист организатора доступен организатору или администратору",
+    )
     get_event(db, event_id=event_id, actor=actor)
     instance = db.scalar(
         select(EventOrganizerChecklist).where(EventOrganizerChecklist.event_id == event_id)
@@ -369,19 +408,12 @@ def build_event_preview(db: Session, *, event_id: int, kind: str, actor: User | 
     event = get_event(db, event_id=event_id, actor=actor)
     if kind not in {"official", "sport", "spectator"}:
         raise EventServiceError("unknown_preview", "Неизвестный тип предпросмотра", 400)
-    if kind == "sport":
-        if actor is None:
-            raise EventServiceError(
-                "unauthorized",
-                "Спортивный предпросмотр доступен только после входа организатора",
-                401,
-            )
-        if not can_write_events(actor):
-            raise EventServiceError(
-                "forbidden",
-                "Спортивный предпросмотр доступен организатору или администратору",
-                403,
-            )
+    if kind in {"official", "sport"}:
+        require_organizer_staff(
+            actor,
+            unauthorized_message="Внутренний предпросмотр доступен только после входа организатора",
+            forbidden_message="Внутренний предпросмотр доступен организатору или администратору",
+        )
 
     categories = list(
         db.scalars(select(Category).where(Category.event_id == event_id).order_by(Category.id)).all()
@@ -535,23 +567,38 @@ def _seed_instance(
         template_version=template_version,
         import_id=import_id,
     )
-    db.add(instance)
-    for item in load_organizer_catalog()["items"]:
-        wished = item["id"] in wished_ids
-        db.add(
-            EventOrganizerChecklistItem(
-                event_id=event_id,
-                item_id=item["id"],
-                title=item["title"],
-                description=item.get("description") or None,
-                section_title=item.get("section_title"),
-                priority=item.get("priority") or "base",
-                status="not_started",
-                comment=WISH_COMMENT if wished else None,
-                imported_wish=wished,
-                is_custom=False,
-                sort_order=int(item.get("sort_order") or 0),
-            )
+    try:
+        with db.begin_nested():
+            db.add(instance)
+            for item in load_organizer_catalog()["items"]:
+                wished = item["id"] in wished_ids
+                db.add(
+                    EventOrganizerChecklistItem(
+                        event_id=event_id,
+                        item_id=item["id"],
+                        title=item["title"],
+                        description=item.get("description") or None,
+                        section_title=item.get("section_title"),
+                        priority=item.get("priority") or "base",
+                        status="not_started",
+                        comment=WISH_COMMENT if wished else None,
+                        imported_wish=wished,
+                        is_custom=False,
+                        sort_order=int(item.get("sort_order") or 0),
+                    )
+                )
+            db.flush()
+    except IntegrityError:
+        existing = db.scalar(
+            select(EventOrganizerChecklist).where(EventOrganizerChecklist.event_id == event_id)
         )
-    db.flush()
+        if existing is not None:
+            return existing
+        if import_id:
+            by_import = db.scalar(
+                select(EventOrganizerChecklist).where(EventOrganizerChecklist.import_id == import_id)
+            )
+            if by_import is not None:
+                return by_import
+        raise
     return instance

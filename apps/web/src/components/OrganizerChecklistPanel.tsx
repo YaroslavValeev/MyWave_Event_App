@@ -30,11 +30,11 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
   const [previewText, setPreviewText] = useState<string>("");
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || !canModerate) return;
     listOrganizerChecklist(token, eventId)
       .then((data) => setItems(data.items))
       .catch((err) => setError(err instanceof ApiError ? err.message : "Не удалось загрузить чек-лист организатора"));
-  }, [eventId, token]);
+  }, [eventId, token, canModerate]);
 
   async function setStatus(item: OrganizerChecklistItemOut, status: string) {
     if (!token || !canModerate) return;
@@ -62,7 +62,7 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
     }
   }
 
-  if (!token) return null;
+  if (!token || !canModerate) return null;
 
   return (
     <section style={{ marginTop: "1.5rem" }}>
