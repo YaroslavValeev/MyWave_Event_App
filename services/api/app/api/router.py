@@ -14,6 +14,7 @@ from app.api.routes import (
     guidance,
     health,
     notifications,
+    organizer_checklist,
     protocol_revisions,
     publications,
     rules,
@@ -28,6 +29,7 @@ v1_router.include_router(auth.router)
 v1_router.include_router(notifications.router)
 v1_router.include_router(consent.router)
 v1_router.include_router(events.router)
+v1_router.include_router(organizer_checklist.router)
 v1_router.include_router(rules.router)
 v1_router.include_router(competition.router)
 v1_router.include_router(publications.router)

@@ -2,6 +2,11 @@ from app.models.audit import AuditEvent
 from app.models.auth_extra import PhoneOtp, RoleApproval
 from app.models.base import Base
 from app.models.checklist import EventChecklistItem
+from app.models.organizer_checklist import (
+    ChecklistImportSession,
+    EventOrganizerChecklist,
+    EventOrganizerChecklistItem,
+)
 from app.models.consent import ConsentRecord
 from app.models.category import Category
 from app.models.document import Document
@@ -47,6 +52,9 @@ __all__ = [
     "ConsentRecord",
     "Notification",
     "EventChecklistItem",
+    "ChecklistImportSession",
+    "EventOrganizerChecklist",
+    "EventOrganizerChecklistItem",
     "Heat",
     "StartListEntry",
     "Run",
