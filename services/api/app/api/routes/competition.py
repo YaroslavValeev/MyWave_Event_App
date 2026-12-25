@@ -61,6 +61,9 @@ from app.schemas.event_report import (
 from app.schemas.scoring import (
     AggregateScoresOut,
     AggregateScoresRequest,
+    JudgeAssignmentCreate,
+    JudgeAssignmentListResponse,
+    JudgeAssignmentOut,
     JudgeScoreListResponse,
     JudgeScoreOut,
     JudgeScoreSubmit,
@@ -125,6 +128,12 @@ from app.services.event_report_service import (
     update_event_report,
     void_event_report,
 )
+from app.services.judge_assignment_service import (
+    assign_judge,
+    assignment_out,
+    assert_judge_event_access,
+    list_assignments,
+)
 from app.services.scoring_service import (
     aggregate_to_result,
     list_judge_scores,
@@ -132,6 +141,7 @@ from app.services.scoring_service import (
     score_out,
     submit_judge_score,
 )
+from app.domain.roles import Role
 from app.domain.scoring_engines import engine_meta
 from app.services.event_service import EventServiceError, get_event, is_event_archived
 from app.models.protocol_capture import ProtocolCapture
@@ -202,6 +212,8 @@ def participants(
 ) -> ParticipantListResponse:
     try:
         items = list_participants(db, event_id=event_id, actor=user, category_id=category_id)
+        if Role(user.role) == Role.judge:
+            assert_judge_event_access(db, event_id=event_id, actor=user)
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     masked: list[ParticipantOut] = []
@@ -847,12 +859,51 @@ def protocol_capture_file(
 @router.get("/{event_id}/scoring/engine", response_model=ScoringEngineMetaOut)
 def scoring_engine_meta(event_id: int, db: DbSession, user: CurrentUser) -> ScoringEngineMetaOut:
     try:
+        if Role(user.role) == Role.judge:
+            assert_judge_event_access(db, event_id=event_id, actor=user)
         _pack_id, pack = resolve_pack_for_event(db, event_id=event_id, actor=user)
         engine = str(pack.get("engine") or "MANUAL_PLACE")
         meta = engine_meta(engine, pack)
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     return ScoringEngineMetaOut.model_validate(meta)
+
+
+@router.get("/{event_id}/judge-assignments", response_model=JudgeAssignmentListResponse)
+def get_judge_assignments(
+    event_id: int,
+    db: DbSession,
+    user: CurrentUser,
+) -> JudgeAssignmentListResponse:
+    try:
+        items = list_assignments(db, event_id=event_id, actor=user)
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    out = [JudgeAssignmentOut.model_validate(assignment_out(i)) for i in items]
+    return JudgeAssignmentListResponse(items=out, total=len(out))
+
+
+@router.post("/{event_id}/judge-assignments", response_model=JudgeAssignmentOut, status_code=201)
+def post_judge_assignment(
+    event_id: int,
+    body: JudgeAssignmentCreate,
+    db: DbSession,
+    user: CurrentUser,
+    settings: AppSettings,
+) -> JudgeAssignmentOut:
+    try:
+        row = assign_judge(
+            db,
+            event_id=event_id,
+            actor=user,
+            heat_id=body.heat_id,
+            judge_user_id=body.judge_user_id,
+            judge_email=body.judge_email,
+            audit_enabled=settings.enable_audit_log,
+        )
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    return JudgeAssignmentOut.model_validate(assignment_out(row))
 
 
 @router.get("/{event_id}/judge-scores", response_model=JudgeScoreListResponse)

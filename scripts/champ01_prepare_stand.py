@@ -228,6 +228,13 @@ def main() -> int:
                 token=org,
                 body={"participant_id": pid, "start_order": order, "bib_number": str(10 + order)},
             )
+        for email in ("champ01-judge1@example.com", "champ01-judge2@example.com"):
+            _req(
+                "POST",
+                f"{api}/api/v1/events/{eid}/judge-assignments",
+                token=org,
+                body={"judge_email": email, "heat_id": hid},
+            )
 
     _req("PATCH", f"{api}/api/v1/events/{eid}/status", token=org, body={"status": "live"})
     engine = _req("GET", f"{api}/api/v1/events/{eid}/scoring/engine", token=judge1)

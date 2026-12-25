@@ -22,6 +22,12 @@ from app.models.user import User
 from app.schemas.scoring import JudgeScoreSubmit
 from app.services.audit_service import append_audit
 from app.services.event_service import EventServiceError, can_write_events, get_event
+from app.services.judge_assignment_service import (
+    assert_judge_event_access,
+    assert_judge_heat_access,
+    assigned_heat_ids,
+    event_has_heats,
+)
 from app.services.result_service import upsert_draft_result
 from app.services.rules_profile_service import get_rules_profile
 
@@ -71,6 +77,10 @@ def list_judge_scores(
     heat_id: int | None = None,
 ) -> list[JudgeScore]:
     get_event(db, event_id=event_id, actor=actor)
+    if _role(actor) == Role.judge:
+        assert_judge_event_access(db, event_id=event_id, actor=actor)
+        if heat_id is not None:
+            assert_judge_heat_access(db, event_id=event_id, heat_id=heat_id, actor=actor)
     stmt = select(JudgeScore).where(JudgeScore.event_id == event_id)
     if participant_id is not None:
         stmt = stmt.where(JudgeScore.participant_id == participant_id)
@@ -78,6 +88,11 @@ def list_judge_scores(
         stmt = stmt.where(JudgeScore.heat_id == heat_id)
     if _role(actor) == Role.judge:
         stmt = stmt.where(JudgeScore.judge_user_id == actor.id)
+        heat_ids = assigned_heat_ids(db, event_id=event_id, judge_user_id=actor.id)
+        if event_has_heats(db, event_id):
+            if not heat_ids:
+                return []
+            stmt = stmt.where(JudgeScore.heat_id.in_(heat_ids))
     return list(db.scalars(stmt.order_by(JudgeScore.id.desc())).all())
 
 
@@ -97,8 +112,8 @@ def submit_judge_score(
     if part is None or part.event_id != event_id:
         raise EventServiceError("invalid_participant", "Participant not found for event", 400)
 
-    event_has_heats = db.scalar(select(Heat.id).where(Heat.event_id == event_id).limit(1)) is not None
-    if event_has_heats and data.heat_id is None:
+    has_heats = event_has_heats(db, event_id)
+    if has_heats and data.heat_id is None:
         raise EventServiceError(
             "heat_required",
             "Для события с заездами укажите heat_id: оценка привязывается к заезду.",
@@ -108,18 +123,25 @@ def submit_judge_score(
         heat = db.get(Heat, data.heat_id)
         if heat is None or heat.event_id != event_id:
             raise EventServiceError("invalid_heat", "Heat not found for event", 400)
-        on_list = db.scalar(
-            select(StartListEntry.id).where(
+        entry = db.scalar(
+            select(StartListEntry).where(
                 StartListEntry.heat_id == data.heat_id,
                 StartListEntry.participant_id == data.participant_id,
             )
         )
-        if on_list is None:
+        if entry is None:
             raise EventServiceError(
                 "athlete_not_in_heat",
                 "Спортсмен не входит в стартовый список этого заезда.",
                 400,
             )
+        if entry.status in {"dns", "dnf"}:
+            raise EventServiceError(
+                "athlete_not_scorable",
+                "Нельзя оценивать спортсмена со статусом DNS/DNF.",
+                400,
+            )
+    assert_judge_heat_access(db, event_id=event_id, heat_id=data.heat_id, actor=actor)
 
     idem = (data.idempotency_key or "").strip() or None
     if idem:
@@ -134,7 +156,14 @@ def submit_judge_score(
             return by_key
 
     _pack_id, pack = resolve_pack_for_event(db, event_id=event_id, actor=actor)
-    engine = data.engine or str(pack.get("engine") or "MANUAL_PLACE")
+    engine = str(pack.get("engine") or "MANUAL_PLACE")
+    requested_engine = (data.engine or "").strip() or None
+    if requested_engine and requested_engine != engine:
+        raise EventServiceError(
+            "engine_mismatch",
+            "Движок оценки задаёт rule-pack события, клиент не может его подменить.",
+            400,
+        )
     if engine == "MANUAL_PLACE":
         raise EventServiceError(
             "engine_manual",
@@ -167,10 +196,21 @@ def submit_judge_score(
     )
     if data.heat_id is not None:
         existing_stmt = existing_stmt.where(JudgeScore.heat_id == data.heat_id)
+    else:
+        existing_stmt = existing_stmt.where(JudgeScore.heat_id.is_(None))
     existing = db.scalar(existing_stmt)
     if existing is not None:
         server_version = int(existing.version or 1)
-        if data.expected_version is not None and data.expected_version != server_version:
+        if data.expected_version is None:
+            raise EventServiceError(
+                "version_required",
+                (
+                    f"Для обновления листа нужен expected_version={server_version}. "
+                    "Повтор без версии не перезаписывает оценку."
+                ),
+                409,
+            )
+        if data.expected_version != server_version:
             raise EventServiceError(
                 "version_conflict",
                 (
@@ -180,9 +220,6 @@ def submit_judge_score(
                 ),
                 409,
             )
-        if data.expected_version is None:
-            # Legacy clients without lock: allow update but still bump version.
-            pass
         existing.engine = engine
         existing.heat_id = data.heat_id
         existing.criteria_json = json.dumps(criteria_norm, ensure_ascii=False)

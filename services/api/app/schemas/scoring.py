@@ -8,6 +8,28 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class JudgeAssignmentCreate(BaseModel):
+    judge_user_id: int | None = None
+    judge_email: str | None = Field(default=None, max_length=320)
+    heat_id: int | None = None
+
+
+class JudgeAssignmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    heat_id: int | None = None
+    judge_user_id: int
+    assigned_by_user_id: int
+    created_at: datetime
+
+
+class JudgeAssignmentListResponse(BaseModel):
+    items: list[JudgeAssignmentOut]
+    total: int
+
+
 class JudgeScoreSubmit(BaseModel):
     participant_id: int
     heat_id: int | None = None

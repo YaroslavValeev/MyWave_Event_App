@@ -1289,6 +1289,36 @@ export type JudgeScoreOut = {
   updated_at: string;
 };
 
+export type JudgeAssignmentOut = {
+  id: number;
+  event_id: number;
+  heat_id: number | null;
+  judge_user_id: number;
+  assigned_by_user_id: number;
+  created_at: string;
+};
+
+export async function listJudgeAssignments(token: string, eventId: number | string) {
+  const payload = await apiFetch<{ items: JudgeAssignmentOut[]; total: number }>(
+    `/api/v1/events/${eventId}/judge-assignments`,
+    { method: "GET" },
+    token,
+  );
+  return payload.items;
+}
+
+export function assignJudgeToHeat(
+  token: string,
+  eventId: number | string,
+  payload: { judge_email: string; heat_id?: number | null },
+) {
+  return apiFetch<JudgeAssignmentOut>(
+    `/api/v1/events/${eventId}/judge-assignments`,
+    { method: "POST", body: JSON.stringify(payload) },
+    token,
+  );
+}
+
 export function getScoringEngine(token: string, eventId: number | string) {
   return apiFetch<ScoringEngineMeta>(
     `/api/v1/events/${eventId}/scoring/engine`,

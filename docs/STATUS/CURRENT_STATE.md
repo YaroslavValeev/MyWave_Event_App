@@ -1,7 +1,7 @@
 # CURRENT_STATE
 
 Дата: 2026-12-25
-Версия продукта: **0.5.21** локально (CHAMP-01 judge workplace). Staging web по-прежнему `b393adb` / API **0.5.20**, пока нет отдельной приёмки и свободного диска VPS.
+Версия продукта: **0.5.22** локально (CHAMP-01: назначение судьи на heat, уникальность листа с Heat ID). Staging web по-прежнему `b393adb` / API **0.5.20**, пока нет отдельной приёмки и свободного диска VPS.
 Путь до DoD v1 (аудит): ~**80%** — остаток почти целиком **пилот на площадке**, не «дыры» ядра Stage 1.
 План дожима: [NEXT_HARDENING_PLAN.md](../OPERATIONS/NEXT_HARDENING_PLAN.md).
 Программа Champ modernization: [CHAMP_MODERNIZATION_PROGRAM.md](./CHAMP_MODERNIZATION_PROGRAM.md).
@@ -32,12 +32,12 @@
 - **Legal catalog:** `guardian_sport_participation` **не** в публичном `GET /legal/documents` (PR #13); grant через `/me/consents`, текст по прямому URL.
 - **0.5.20 UI:** профиль группирует согласия + guardian helper; register links на publish/analytics; staff-панель допуска/guardian на вкладке «Участники»; табло — RU DNS/DNF, danger tone, сортировка, фильтр, счётчик.
 - **Публичный UI (PR #19, стенд `b393adb`):** водный hero, WaveMark в шапке, афиша `/events`, карточки входа/регистрации. Гость по-прежнему видит только опубликованные события.
-- **CHAMP-01 (локально 0.5.21):** `/events/{id}/judge`, очередь по user/event/heat/athlete/attempt, heat обязателен при наличии заездов. Полевой пилот и Xiaomi 14 — ещё не PASS.
+- **CHAMP-01 (локально 0.5.22):** `/events/{id}/judge`, очередь по user/event/heat/athlete/attempt, назначение судьи на heat, уникальность листа с Heat ID, ФИО только назначенному судье. Полевой пилот и Xiaomi 14 — ещё не PASS. Draft PR #22 не мержить.
 
 ## Частично / нет
 
 - ~~Live board polish / DNS-DNF UX~~ — базовый polish 0.5.20 (RU labels / danger / filter); дальнейший mobile start-list compact — optional
-- ~~Offline scoring queue~~ — локальная очередь JudgeScore + 409 version (0.5.19); изоляция по судье (0.5.21); полный IndexedDB Stage 3 — нет
+- ~~Offline scoring queue~~ — локальная очередь JudgeScore + 409 version (0.5.19); изоляция по судье (0.5.21); назначение на heat и уникальность с Heat ID (0.5.22); полный IndexedDB Stage 3 — нет
 - Field moments / STT — flags off; ParserNews только published report
 - Media / Photographer Mode Stage 5 (EXIF ↔ heat) — ещё нет; лента публикаций — первый слой
 - Broadcast Stage 8 — нет
@@ -80,7 +80,7 @@
 - UI public redesign: локальная проверка desktop/mobile; стенд 2026-12-24 — `/`, `/events`, `/login`, `/register` с новой вёрсткой. Гостевая афиша стенда пустая (`items: []`).
 - pytest 2026-12-24: `test_public_events` + `test_mail_service` + `test_health` + `test_auth` — 24 passed.
 - Virtual dry-run 2026-12-24: `scripts/dry_run_judge_organizer.py` на изолированной БД — PASS (не замена полевого пилота).
-- CHAMP-01 2026-12-25: pytest 14 passed; queue isolation PASS; virtual dry-run PASS. Xiaomi 14 и ручной пилот владельца — **NOT RUN**. См. [CHAMP-01_REPORT.md](./CHAMP-01_REPORT.md).
+- CHAMP-01 2026-12-25: локальный контур 0.5.22 — назначение судьи на heat, уникальность листа с Heat ID, обязательная версия, запрет подмены engine. Xiaomi 14 и ручной пилот владельца — **NOT RUN**. Draft PR #22. См. [CHAMP-01_REPORT.md](./CHAMP-01_REPORT.md).
 
 ## Факт репозитория на 2026-11-04
 

@@ -139,7 +139,13 @@ test.describe("Champ App API scenarios", () => {
       headers: org.headers,
       data: { status: "live" },
     });
-    const judge = await devLogin(request, `sc03-judge-${Date.now()}@example.com`, "judge");
+    const judgeEmail = `sc03-judge-${Date.now()}@example.com`;
+    const judge = await devLogin(request, judgeEmail, "judge");
+    const assigned = await request.post(`${API}/api/v1/events/${eventId}/judge-assignments`, {
+      headers: org.headers,
+      data: { judge_email: judgeEmail },
+    });
+    expect(assigned.status(), await assigned.text()).toBe(201);
     const engine = await request.get(`${API}/api/v1/events/${eventId}/scoring/engine`, {
       headers: judge.headers,
     });

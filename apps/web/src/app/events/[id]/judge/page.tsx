@@ -144,6 +144,8 @@ export default function JudgeWorkplacePage() {
         if (heatItems[0]) {
           setHeatId(heatItems[0].id);
           await loadStart(authToken, heatItems[0].id);
+        } else if (user?.role === "judge") {
+          setError("Судья не назначен на заезд этого события.");
         }
       } catch (err) {
         if (!cancelled) {

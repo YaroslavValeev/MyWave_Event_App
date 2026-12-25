@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import auth_header
+from conftest import assign_judge, auth_header
 
 
 def _seed_structured_event(client, slug: str):
@@ -50,6 +50,10 @@ def _seed_structured_event(client, slug: str):
     return org, event_id, pid
 
 
+def _assign(client, org, event_id, judge) -> None:
+    assign_judge(client, org, event_id, judge)
+
+
 CRITERIA = {
     "difficulty": 80,
     "risk": 70,
@@ -60,8 +64,9 @@ CRITERIA = {
 
 
 def test_idempotency_key_returns_same_sheet(client):
-    _, event_id, pid = _seed_structured_event(client, "score-idem-1")
+    org, event_id, pid = _seed_structured_event(client, "score-idem-1")
     judge = auth_header(client, "score-idem-j@example.com", "judge")
+    _assign(client, org, event_id, judge)
     headers = {**judge, "Idempotency-Key": "sheet-op-1"}
     first = client.post(
         f"/api/v1/events/{event_id}/judge-scores",
@@ -85,8 +90,9 @@ def test_idempotency_key_returns_same_sheet(client):
 
 
 def test_version_conflict_returns_409(client):
-    _, event_id, pid = _seed_structured_event(client, "score-ver-1")
+    org, event_id, pid = _seed_structured_event(client, "score-ver-1")
     judge = auth_header(client, "score-ver-j@example.com", "judge")
+    _assign(client, org, event_id, judge)
     created = client.post(
         f"/api/v1/events/{event_id}/judge-scores",
         headers=judge,

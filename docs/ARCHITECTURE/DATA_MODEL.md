@@ -84,6 +84,25 @@ SoT подготовки — в Event App, не на сайте.
 
 **Run**: attempt для entry (`attempt_no`, sync status с entry при смене статуса).
 
+### JudgeHeatAssignment (CHAMP-01 / 0.5.22)
+
+Цепочка доступа судьи: **Judge ID → Event ID → Heat ID**.
+
+| Поле | Тип | Обяз. | Описание |
+|------|-----|-------|----------|
+| id | int | ✓ | PK |
+| event_id | int | ✓ | → Event |
+| heat_id | int | | → Heat; `null` только если у события нет заездов |
+| judge_user_id | int | ✓ | → User с ролью `judge` |
+| assigned_by_user_id | int | ✓ | → User organizer+ |
+| created_at | datetime | ✓ | |
+
+Уникальность: `(event_id, heat_id, judge_user_id)`.
+
+### JudgeScore
+
+Лист судьи уникален по `(event_id, heat_id, participant_id, judge_user_id, attempt_no)`. Один спортсмен в двух заездах даёт два независимых листа. Обновление существующего листа требует `expected_version`. Движок берётся только из rule-pack события.
+
 Document upload пишет в существующую таблицу `documents` + файлы `data/documents/{slug}/`.
 
 

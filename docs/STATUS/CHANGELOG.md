@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CHAMP-01 / 0.5.22: назначение судьи Judge→Event→Heat; уникальность листа с Heat ID; ФИО только назначенному судье; обязательный `expected_version`; запрет подмены engine. Миграция только на копии/тестовой БД. Staging не выкладывался.
 - CHAMP-01 / 0.5.21: рабочее место судьи `/events/{id}/judge`, очередь по судье, heat+start list+попытка, шкала из rule-pack. Staging не выкладывался.
 - SMTP: при недоступности порта 587 пробуем implicit TLS 465 (Gmail), IPv4 first.
 - Script: `scripts/dry_run_judge_organizer.py` — виртуальный organizer+judge (не замена полевого пилота).

@@ -31,6 +31,7 @@ import {
   StartListEntryOut,
   TrainingSlotOut,
   addStartListEntry,
+  assignJudgeToHeat,
   approveProtocolRevision,
   createHeat,
   decideEventApplication,
@@ -62,6 +63,7 @@ import {
   listResults,
   listStartList,
   listTrainingSlots,
+  listJudgeAssignments,
   listJudgeScores,
   aggregateJudgeScores,
   submitJudgeScore,
@@ -185,6 +187,10 @@ export default function EventDetailPage() {
   const [criteriaValues, setCriteriaValues] = useState<Record<string, string>>({});
   const [scoreBusy, setScoreBusy] = useState(false);
   const [scoreDrafts, setScoreDrafts] = useState<LocalScoreDraft[]>([]);
+  const [judgeAssignEmail, setJudgeAssignEmail] = useState("");
+  const [judgeAssignments, setJudgeAssignments] = useState<
+    Awaited<ReturnType<typeof listJudgeAssignments>>
+  >([]);
   const [results, setResults] = useState<ResultOut[]>([]);
   const [resultParticipantId, setResultParticipantId] = useState("");
   const [resultScore, setResultScore] = useState("");
@@ -868,6 +874,31 @@ export default function EventDetailPage() {
   async function onSelectHeat(heatId: number) {
     setSelectedHeatId(heatId);
     await loadStartList(heatId);
+    const token = getStoredToken();
+    if (token && canModerate) {
+      try {
+        setJudgeAssignments(await listJudgeAssignments(token, eventId));
+      } catch {
+        setJudgeAssignments([]);
+      }
+    }
+  }
+
+  async function onAssignJudge() {
+    const token = getStoredToken();
+    if (!token || !canModerate || !selectedHeatId) return;
+    const email = judgeAssignEmail.trim();
+    if (!email) {
+      setError("Укажите email судьи, который уже входил в приложение");
+      return;
+    }
+    try {
+      await assignJudgeToHeat(token, eventId, { judge_email: email, heat_id: selectedHeatId });
+      setJudgeAssignments(await listJudgeAssignments(token, eventId));
+      setJudgeAssignEmail("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось назначить судью");
+    }
   }
 
   async function onAddToStartList() {
@@ -1944,6 +1975,37 @@ export default function EventDetailPage() {
                         >
                           Добавить всех из состава
                         </button>
+                      </div>
+                    ) : null}
+                    {canModerate ? (
+                      <div className={styles.panel}>
+                        <p className={styles.muted}>
+                          Назначение судьи: Judge ID → событие → этот заезд. Без назначения судья не
+                          видит ФИО и не пишет лист.
+                        </p>
+                        <input
+                          value={judgeAssignEmail}
+                          onChange={(e) => setJudgeAssignEmail(e.target.value)}
+                          placeholder="email судьи"
+                          className={styles.fieldControl}
+                          style={{ marginRight: "0.5rem" }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btnPrimary btnSm"
+                          onClick={() => void onAssignJudge()}
+                        >
+                          Назначить судью на заезд
+                        </button>
+                        <ul className={styles.list}>
+                          {judgeAssignments
+                            .filter((row) => row.heat_id === selectedHeatId)
+                            .map((row) => (
+                              <li key={row.id} className={styles.item}>
+                                Судья #{row.judge_user_id} назначен на заезд #{row.heat_id}
+                              </li>
+                            ))}
+                        </ul>
                       </div>
                     ) : null}
                     <ul className={styles.list}>
