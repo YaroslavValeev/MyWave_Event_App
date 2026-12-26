@@ -83,7 +83,7 @@
 - pytest 2026-12-24: `test_public_events` + `test_mail_service` + `test_health` + `test_auth` — 24 passed.
 - Virtual dry-run 2026-12-24: `scripts/dry_run_judge_organizer.py` на изолированной БД — PASS (не замена полевого пилота).
 - CHAMP-01 2026-12-26: локальный контур 0.5.23 — heat-scoped агрегация, lock смены заезда, автозагрузка назначений, 409 на гонку и повтор ключа с другими оценками. Xiaomi 14 и ручной пилот владельца — **NOT RUN**. Draft PR #22. См. [CHAMP-01_REPORT.md](./CHAMP-01_REPORT.md).
-- Integration #21+#22 2026-12-26: ветка `cursor/integration-checklist-champ` обновляется из #21 `8654bbc` и #22 `7a11661`. Расширенный сценарий и стендовые скрипты — в этой же ветке. Xiaomi 14 — **NOT RUN**. PR #21/#22/#23 не мержить.
+- Integration #21+#22 2026-12-26: ветка `cursor/integration-checklist-champ` из #21 `8654bbc` и #22 `7a11661`. pytest **128 passed**; HTTP-маршрут на копии БД: Site #126 → Event ID 2 → повтор импорта без потери галочек → 2 заезда / 2 судьи / 2 попытки / DNS/DNF / 403 → offline sync один лист → 409 → смена судьи → агрегация H1=75 / H2=58 → протокол = табло. Xiaomi 14 — **NOT RUN**. PR #21/#22/#23 не мержить.
 
 ## Факт репозитория на 2026-11-04
 
