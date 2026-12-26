@@ -2,6 +2,11 @@ from app.models.audit import AuditEvent
 from app.models.auth_extra import PhoneOtp, RoleApproval
 from app.models.base import Base
 from app.models.checklist import EventChecklistItem
+from app.models.organizer_checklist import (
+    ChecklistImportSession,
+    EventOrganizerChecklist,
+    EventOrganizerChecklistItem,
+)
 from app.models.consent import ConsentRecord
 from app.models.category import Category
 from app.models.document import Document
@@ -22,6 +27,7 @@ from app.models.fvls_contract import (
 from app.models.protocol_capture import ProtocolCapture
 from app.models.publication import Publication, PublicationMedia
 from app.models.protocol_revision import OfficialProtocolRevision
+from app.models.judge_assignment import JudgeHeatAssignment
 from app.models.judge_score import JudgeScore
 from app.models.heat import Heat, Run, StartListEntry
 from app.models.notification import Notification
@@ -47,6 +53,9 @@ __all__ = [
     "ConsentRecord",
     "Notification",
     "EventChecklistItem",
+    "ChecklistImportSession",
+    "EventOrganizerChecklist",
+    "EventOrganizerChecklistItem",
     "Heat",
     "StartListEntry",
     "Run",
@@ -54,6 +63,7 @@ __all__ = [
     "ResultHistory",
     "EventRulesProfile",
     "ProtocolCapture",
+    "JudgeHeatAssignment",
     "JudgeScore",
     "EventReport",
     "Publication",

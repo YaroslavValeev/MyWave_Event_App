@@ -1,0 +1,523 @@
+"""Walk Site import → Event ID → heats/judges/scores → protocol vs scoreboard."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CRITERIA = {
+    "difficulty": 80,
+    "risk": 70,
+    "intensity": 75,
+    "variety": 65,
+    "execution": 85,
+}
+CRITERIA_H2 = {**CRITERIA, "execution": 40, "difficulty": 40}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Local integration HTTP route on a stand copy")
+    parser.add_argument("--api", required=True, help="API origin, e.g. http://127.0.0.1:8012")
+    parser.add_argument("--db", required=True, help="SQLite copy used by that API")
+    parser.add_argument("--ca", default="", help="Optional local CA for HTTPS stand")
+    return parser.parse_args()
+
+
+class Client:
+    def __init__(self, api: str, ca: str) -> None:
+        self.api = api.rstrip("/")
+        self.ctx = ssl.create_default_context(cafile=ca) if ca else None
+
+    def req(self, method: str, path: str, *, token: str | None = None, body: dict | None = None, extra_headers: dict | None = None):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if extra_headers:
+            headers.update(extra_headers)
+        request = urllib.request.Request(self.api + path, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=30, context=self.ctx) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            try:
+                payload = json.loads(detail) if detail else {}
+            except json.JSONDecodeError:
+                payload = {"raw": detail}
+            return exc.code, payload
+
+
+def login(client: Client, email: str, role: str) -> str:
+    status, payload = client.req("POST", "/api/v1/auth/dev-login", body={"email": email, "role": role})
+    if status != 200:
+        raise SystemExit(f"dev-login {email} -> {status}: {payload}")
+    return str(payload["access_token"])
+
+
+def expect(status: int, payload: dict, wanted: int, label: str) -> dict:
+    if status != wanted:
+        raise SystemExit(f"{label} -> {status}: {payload}")
+    return payload
+
+
+def accept_athlete(client: Client, db_path: Path, org: str, event_id: int, email: str) -> int:
+    athlete = login(client, email, "participant")
+    applied = expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/applications",
+            token=athlete,
+            body={"category_id": None},
+        ),
+        201,
+        f"apply {email}",
+    )
+    pid = int(applied["id"])
+    expect(
+        *client.req(
+            "PATCH",
+            f"/api/v1/events/{event_id}/applications/{pid}",
+            token=org,
+            body={"status": "accepted"},
+        ),
+        200,
+        f"accept {email}",
+    )
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "UPDATE participants SET birth_year=1998, has_medical_cert=1 WHERE id=?",
+            (pid,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    eligibility = expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/participants/{pid}/eligibility",
+            token=org,
+        ),
+        200,
+        f"eligibility {email}",
+    )
+    if eligibility.get("allowed") is not True:
+        raise SystemExit(f"eligibility not allowed for {email}: {eligibility}")
+    return pid
+
+
+def main() -> int:
+    args = parse_args()
+    db_path = Path(args.db).expanduser().resolve()
+    if not db_path.is_file():
+        print(f"db copy missing: {db_path}", file=sys.stderr)
+        return 1
+    client = Client(args.api, args.ca)
+    stamp = str(int(time.time()))
+
+    health_status, health = client.req("GET", "/health")
+    expect(health_status, health, 200, "health")
+    print(f"health version={health.get('version')}")
+
+    created = expect(
+        *client.req(
+            "POST",
+            "/api/v1/checklist-imports",
+            body={
+                "template_id": "organizer-checklist",
+                "template_version": "2026.12.1",
+                "idempotency_key": f"site-126-http-{stamp}",
+                "wished_item_ids": ["judge-1-1", "aqua-2-1"],
+                "source": "site_checklist",
+            },
+        ),
+        201,
+        "import",
+    )
+    import_id = created["import_id"]
+    org = login(client, f"integration-http-org-{stamp}@example.com", "organizer")
+    consumed = expect(
+        *client.req("POST", f"/api/v1/checklist-imports/{import_id}/consume", token=org),
+        200,
+        "consume",
+    )
+    event_id = consumed["event_id"]
+    print(f"event_id={event_id}")
+
+    checklist = expect(
+        *client.req("GET", f"/api/v1/events/{event_id}/organizer-checklist", token=org),
+        200,
+        "checklist",
+    )
+    aqua = next(item for item in checklist["items"] if item["item_id"] == "aqua-2-1")
+    expect(
+        *client.req(
+            "PATCH",
+            f"/api/v1/events/{event_id}/organizer-checklist/{aqua['id']}",
+            token=org,
+            body={"status": "in_progress", "comment": "Галочка организатора после импорта"},
+        ),
+        200,
+        "tick",
+    )
+
+    reused_import = expect(
+        *client.req(
+            "POST",
+            "/api/v1/checklist-imports",
+            body={
+                "template_id": "organizer-checklist",
+                "template_version": "2026.12.1",
+                "idempotency_key": f"site-126-http-{stamp}",
+                "wished_item_ids": ["judge-1-1"],
+                "source": "site_checklist",
+            },
+        ),
+        201,
+        "reimport",
+    )
+    if reused_import["import_id"] != import_id:
+        raise SystemExit("reimport created another import_id")
+    reconsumed = expect(
+        *client.req("POST", f"/api/v1/checklist-imports/{import_id}/consume", token=org),
+        200,
+        "reconsume",
+    )
+    if reconsumed["event_id"] != event_id or reconsumed.get("reused") is not True:
+        raise SystemExit(f"reimport lost Event ID: {reconsumed}")
+    after = expect(
+        *client.req("GET", f"/api/v1/events/{event_id}/organizer-checklist", token=org),
+        200,
+        "checklist after reimport",
+    )
+    aqua_after = next(item for item in after["items"] if item["item_id"] == "aqua-2-1")
+    if aqua_after["status"] != "in_progress":
+        raise SystemExit(f"tick lost after reimport: {aqua_after}")
+    print("reimport_kept_ticks=1")
+
+    expect(
+        *client.req(
+            "PUT",
+            f"/api/v1/events/{event_id}/rules-profile",
+            token=org,
+            body={
+                "governing_body": "FVLS",
+                "sanction_body": "IWWF",
+                "discipline_codes": ["wakesurf_boat"],
+                "scoring_mode": "structured",
+            },
+        ),
+        200,
+        "rules",
+    )
+    expect(
+        *client.req(
+            "PATCH",
+            f"/api/v1/events/{event_id}/status",
+            token=org,
+            body={"status": "registration_open"},
+        ),
+        200,
+        "registration_open",
+    )
+
+    athlete_a = accept_athlete(client, db_path, org, event_id, f"integration-http-a-{stamp}@example.com")
+    athlete_b = accept_athlete(client, db_path, org, event_id, f"integration-http-b-{stamp}@example.com")
+    athlete_c = accept_athlete(client, db_path, org, event_id, f"integration-http-c-{stamp}@example.com")
+
+    expect(
+        *client.req(
+            "PATCH",
+            f"/api/v1/events/{event_id}/status",
+            token=org,
+            body={"status": "live"},
+        ),
+        200,
+        "live",
+    )
+    heat1 = expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/heats",
+            token=org,
+            body={"code": "H1", "title": "Heat 1", "heat_number": 1},
+        ),
+        201,
+        "heat1",
+    )
+    heat2 = expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/heats",
+            token=org,
+            body={"code": "H2", "title": "Heat 2", "heat_number": 2},
+        ),
+        201,
+        "heat2",
+    )
+    heat1_id = heat1["id"]
+    heat2_id = heat2["id"]
+
+    def add_start(heat_id: int, pid: int, order: int, bib: str) -> dict:
+        return expect(
+            *client.req(
+                "POST",
+                f"/api/v1/events/{event_id}/heats/{heat_id}/start-list",
+                token=org,
+                body={"participant_id": pid, "start_order": order, "bib_number": bib},
+            ),
+            201,
+            f"start {pid}",
+        )
+
+    add_start(heat1_id, athlete_a, 1, "11")
+    dns_entry = add_start(heat1_id, athlete_b, 2, "12")
+    add_start(heat2_id, athlete_a, 1, "21")
+    dnf_entry = add_start(heat2_id, athlete_c, 2, "22")
+    expect(
+        *client.req(
+            "PATCH",
+            f"/api/v1/events/{event_id}/heats/{heat1_id}/start-list/{dns_entry['id']}/status",
+            token=org,
+            body={"status": "dns"},
+        ),
+        200,
+        "dns",
+    )
+    expect(
+        *client.req(
+            "PATCH",
+            f"/api/v1/events/{event_id}/heats/{heat2_id}/start-list/{dnf_entry['id']}/status",
+            token=org,
+            body={"status": "dnf"},
+        ),
+        200,
+        "dnf",
+    )
+
+    judge1 = login(client, f"integration-http-j1-{stamp}@example.com", "judge")
+    judge2 = login(client, f"integration-http-j2-{stamp}@example.com", "judge")
+    stranger = login(client, f"integration-http-jout-{stamp}@example.com", "judge")
+    for token in (judge1, judge2):
+        me = expect(*client.req("GET", "/api/v1/me", token=token), 200, "me")
+        for heat_id in (heat1_id, heat2_id):
+            expect(
+                *client.req(
+                    "POST",
+                    f"/api/v1/events/{event_id}/judge-assignments",
+                    token=org,
+                    body={"judge_user_id": me["id"], "heat_id": heat_id},
+                ),
+                201,
+                "assign",
+            )
+
+    denied_status, denied = client.req(
+        "POST",
+        f"/api/v1/events/{event_id}/judge-scores",
+        token=stranger,
+        body={
+            "participant_id": athlete_a,
+            "heat_id": heat1_id,
+            "attempt_no": 1,
+            "criteria": CRITERIA,
+        },
+    )
+    if denied_status != 403:
+        raise SystemExit(f"unassigned judge expected 403, got {denied_status}: {denied}")
+    print("unassigned_judge=403")
+
+    first = expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/judge-scores",
+            token=judge1,
+            extra_headers={"Idempotency-Key": f"site126-offline-{stamp}"},
+            body={
+                "participant_id": athlete_a,
+                "heat_id": heat1_id,
+                "attempt_no": 1,
+                "criteria": CRITERIA,
+            },
+        ),
+        201,
+        "score first",
+    )
+    replay_status, replay = client.req(
+        "POST",
+        f"/api/v1/events/{event_id}/judge-scores",
+        token=judge1,
+        extra_headers={"Idempotency-Key": f"site126-offline-{stamp}"},
+        body={
+            "participant_id": athlete_a,
+            "heat_id": heat1_id,
+            "attempt_no": 1,
+            "criteria": CRITERIA,
+        },
+    )
+    if replay_status not in {200, 201} or replay.get("id") != first["id"]:
+        raise SystemExit(f"replay mismatch: {replay_status} {replay}")
+    conflict_status, conflict = client.req(
+        "POST",
+        f"/api/v1/events/{event_id}/judge-scores",
+        token=judge1,
+        extra_headers={"Idempotency-Key": f"site126-offline-{stamp}"},
+        body={
+            "participant_id": athlete_a,
+            "heat_id": heat1_id,
+            "attempt_no": 1,
+            "criteria": {**CRITERIA, "execution": 10},
+        },
+    )
+    if conflict_status != 409:
+        raise SystemExit(f"same key different scores expected 409, got {conflict_status}: {conflict}")
+    print("offline_sync_one_sheet=1 conflict=409")
+
+    expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/judge-scores",
+            token=judge2,
+            body={
+                "participant_id": athlete_a,
+                "heat_id": heat1_id,
+                "attempt_no": 1,
+                "criteria": CRITERIA,
+            },
+        ),
+        201,
+        "judge2 h1",
+    )
+    expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/judge-scores",
+            token=judge1,
+            body={
+                "participant_id": athlete_a,
+                "heat_id": heat2_id,
+                "attempt_no": 1,
+                "criteria": CRITERIA_H2,
+            },
+        ),
+        201,
+        "judge1 h2",
+    )
+    expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/judge-scores",
+            token=judge2,
+            body={
+                "participant_id": athlete_a,
+                "heat_id": heat2_id,
+                "attempt_no": 1,
+                "criteria": CRITERIA_H2,
+            },
+        ),
+        201,
+        "judge2 h2",
+    )
+    expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/judge-scores",
+            token=judge1,
+            body={
+                "participant_id": athlete_a,
+                "heat_id": heat1_id,
+                "attempt_no": 2,
+                "criteria": CRITERIA,
+            },
+        ),
+        201,
+        "attempt 2",
+    )
+
+    listed_j2 = expect(
+        *client.req(
+            "GET",
+            f"/api/v1/events/{event_id}/judge-scores?heat_id={heat1_id}&participant_id={athlete_a}",
+            token=judge2,
+        ),
+        200,
+        "judge2 list",
+    )
+    if listed_j2["total"] != 1:
+        raise SystemExit(f"judge switch leaked sheets: {listed_j2}")
+    print("user_switch_isolated=1")
+
+    agg_h1 = expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/judge-scores/aggregate",
+            token=org,
+            body={
+                "participant_id": athlete_a,
+                "heat_id": heat1_id,
+                "attempt_no": 1,
+                "write_result_draft": True,
+            },
+        ),
+        200,
+        "agg h1",
+    )
+    agg_h2 = expect(
+        *client.req(
+            "POST",
+            f"/api/v1/events/{event_id}/judge-scores/aggregate",
+            token=org,
+            body={
+                "participant_id": athlete_a,
+                "heat_id": heat2_id,
+                "attempt_no": 1,
+                "write_result_draft": True,
+            },
+        ),
+        200,
+        "agg h2",
+    )
+    if agg_h1["panel_score"] == agg_h2["panel_score"]:
+        raise SystemExit("H1/H2 aggregation mixed scores")
+    print(f"agg_h1={agg_h1['panel_score']} agg_h2={agg_h2['panel_score']}")
+
+    protocol = expect(
+        *client.req("GET", f"/api/v1/events/{event_id}/official-protocol", token=org),
+        200,
+        "protocol",
+    )
+    board = expect(
+        *client.req(
+            "GET",
+            f"/api/v1/events/{event_id}/scoreboard?include_unofficial=true",
+            token=org,
+        ),
+        200,
+        "scoreboard",
+    )
+    board_by_result = {row["result_id"]: row for row in board["entries"] if row["result_id"] > 0}
+    for result in protocol["results"]:
+        matched = board_by_result.get(result["id"])
+        if matched is None:
+            raise SystemExit(f"scoreboard missing result {result['id']}")
+        if matched["score"] != result["score"] or matched["status"] != result["status"]:
+            raise SystemExit(f"protocol/scoreboard mismatch: {result} vs {matched}")
+    flags = {row["participant_id"]: row.get("run_flag") for row in board["entries"] if row.get("run_flag")}
+    if flags.get(athlete_b) != "DNS" or flags.get(athlete_c) != "DNF":
+        raise SystemExit(f"DNS/DNF flags missing: {flags}")
+    print(f"EVENT_ID={event_id}")
+    print("ROUTE_PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

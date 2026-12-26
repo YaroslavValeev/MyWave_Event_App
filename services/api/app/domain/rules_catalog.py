@@ -24,14 +24,36 @@ DISCIPLINES: dict[str, dict[str, str]] = {
 }
 
 RULES_PACKS: dict[str, dict[str, object]] = {
-    "IWWF_BOAT_EIC_2025": {"engine": "IWWF_BOAT_EIC", "max_score": 100},
-    "IWWF_CABLE_TI_2025": {"engine": "IWWF_CABLE_TI", "max_score": 100, "scorenow_alternative": True},
-    "IWWF_WAKESURF_2024": {"engine": "IWWF_WAKESURF_SUBJECTIVE", "max_score": 100},
+    "IWWF_BOAT_EIC_2025": {
+        "engine": "IWWF_BOAT_EIC",
+        "min_score": 0,
+        "max_score": 100,
+        "score_step": 0.1,
+        "source": "IWWF Wakeboard Boat Rules 2025",
+    },
+    "IWWF_CABLE_TI_2025": {
+        "engine": "IWWF_CABLE_TI",
+        "min_score": 0,
+        "max_score": 100,
+        "score_step": 0.1,
+        "scorenow_alternative": True,
+        "source": "IWWF Cable Wakeboard Rule Book V11/V12",
+    },
+    "IWWF_WAKESURF_2024": {
+        "engine": "IWWF_WAKESURF_SUBJECTIVE",
+        "min_score": 0,
+        "max_score": 100,
+        "score_step": 0.1,
+        "source": "2024 OFFICIAL WAKESURF RULES",
+    },
     "WSWS_WAKESURF_DRIVE": {
         "engine": "WSWS_DRIVE",
+        "min_score": 0,
         "max_score": 100,
+        "score_step": 0.1,
         "criteria": ["difficulty", "risk", "intensity", "variety", "execution"],
         "supports_judge_sheet_photo": True,
+        "source": "wsws_wakesurf_rules_ru.docx",
     },
     "MANUAL_PLACE_v1": {"engine": "MANUAL_PLACE", "supports_photo_protocol": True},
 }

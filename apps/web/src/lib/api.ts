@@ -1085,6 +1085,98 @@ export function updateChecklistItem(
   );
 }
 
+export type ChecklistImportPreview = {
+  import_id: string;
+  template_id: string;
+  template_version: string;
+  item_count: number;
+  wished_count: number;
+  expires_at: string;
+  consumed_event_id: number | null;
+  items: { id: string; title: string; section_title: string; priority: string; wished: boolean }[];
+};
+
+export type ChecklistImportConsume = {
+  import_id: string;
+  event_id: number;
+  slug: string;
+  title: string;
+  status: string;
+  reused: boolean;
+};
+
+export type OrganizerChecklistItemOut = {
+  id: number;
+  event_id: number;
+  item_id: string;
+  title: string;
+  description: string | null;
+  section_title: string | null;
+  priority: string;
+  status: string;
+  assignee: string | null;
+  due_at: string | null;
+  comment: string | null;
+  evidence: string | null;
+  not_applicable_reason: string | null;
+  imported_wish: boolean;
+  is_custom: boolean;
+  sort_order: number;
+  updated_at: string;
+};
+
+export type EventPreviewOut = {
+  kind: string;
+  event_id: number;
+  title: string;
+  status: string;
+  public_safe: boolean;
+  payload: Record<string, unknown>;
+};
+
+export function getChecklistImportPreview(importId: string) {
+  return apiFetch<ChecklistImportPreview>(`/api/v1/checklist-imports/${encodeURIComponent(importId)}`);
+}
+
+export function consumeChecklistImport(token: string, importId: string) {
+  return apiFetch<ChecklistImportConsume>(
+    `/api/v1/checklist-imports/${encodeURIComponent(importId)}/consume`,
+    { method: "POST" },
+    token,
+  );
+}
+
+export function listOrganizerChecklist(token: string, eventId: number | string) {
+  return apiFetch<{
+    items: OrganizerChecklistItemOut[];
+    total: number;
+    confirmed_count: number;
+    wished_count: number;
+    template_version: string;
+  }>(`/api/v1/events/${eventId}/organizer-checklist`, { method: "GET" }, token);
+}
+
+export function updateOrganizerChecklistItem(
+  token: string,
+  eventId: number | string,
+  itemPk: number,
+  body: { status?: string; comment?: string; not_applicable_reason?: string },
+) {
+  return apiFetch<OrganizerChecklistItemOut>(
+    `/api/v1/events/${eventId}/organizer-checklist/${itemPk}`,
+    { method: "PATCH", body: JSON.stringify(body) },
+    token,
+  );
+}
+
+export function getEventPreview(eventId: number | string, kind: string, token?: string | null) {
+  return apiFetch<EventPreviewOut>(
+    `/api/v1/events/${eventId}/previews/${kind}`,
+    { method: "GET" },
+    token ?? undefined,
+  );
+}
+
 export type HeatOut = {
   id: number;
   event_id: number;
@@ -1264,6 +1356,12 @@ export type ScoringEngineMeta = {
   drop_extremes_if_judges_ge: number | null;
   best_of_runs: boolean;
   placement_overrides_score: boolean;
+  min_score?: number;
+  max_score?: number;
+  score_step?: number;
+  rules_pack?: string | null;
+  scale_source?: string | null;
+  scale_note?: string | null;
 };
 
 export type JudgeScoreOut = {
@@ -1282,6 +1380,36 @@ export type JudgeScoreOut = {
   created_at: string;
   updated_at: string;
 };
+
+export type JudgeAssignmentOut = {
+  id: number;
+  event_id: number;
+  heat_id: number | null;
+  judge_user_id: number;
+  assigned_by_user_id: number;
+  created_at: string;
+};
+
+export async function listJudgeAssignments(token: string, eventId: number | string) {
+  const payload = await apiFetch<{ items: JudgeAssignmentOut[]; total: number }>(
+    `/api/v1/events/${eventId}/judge-assignments`,
+    { method: "GET" },
+    token,
+  );
+  return payload.items;
+}
+
+export function assignJudgeToHeat(
+  token: string,
+  eventId: number | string,
+  payload: { judge_email: string; heat_id?: number | null },
+) {
+  return apiFetch<JudgeAssignmentOut>(
+    `/api/v1/events/${eventId}/judge-assignments`,
+    { method: "POST", body: JSON.stringify(payload) },
+    token,
+  );
+}
 
 export function getScoringEngine(token: string, eventId: number | string) {
   return apiFetch<ScoringEngineMeta>(

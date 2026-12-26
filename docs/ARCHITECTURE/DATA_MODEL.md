@@ -84,6 +84,25 @@ SoT подготовки — в Event App, не на сайте.
 
 **Run**: attempt для entry (`attempt_no`, sync status с entry при смене статуса).
 
+### JudgeHeatAssignment (CHAMP-01 / 0.5.23)
+
+Цепочка доступа судьи: **Judge ID → Event ID → Heat ID**.
+
+| Поле | Тип | Обяз. | Описание |
+|------|-----|-------|----------|
+| id | int | ✓ | PK |
+| event_id | int | ✓ | → Event |
+| heat_id | int | | → Heat; `null` только если у события нет заездов |
+| judge_user_id | int | ✓ | → User с ролью `judge` |
+| assigned_by_user_id | int | ✓ | → User organizer+ |
+| created_at | datetime | ✓ | |
+
+Уникальность: `(event_id, heat_id, judge_user_id)`.
+
+### JudgeScore
+
+Лист судьи уникален по `(event_id, heat_id, participant_id, judge_user_id, attempt_no)`. Один спортсмен в двух заездах даёт два независимых листа. Агрегация панели при наличии заездов требует `heat_id` и не смешивает H1/H2. Обновление существующего листа требует `expected_version`. Повтор с тем же Idempotency-Key и другими оценками даёт 409, без тихой перезаписи. Движок берётся только из rule-pack события.
+
 Document upload пишет в существующую таблицу `documents` + файлы `data/documents/{slug}/`.
 
 
@@ -217,6 +236,17 @@ Document upload пишет в существующую таблицу `documents
 | version | string | ✓ |
 | granted_at | datetime | ✓ |
 | revoked_at | datetime | |
+
+### CHECKLIST-01 organizer instance (2026-12-25)
+
+| Сущность | Поля | Владелец |
+|----------|------|----------|
+| Catalog `organizer-checklist` `2026.12.1` | 73 стабильных ID сайта | предложен Knowledge, pinned copy в `packages/shared-schema` |
+| `checklist_import_sessions` | `import_id`, уникальный `idempotency_key` одного будущего события, wishes, `consumed_event_id` | Event App |
+| `event_organizer_checklists` | `event_id`, `template_version`, уникальный `import_id` | Event App |
+| `event_organizer_checklist_items` | `item_id`, status, assignee, due, comment, evidence, `imported_wish` | Event App |
+
+Операционная таблица `event_checklist_items` не заменяется.
 
 ## 3. Связи (кратко)
 

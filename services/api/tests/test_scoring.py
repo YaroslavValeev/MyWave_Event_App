@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import auth_header
+from conftest import assign_judge, auth_header
 from app.domain.scoring_engines import aggregate_panel, judge_sheet_total
 
 
@@ -86,6 +86,7 @@ def test_judge_score_submit_and_aggregate(client):
         "execution": 85,
     }
     for headers in (j1, j2, j3):
+        assign_judge(client, org, event_id, headers)
         posted = client.post(
             f"/api/v1/events/{event_id}/judge-scores",
             headers=headers,

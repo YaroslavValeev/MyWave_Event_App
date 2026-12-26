@@ -75,6 +75,14 @@
 | GET | `/api/v1/events/{id}/documents/{doc_id}/file` | Bearer | скачать файл |
 | GET | `/api/v1/events/{id}/checklist` | Bearer | чеклист подготовки (auto-seed + auto-tick) |
 | PATCH | `/api/v1/events/{id}/checklist/{item_id}` | Bearer organizer+ | `{"is_done": true\|false}` |
+| GET | `/api/v1/checklist-templates/organizer` | no | каталог 73 пунктов организатора |
+| POST | `/api/v1/checklist-imports` | no | один `idempotency_key` = одно будущее событие; параллельный повтор безопасен; новый ключ создаёт новое соревнование |
+| GET | `/api/v1/checklist-imports/{import_id}` | no | предпросмотр импорта без ПДн |
+| POST | `/api/v1/checklist-imports/{import_id}/consume` | Bearer organizer+ | один draft Event ID на ключ импорта; повтор возвращает то же событие |
+| GET | `/api/v1/events/{id}/organizer-checklist` | Bearer organizer+ | внутренний экземпляр: комментарии, ответственные, доказательства. Athlete/judge/anonymous не читают и не создают экземпляр |
+| PATCH | `/api/v1/events/{id}/organizer-checklist/{item_pk}` | Bearer organizer+ | статус / комментарий / доказательство |
+| POST | `/api/v1/events/{id}/organizer-checklist/custom` | Bearer organizer+ | свой пункт |
+| GET | `/api/v1/events/{id}/previews/{kind}` | official/sport: Bearer organizer+; spectator: optional | `official` \| `sport` \| `spectator`. Spectator показывает ФИО только при согласии `publish_name_and_results`. |
 | GET | `/api/v1/events/{id}/heats` | optional | heats на публичном событии; start list — отдельно с Bearer |
 | POST | `/api/v1/events/{id}/heats` | Bearer organizer+ | создать heat |
 | PATCH | `/api/v1/events/{id}/heats/{heat_id}/status` | Bearer organizer+ | planned\|ready\|on_water\|completed\|cancelled |
@@ -110,10 +118,14 @@ Kinds протокола: `judge_sheet`, `chief_protocol`, `photo_result`, `othe
 
 | Method | Path | Auth | Описание |
 |--------|------|------|----------|
-| GET | `/api/v1/events/{id}/scoring/engine` | Bearer | meta движка по EventRulesProfile |
-| GET | `/api/v1/events/{id}/judge-scores` | Bearer | листы судей (`?participant_id=` / `?heat_id=`) |
-| POST | `/api/v1/events/{id}/judge-scores` | Bearer organizer+/judge | критерии → total; header `Idempotency-Key`; body `expected_version` → 409 `version_conflict` |
-| POST | `/api/v1/events/{id}/judge-scores/aggregate` | Bearer organizer+ | панель → result draft |
+| GET | `/api/v1/events/{id}/scoring/engine` | Bearer | meta движка + шкала rule-pack (`min_score`/`max_score`/`score_step`) |
+| GET | `/api/v1/events/{id}/judge-assignments` | Bearer | назначения Judge ID → Event ID → Heat ID; судья видит только свои |
+| POST | `/api/v1/events/{id}/judge-assignments` | Bearer organizer+ | назначить судью: `judge_email` или `judge_user_id`, `heat_id` обязателен если есть заезды |
+| GET | `/api/v1/events/{id}/judge-scores` | Bearer | листы (`?participant_id=` / `?heat_id=`); судья видит только свои листы назначенных заездов |
+| POST | `/api/v1/events/{id}/judge-scores` | Bearer organizer+/judge | критерии → total; судья пишет только в назначенный heat; спортсмен из start list; DNS/DNF — отказ; `engine` из клиента при расхождении с pack → 400; header `Idempotency-Key`; тот же ключ с другими оценками → 409 `idempotency_conflict`; обновление листа без `expected_version` или с чужой версией → 409 |
+| POST | `/api/v1/events/{id}/judge-scores/aggregate` | Bearer organizer+ | панель → result draft; если у события есть заезды, `heat_id` обязателен |
+
+Уникальность листа: `event_id + heat_id + participant_id + judge_user_id + attempt_no`. ФИО self-serve участника судья видит только если назначен на заезд этого спортсмена. Глобальная роль `judge` сама по себе ФИО не раскрывает.
 
 ## Official protocol export (0.5.4)
 

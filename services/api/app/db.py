@@ -37,6 +37,107 @@ def init_db(settings: Settings | None = None) -> None:
     _ensure_sqlite_columns(_engine, settings.database_url)
 
 
+def _sqlite_unique_column_sets(conn, table: str) -> list[tuple[str, ...]]:
+    unique_sets: list[tuple[str, ...]] = []
+    for row in conn.execute(text(f"PRAGMA index_list({table})")).fetchall():
+        # row: seq, name, unique, origin, partial
+        if not row[2]:
+            continue
+        cols = tuple(
+            info[2]
+            for info in conn.execute(text(f"PRAGMA index_info({row[1]})")).fetchall()
+        )
+        unique_sets.append(cols)
+    return unique_sets
+
+
+def _ensure_judge_score_heat_unique(conn) -> None:
+    """Rebuild SQLite unique so one athlete can have sheets in two heats.
+
+    Safe to run on a copy/test DB. Does not drop score rows.
+    """
+    table_sql = conn.execute(
+        text("SELECT sql FROM sqlite_master WHERE type='table' AND name='judge_scores'")
+    ).scalar()
+    if not table_sql:
+        return
+    unique_sets = _sqlite_unique_column_sets(conn, "judge_scores")
+    has_heat_unique = any(
+        cols == ("event_id", "heat_id", "participant_id", "judge_user_id", "attempt_no")
+        or cols == ("event_id", "participant_id", "judge_user_id", "attempt_no", "heat_id")
+        for cols in unique_sets
+    )
+    old_unique = any(
+        cols == ("event_id", "participant_id", "judge_user_id", "attempt_no")
+        for cols in unique_sets
+    )
+    if old_unique:
+        conn.execute(text("PRAGMA foreign_keys=OFF"))
+        conn.execute(
+            text(
+                """
+                CREATE TABLE judge_scores_heat_uq (
+                    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                    event_id INTEGER NOT NULL,
+                    participant_id INTEGER NOT NULL,
+                    heat_id INTEGER,
+                    judge_user_id INTEGER NOT NULL,
+                    attempt_no INTEGER NOT NULL,
+                    engine VARCHAR(64) NOT NULL,
+                    criteria_json TEXT NOT NULL,
+                    total FLOAT NOT NULL,
+                    notes TEXT,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    idempotency_key VARCHAR(128),
+                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(event_id) REFERENCES events (id) ON DELETE CASCADE,
+                    FOREIGN KEY(participant_id) REFERENCES participants (id) ON DELETE CASCADE,
+                    FOREIGN KEY(heat_id) REFERENCES heats (id) ON DELETE SET NULL,
+                    FOREIGN KEY(judge_user_id) REFERENCES users (id) ON DELETE CASCADE,
+                    UNIQUE (event_id, heat_id, participant_id, judge_user_id, attempt_no),
+                    UNIQUE (event_id, judge_user_id, idempotency_key)
+                )
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                INSERT INTO judge_scores_heat_uq (
+                    id, event_id, participant_id, heat_id, judge_user_id, attempt_no,
+                    engine, criteria_json, total, notes, version, idempotency_key,
+                    created_at, updated_at
+                )
+                SELECT
+                    id, event_id, participant_id, heat_id, judge_user_id, attempt_no,
+                    engine, criteria_json, total, notes, version, idempotency_key,
+                    created_at, updated_at
+                FROM judge_scores
+                """
+            )
+        )
+        conn.execute(text("DROP TABLE judge_scores"))
+        conn.execute(text("ALTER TABLE judge_scores_heat_uq RENAME TO judge_scores"))
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_judge_scores_event_id ON judge_scores (event_id)"))
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_judge_scores_participant_id ON judge_scores (participant_id)")
+        )
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_judge_scores_heat_id ON judge_scores (heat_id)"))
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_judge_scores_judge_user_id ON judge_scores (judge_user_id)")
+        )
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+        has_heat_unique = True
+    if has_heat_unique or not old_unique:
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_judge_score_sheet_heat "
+                "ON judge_scores (event_id, ifnull(heat_id, 0), participant_id, judge_user_id, attempt_no)"
+            )
+        )
+
+
 def _ensure_sqlite_columns(engine, database_url: str) -> None:
     """Best-effort ALTER for Stage-1 SQLite without Alembic."""
     if not database_url.startswith("sqlite"):
@@ -88,6 +189,19 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                     "ON judge_scores (event_id, judge_user_id, idempotency_key)"
                 )
             )
+            _ensure_judge_score_heat_unique(conn)
+
+        assignment_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(judge_heat_assignments)")).fetchall()
+        }
+        if assignment_cols:
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_judge_heat_assignment_nullsafe "
+                    "ON judge_heat_assignments (event_id, ifnull(heat_id, 0), judge_user_id)"
+                )
+            )
 
         event_cols = {
             row[1]
@@ -117,6 +231,18 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                 text(
                     "ALTER TABLE event_rules_profiles "
                     "ADD COLUMN require_medical_cert BOOLEAN DEFAULT 0 NOT NULL"
+                )
+            )
+
+        checklist_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(event_organizer_checklists)")).fetchall()
+        }
+        if checklist_cols:
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_event_organizer_checklist_import "
+                    "ON event_organizer_checklists (import_id)"
                 )
             )
 

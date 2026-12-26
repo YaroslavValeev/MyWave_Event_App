@@ -13,6 +13,7 @@
 | Roadmap | `docs/PRODUCT/ROADMAP.md` | этапы | приоритеты |
 | Kazan dry-run | `docs/PRODUCT/KAZAN_VIRTUAL_DRY_RUN.md` | виртуальный E2E Казань P/N | пилот / seed gaps |
 | Event reporting | `docs/PRODUCT/EVENT_REPORTING_MODEL.md` | Dual-track отчётность | слой отчёта / AI flags |
+| CHECKLIST-01 | `docs/PRODUCT/CHECKLIST-01_SPEC.md` | чек-лист организатора → кабинет события | каталог / импорт / экземпляр |
 | Role physical actions | `docs/PRODUCT/ROLE_PHYSICAL_ACTIONS.md` | физ. шаги ↔ роли ↔ App | handoff на площадке |
 | Architecture | `docs/ARCHITECTURE/ARCHITECTURE.md` | фактическая архитектура | модули |
 | Data model | `docs/ARCHITECTURE/DATA_MODEL.md` | сущности | schema |
@@ -22,6 +23,9 @@
 | Publications ADR | `docs/ARCHITECTURE/decisions/ADR-0013-event-publications.md` | лента post/news | контент |
 | Android delivery ADR | `docs/ARCHITECTURE/decisions/ADR-0014-android-delivery.md` | PWA → Capacitor | mobile |
 | Champ program | `docs/STATUS/CHAMP_MODERNIZATION_PROGRAM.md` | оркестрация модернизации | релизы Champ |
+| CHAMP-01 report | `docs/STATUS/CHAMP-01_REPORT.md` | судейское место + приёмка | CHAMP-01 |
+| CHAMP-01 owner | `docs/OPERATIONS/CHAMP-01_OWNER_CHECKLIST.md` | ручной пилот владельца | CHAMP-01 |
+| Integration stand | `docs/OPERATIONS/INTEGRATION_CHECKLIST_CHAMP.md` | временная интеграция #21+#22, do not merge | draft #23 |
 | Xiaomi 14 checklist | `docs/OPERATIONS/XIAOMI14_TEST_CHECKLIST.md` | полевой тест Mi 14 | device QA |
 | Workflow diagrams | `docs/PRODUCT/WORKFLOW_DIAGRAMS.md` | Mermaid A–I + матрица | journeys |
 | Guidance ADR | `docs/ARCHITECTURE/decisions/ADR-0015-journey-guidance.md` | ролевые подсказки | UX |
