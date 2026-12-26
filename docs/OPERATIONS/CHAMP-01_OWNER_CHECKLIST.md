@@ -19,7 +19,8 @@ powershell -File scripts/champ01_stand.ps1
 1. Создаёт отдельную копию БД `C:\tmp\champ01_stand\champ01.db` и `DATA_DIR=C:\tmp\champ01_stand\data`.
 2. Выпускает локальный CA и серверный сертификат в `C:\tmp\champ01_stand\certs`.
 3. Поднимает API на **8011** и Web на **3002** по HTTPS, CORS совпадает с этими HTTPS origin.
-4. Сеет синтетическое событие.
+4. Пишет ignored-файл `apps/web/.env.development.local` с LAN HTTPS API, чтобы `.env.local` не уводил стенд на старый порт.
+5. Сеет синтетическое событие.
 
 Переменные задаются внутри скрипта и наследуются дочерними процессами. Отдельные окна с ручным копированием `$env:...` не нужны.
 

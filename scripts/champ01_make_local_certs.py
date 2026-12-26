@@ -38,6 +38,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--ip", action="append", default=[])
+    parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -46,6 +47,17 @@ def main() -> int:
     ca_cert_path = out_dir / "ca-cert.pem"
     server_key_path = out_dir / "server-key.pem"
     server_cert_path = out_dir / "server-cert.pem"
+    if (
+        not args.force
+        and ca_cert_path.exists()
+        and server_cert_path.exists()
+        and server_key_path.exists()
+    ):
+        print(f"ca_cert={ca_cert_path}")
+        print(f"server_cert={server_cert_path}")
+        print(f"server_key={server_key_path}")
+        print("reused=1")
+        return 0
 
     now = datetime.now(timezone.utc)
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

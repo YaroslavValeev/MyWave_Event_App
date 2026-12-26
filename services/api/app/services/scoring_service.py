@@ -302,12 +302,15 @@ def submit_judge_score(
             .values(**values)
         )
         db.flush()
-        db.expire(existing)
+        db.expire_all()
         row = db.get(JudgeScore, existing.id)
-        updated = result.rowcount == 1 or (
-            row is not None and int(row.version or 1) == server_version + 1
+        wrote_ours = (
+            row is not None
+            and int(row.version or 1) == server_version + 1
+            and _criteria_equal(row.criteria_json, criteria_norm)
+            and float(row.total) == float(total)
         )
-        if row is None or not updated:
+        if result.rowcount == 0 or not wrote_ours:
             db.rollback()
             current = db.get(JudgeScore, existing.id)
             current_version = int(current.version or 1) if current is not None else server_version

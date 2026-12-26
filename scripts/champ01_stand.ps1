@@ -97,25 +97,39 @@ $apiErr = Join-Path $LogDir "api.err.log"
 $webOut = Join-Path $LogDir "web.out.log"
 $webErr = Join-Path $LogDir "web.err.log"
 
+function Quote-StandArg([string]$Value) {
+  if ($Value -match '[\s"]') { return '"' + ($Value -replace '"', '\"') + '"' }
+  return $Value
+}
+
+$NpmCmd = Join-Path ${env:ProgramFiles} "nodejs\npm.cmd"
+if (-not (Test-Path $NpmCmd)) { throw "Нет npm.cmd: $NpmCmd" }
+
 $apiProc = Start-Process -FilePath $Uvicorn -ArgumentList @(
   "app.main:app",
-  "--app-dir", $ApiDir,
+  "--app-dir", (Quote-StandArg $ApiDir),
   "--host", "0.0.0.0",
   "--port", "$ApiPort",
-  "--ssl-certfile", $ServerCert,
-  "--ssl-keyfile", $ServerKey
+  "--ssl-certfile", (Quote-StandArg $ServerCert),
+  "--ssl-keyfile", (Quote-StandArg $ServerKey)
 ) -WorkingDirectory $ApiDir -PassThru -WindowStyle Hidden -RedirectStandardOutput $apiOut -RedirectStandardError $apiErr
 
 $env:NEXT_PUBLIC_API_BASE_URL = $ApiLan
-$webProc = Start-Process -FilePath "npm" -ArgumentList @(
-  "--prefix", $WebDir,
+$WebEnvFile = Join-Path $WebDir ".env.development.local"
+@(
+  "NEXT_PUBLIC_API_BASE_URL=$ApiLan"
+  "NEXT_PUBLIC_APP_NAME=MyWave Event App"
+) | Set-Content -Path $WebEnvFile -Encoding ASCII
+
+$webProc = Start-Process -FilePath $NpmCmd -ArgumentList @(
+  "--prefix", (Quote-StandArg $WebDir),
   "run", "dev", "--",
   "--hostname", "0.0.0.0",
   "--port", "$WebPort",
   "--experimental-https",
-  "--experimental-https-key", $ServerKey,
-  "--experimental-https-cert", $ServerCert,
-  "--experimental-https-ca", $CaCert
+  "--experimental-https-key", (Quote-StandArg $ServerKey),
+  "--experimental-https-cert", (Quote-StandArg $ServerCert),
+  "--experimental-https-ca", (Quote-StandArg $CaCert)
 ) -WorkingDirectory $WebDir -PassThru -WindowStyle Hidden -RedirectStandardOutput $webOut -RedirectStandardError $webErr
 
 @"
@@ -125,30 +139,27 @@ web_pid=$($webProc.Id)
 
 function Wait-Https([string]$Url, [int]$Seconds) {
   $deadline = (Get-Date).AddSeconds($Seconds)
-  $prev = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
-  [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-  try {
-    while ((Get-Date) -lt $deadline) {
-      try {
-        $req = [System.Net.HttpWebRequest]::Create($Url)
-        $req.Timeout = 3000
-        $resp = $req.GetResponse()
-        $resp.Close()
-        return $true
-      } catch {
-        Start-Sleep -Seconds 1
-      }
-    }
-    return $false
-  } finally {
-    [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $prev
+  $py = @"
+import ssl, sys, urllib.request
+ctx = ssl.create_default_context(cafile=sys.argv[1])
+urllib.request.urlopen(sys.argv[2], context=ctx, timeout=5).read()
+"@
+  while ((Get-Date) -lt $deadline) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $VenvPython -c $py $CaCert $Url 1>$null 2>$null
+    $ok = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevEap
+    if ($ok) { return $true }
+    Start-Sleep -Seconds 2
   }
+  return $false
 }
 
-if (-not (Wait-Https "$ApiLocal/health" 40)) {
+if (-not (Wait-Https "$ApiLocal/health" 60)) {
   throw "API не поднялся. Смотрите $apiErr"
 }
-if (-not (Wait-Https $WebLocal 90)) {
+if (-not (Wait-Https $WebLocal 300)) {
   throw "Web не поднялся. Смотрите $webErr"
 }
 

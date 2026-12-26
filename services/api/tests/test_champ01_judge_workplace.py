@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.config import get_settings
+from app.db import get_db
+from app.main import create_app
+from app.models import Base
 from conftest import assign_judge, auth_header, register_payload
 
 CRITERIA = {
@@ -595,9 +605,43 @@ def test_aggregate_requires_heat_id_and_keeps_h1_h2_separate(client):
     assert agg_h2.json()["judge_count"] == 1
 
 
-def test_concurrent_update_same_sheet_one_winner(client):
-    org, event_id, pid, heat_id, _other, _entry = _event_with_heat(client, "champ01-race")
-    judge = auth_header(client, "champ01-race-j@example.com", "judge")
+@contextmanager
+def _file_db_client(tmp_path) -> Generator[TestClient, None, None]:
+    get_settings.cache_clear()
+    db_path = tmp_path / "champ01-race.db"
+    engine = create_engine(
+        f"sqlite:///{db_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+    session_local = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
+    Base.metadata.create_all(bind=engine)
+    import app.db as db_module
+
+    app = create_app()
+
+    def _override_get_db() -> Generator[Session, None, None]:
+        session = session_local()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = _override_get_db
+    with TestClient(app) as test_client:
+        db_module._engine = engine
+        db_module._SessionLocal = session_local
+        get_settings().data_dir.mkdir(parents=True, exist_ok=True)
+        yield test_client
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+    get_settings.cache_clear()
+
+
+def test_stale_second_update_keeps_winner_sheet(client):
+    org, event_id, pid, heat_id, _other, _entry = _event_with_heat(client, "champ01-stale")
+    judge = auth_header(client, "champ01-stale-j@example.com", "judge")
     assign_judge(client, org, event_id, judge, heat_id)
     created = client.post(
         f"/api/v1/events/{event_id}/judge-scores",
@@ -605,42 +649,86 @@ def test_concurrent_update_same_sheet_one_winner(client):
         json={"participant_id": pid, "heat_id": heat_id, "attempt_no": 1, "criteria": CRITERIA},
     )
     assert created.status_code == 201, created.text
-
-    payloads = [
-        {
+    winner = client.post(
+        f"/api/v1/events/{event_id}/judge-scores",
+        headers=judge,
+        json={
             "participant_id": pid,
             "heat_id": heat_id,
             "attempt_no": 1,
             "criteria": {**CRITERIA, "risk": 71},
             "expected_version": 1,
         },
-        {
+    )
+    loser = client.post(
+        f"/api/v1/events/{event_id}/judge-scores",
+        headers=judge,
+        json={
             "participant_id": pid,
             "heat_id": heat_id,
             "attempt_no": 1,
             "criteria": {**CRITERIA, "risk": 72},
             "expected_version": 1,
         },
-    ]
-
-    def _update(body: dict):
-        return client.post(
-            f"/api/v1/events/{event_id}/judge-scores",
-            headers=judge,
-            json=body,
-        )
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(_update, payloads))
-
-    codes = sorted(item.status_code for item in results)
-    assert codes == [201, 409], [item.text for item in results]
-    winner = next(item for item in results if item.status_code == 201)
-    loser = next(item for item in results if item.status_code == 409)
+    )
+    assert winner.status_code == 201, winner.text
+    assert loser.status_code == 409, loser.text
     assert loser.json()["error"]["code"] == "version_conflict"
     listed = client.get(f"/api/v1/events/{event_id}/judge-scores", headers=judge)
-    assert listed.json()["total"] == 1
     sheet = listed.json()["items"][0]
+    assert listed.json()["total"] == 1
     assert sheet["version"] == 2
-    assert sheet["criteria"]["risk"] == winner.json()["criteria"]["risk"]
+    assert sheet["criteria"]["risk"] == 71
     assert sheet["total"] == winner.json()["total"]
+
+
+def test_concurrent_update_same_sheet_one_winner(tmp_path):
+    with _file_db_client(tmp_path) as client:
+        org, event_id, pid, heat_id, _other, _entry = _event_with_heat(client, "champ01-race")
+        judge = auth_header(client, "champ01-race-j@example.com", "judge")
+        assign_judge(client, org, event_id, judge, heat_id)
+        created = client.post(
+            f"/api/v1/events/{event_id}/judge-scores",
+            headers=judge,
+            json={"participant_id": pid, "heat_id": heat_id, "attempt_no": 1, "criteria": CRITERIA},
+        )
+        assert created.status_code == 201, created.text
+
+        payloads = [
+            {
+                "participant_id": pid,
+                "heat_id": heat_id,
+                "attempt_no": 1,
+                "criteria": {**CRITERIA, "risk": 71},
+                "expected_version": 1,
+            },
+            {
+                "participant_id": pid,
+                "heat_id": heat_id,
+                "attempt_no": 1,
+                "criteria": {**CRITERIA, "risk": 72},
+                "expected_version": 1,
+            },
+        ]
+
+        def _update(body: dict):
+            return client.post(
+                f"/api/v1/events/{event_id}/judge-scores",
+                headers=judge,
+                json=body,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(_update, payloads))
+
+        codes = sorted(item.status_code for item in results)
+        assert codes == [201, 409], [item.text for item in results]
+        winner = next(item for item in results if item.status_code == 201)
+        loser = next(item for item in results if item.status_code == 409)
+        assert loser.json()["error"]["code"] == "version_conflict"
+        listed = client.get(f"/api/v1/events/{event_id}/judge-scores", headers=judge)
+        assert listed.json()["total"] == 1
+        sheet = listed.json()["items"][0]
+        assert sheet["version"] == 2
+        assert sheet["criteria"]["risk"] == winner.json()["criteria"]["risk"]
+        assert sheet["total"] == winner.json()["total"]
