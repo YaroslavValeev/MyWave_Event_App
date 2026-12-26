@@ -1356,6 +1356,12 @@ export type ScoringEngineMeta = {
   drop_extremes_if_judges_ge: number | null;
   best_of_runs: boolean;
   placement_overrides_score: boolean;
+  min_score?: number;
+  max_score?: number;
+  score_step?: number;
+  rules_pack?: string | null;
+  scale_source?: string | null;
+  scale_note?: string | null;
 };
 
 export type JudgeScoreOut = {
@@ -1374,6 +1380,36 @@ export type JudgeScoreOut = {
   created_at: string;
   updated_at: string;
 };
+
+export type JudgeAssignmentOut = {
+  id: number;
+  event_id: number;
+  heat_id: number | null;
+  judge_user_id: number;
+  assigned_by_user_id: number;
+  created_at: string;
+};
+
+export async function listJudgeAssignments(token: string, eventId: number | string) {
+  const payload = await apiFetch<{ items: JudgeAssignmentOut[]; total: number }>(
+    `/api/v1/events/${eventId}/judge-assignments`,
+    { method: "GET" },
+    token,
+  );
+  return payload.items;
+}
+
+export function assignJudgeToHeat(
+  token: string,
+  eventId: number | string,
+  payload: { judge_email: string; heat_id?: number | null },
+) {
+  return apiFetch<JudgeAssignmentOut>(
+    `/api/v1/events/${eventId}/judge-assignments`,
+    { method: "POST", body: JSON.stringify(payload) },
+    token,
+  );
+}
 
 export function getScoringEngine(token: string, eventId: number | string) {
   return apiFetch<ScoringEngineMeta>(

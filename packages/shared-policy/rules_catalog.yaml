@@ -43,7 +43,9 @@ rules_packs:
     engine: IWWF_BOAT_EIC
     judges_min: 3
     criteria: [execution, intensity, composition]
+    min_score: 0
     max_score: 100
+    score_step: 0.1
     placement_overrides_score: true
     source: "IWWF Wakeboard Boat Rules 2025"
   IWWF_CABLE_TI_2025:
@@ -52,19 +54,25 @@ rules_packs:
     criteria: [technical_performance, impression]
     runs: 2
     best_of_runs: true
+    min_score: 0
     max_score: 100
+    score_step: 0.1
     scorenow_alternative: true
     source: "IWWF Cable Wakeboard Rule Book V11/V12"
   IWWF_WAKESURF_2024:
     engine: IWWF_WAKESURF_SUBJECTIVE
     judges_min: 3
+    min_score: 0
     max_score: 100
+    score_step: 0.1
     source: "2024 OFFICIAL WAKESURF RULES"
   WSWS_WAKESURF_DRIVE:
     engine: WSWS_DRIVE
     judges_min: 3
     criteria: [difficulty, risk, intensity, variety, execution]
+    min_score: 0
     max_score: 100
+    score_step: 0.1
     run_duration_surf_pro_min: 4
     run_duration_skim_min: 2
     supports_excel_import: true

@@ -178,9 +178,14 @@ def public_participant_name(db: Session, participant: Participant, actor: User |
     privileged = False
     if actor is not None:
         try:
-            privileged = Role(actor.role) in EVENT_WRITE_ROLES
+            role = Role(actor.role)
+            privileged = role in EVENT_WRITE_ROLES
         except ValueError:
             privileged = False
+    if not privileged and actor is not None:
+        from app.services.judge_assignment_service import judge_can_see_participant_name
+
+        privileged = judge_can_see_participant_name(db, actor=actor, participant=participant)
     if privileged:
         return participant.full_name
     if participant.source_row is not None:

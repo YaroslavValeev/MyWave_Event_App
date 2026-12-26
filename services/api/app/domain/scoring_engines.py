@@ -50,6 +50,7 @@ def normalize_criteria_scores(
     engine: str,
     criteria: dict[str, float],
     *,
+    min_score: float = 0.0,
     max_score: float = 100.0,
 ) -> dict[str, float]:
     expected = criteria_for_engine(engine)
@@ -61,18 +62,29 @@ def normalize_criteria_scores(
     out: dict[str, float] = {}
     for key in expected:
         value = float(criteria[key])
-        if value < 0 or value > max_score:
+        if value < min_score or value > max_score:
             raise ScoringError(
                 "criteria_out_of_range",
-                f"{key} must be between 0 and {max_score}",
+                f"{key} must be between {min_score} and {max_score}",
             )
         out[key] = round(value, 3)
     return out
 
 
-def judge_sheet_total(engine: str, criteria: dict[str, float]) -> float:
-    """One judge sheet → single total (0–100 scale via mean of criteria)."""
-    norms = normalize_criteria_scores(engine, criteria)
+def judge_sheet_total(
+    engine: str,
+    criteria: dict[str, float],
+    *,
+    min_score: float = 0.0,
+    max_score: float = 100.0,
+) -> float:
+    """One judge sheet → mean of pack criteria. Scale comes from the event rule-pack."""
+    norms = normalize_criteria_scores(
+        engine,
+        criteria,
+        min_score=min_score,
+        max_score=max_score,
+    )
     if not norms:
         return 0.0
     return round(mean(norms.values()), 3)
@@ -117,8 +129,12 @@ def best_of_runs(run_scores: list[float]) -> dict[str, Any]:
     }
 
 
-def engine_meta(engine: str) -> dict[str, Any]:
+def engine_meta(engine: str, pack: dict[str, Any] | None = None) -> dict[str, Any]:
     criteria = list(criteria_for_engine(engine))
+    pack = pack or {}
+    min_score = float(pack.get("min_score", 0) or 0)
+    max_score = float(pack.get("max_score", 100) or 100)
+    score_step = float(pack.get("score_step", 0.1) or 0.1)
     return {
         "engine": engine,
         "criteria": criteria,
@@ -127,4 +143,13 @@ def engine_meta(engine: str) -> dict[str, Any]:
         "drop_extremes_if_judges_ge": 5 if engine == "WSWS_DRIVE" else None,
         "best_of_runs": engine == "IWWF_CABLE_TI",
         "placement_overrides_score": engine == "IWWF_BOAT_EIC",
+        "min_score": min_score,
+        "max_score": max_score,
+        "score_step": score_step,
+        "rules_pack": pack.get("id"),
+        "scale_source": pack.get("source") or "rules_catalog",
+        "scale_note": (
+            f"Шкала {min_score:g}–{max_score:g} из rule-pack события, "
+            "не универсальная замена спортивного регламента."
+        ),
     }
