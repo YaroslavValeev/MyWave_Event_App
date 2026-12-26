@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 from conftest import assign_judge, auth_header, register_payload
 
 CRITERIA = {
@@ -205,7 +207,17 @@ def test_idempotent_replay_does_not_duplicate_sheet(client):
             "criteria": CRITERIA,
         },
     )
-    second = client.post(
+    replay = client.post(
+        f"/api/v1/events/{event_id}/judge-scores",
+        headers=headers,
+        json={
+            "participant_id": pid,
+            "heat_id": heat_id,
+            "attempt_no": 1,
+            "criteria": CRITERIA,
+        },
+    )
+    conflict = client.post(
         f"/api/v1/events/{event_id}/judge-scores",
         headers=headers,
         json={
@@ -216,10 +228,13 @@ def test_idempotent_replay_does_not_duplicate_sheet(client):
         },
     )
     assert first.status_code == 201
-    assert second.status_code == 201
-    assert first.json()["id"] == second.json()["id"]
+    assert replay.status_code == 201
+    assert first.json()["id"] == replay.json()["id"]
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error"]["code"] == "idempotency_conflict"
     listed = client.get(f"/api/v1/events/{event_id}/judge-scores", headers=judge)
     assert listed.json()["total"] == 1
+    assert listed.json()["items"][0]["criteria"]["execution"] == CRITERIA["execution"]
 
 
 def test_unassigned_judge_cannot_write_or_read_heat(client):
@@ -509,3 +524,123 @@ def test_client_cannot_override_engine(client):
     )
     assert ok.status_code == 201, ok.text
     assert ok.json()["engine"] == "WSWS_DRIVE"
+
+
+def test_aggregate_requires_heat_id_and_keeps_h1_h2_separate(client):
+    org, event_id, pid, heat_id, _other, _entry = _event_with_heat(client, "champ01-agg-heats")
+    heat2 = client.post(
+        f"/api/v1/events/{event_id}/heats",
+        headers=org,
+        json={"code": "H2", "title": "Heat 2", "heat_number": 2},
+    )
+    assert heat2.status_code == 201, heat2.text
+    heat2_id = heat2.json()["id"]
+    added = client.post(
+        f"/api/v1/events/{event_id}/heats/{heat2_id}/start-list",
+        headers=org,
+        json={"participant_id": pid, "start_order": 1, "bib_number": "21"},
+    )
+    assert added.status_code == 201, added.text
+    judge = auth_header(client, "champ01-agg-heats-j@example.com", "judge")
+    assign_judge(client, org, event_id, judge, heat_id)
+    assign_judge(client, org, event_id, judge, heat2_id)
+    h1 = client.post(
+        f"/api/v1/events/{event_id}/judge-scores",
+        headers=judge,
+        json={"participant_id": pid, "heat_id": heat_id, "attempt_no": 1, "criteria": CRITERIA},
+    )
+    h2_criteria = {**CRITERIA, "execution": 40, "difficulty": 40}
+    h2 = client.post(
+        f"/api/v1/events/{event_id}/judge-scores",
+        headers=judge,
+        json={"participant_id": pid, "heat_id": heat2_id, "attempt_no": 1, "criteria": h2_criteria},
+    )
+    assert h1.status_code == 201, h1.text
+    assert h2.status_code == 201, h2.text
+    assert h1.json()["total"] != h2.json()["total"]
+
+    missing = client.post(
+        f"/api/v1/events/{event_id}/judge-scores/aggregate",
+        headers=org,
+        json={"participant_id": pid, "attempt_no": 1, "write_result_draft": False},
+    )
+    assert missing.status_code == 400, missing.text
+    assert missing.json()["error"]["code"] == "heat_required"
+
+    agg_h1 = client.post(
+        f"/api/v1/events/{event_id}/judge-scores/aggregate",
+        headers=org,
+        json={
+            "participant_id": pid,
+            "heat_id": heat_id,
+            "attempt_no": 1,
+            "write_result_draft": False,
+        },
+    )
+    agg_h2 = client.post(
+        f"/api/v1/events/{event_id}/judge-scores/aggregate",
+        headers=org,
+        json={
+            "participant_id": pid,
+            "heat_id": heat2_id,
+            "attempt_no": 1,
+            "write_result_draft": False,
+        },
+    )
+    assert agg_h1.status_code == 200, agg_h1.text
+    assert agg_h2.status_code == 200, agg_h2.text
+    assert agg_h1.json()["panel_score"] == h1.json()["total"]
+    assert agg_h2.json()["panel_score"] == h2.json()["total"]
+    assert agg_h1.json()["judge_count"] == 1
+    assert agg_h2.json()["judge_count"] == 1
+
+
+def test_concurrent_update_same_sheet_one_winner(client):
+    org, event_id, pid, heat_id, _other, _entry = _event_with_heat(client, "champ01-race")
+    judge = auth_header(client, "champ01-race-j@example.com", "judge")
+    assign_judge(client, org, event_id, judge, heat_id)
+    created = client.post(
+        f"/api/v1/events/{event_id}/judge-scores",
+        headers=judge,
+        json={"participant_id": pid, "heat_id": heat_id, "attempt_no": 1, "criteria": CRITERIA},
+    )
+    assert created.status_code == 201, created.text
+
+    payloads = [
+        {
+            "participant_id": pid,
+            "heat_id": heat_id,
+            "attempt_no": 1,
+            "criteria": {**CRITERIA, "risk": 71},
+            "expected_version": 1,
+        },
+        {
+            "participant_id": pid,
+            "heat_id": heat_id,
+            "attempt_no": 1,
+            "criteria": {**CRITERIA, "risk": 72},
+            "expected_version": 1,
+        },
+    ]
+
+    def _update(body: dict):
+        return client.post(
+            f"/api/v1/events/{event_id}/judge-scores",
+            headers=judge,
+            json=body,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(_update, payloads))
+
+    codes = sorted(item.status_code for item in results)
+    assert codes == [201, 409], [item.text for item in results]
+    winner = next(item for item in results if item.status_code == 201)
+    loser = next(item for item in results if item.status_code == 409)
+    assert loser.json()["error"]["code"] == "version_conflict"
+    listed = client.get(f"/api/v1/events/{event_id}/judge-scores", headers=judge)
+    assert listed.json()["total"] == 1
+    sheet = listed.json()["items"][0]
+    assert sheet["version"] == 2
+    assert sheet["criteria"]["risk"] == winner.json()["criteria"]["risk"]
+    assert sheet["total"] == winner.json()["total"]

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
 import {
   ApiError,
@@ -37,6 +37,7 @@ import {
   removeScoreDraft,
   saveScoreDraft,
   saveWorkingSheet,
+  scoreIdentityKey,
   type LocalScoreDraft,
 } from "@/lib/scoreDrafts";
 import styles from "./judge.module.css";
@@ -67,7 +68,9 @@ export default function JudgeWorkplacePage() {
   const [drafts, setDrafts] = useState<LocalScoreDraft[]>([]);
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadedIdentityRef = useRef<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [flushLog, setFlushLog] = useState<FlushLine[]>([]);
 
@@ -77,12 +80,25 @@ export default function JudgeWorkplacePage() {
   const nextAthlete = participants.find((p) => p.id === nextEntry?.participant_id);
   const selectedHeat = heats.find((h) => h.id === heatId) ?? null;
   const selectedCategory = categories.find((c) => c.id === selectedHeat?.category_id);
+  const formIdentity = useMemo(() => {
+    if (!userId || !currentEntry) return null;
+    return {
+      heat_id: heatId,
+      participant_id: currentEntry.participant_id,
+      attempt_no: attemptNo,
+    };
+  }, [attemptNo, currentEntry, heatId, userId]);
+  const formKey =
+    formIdentity && userId
+      ? `${userId}:${eventId}:${scoreIdentityKey(formIdentity)}`
+      : null;
   const mySheet = scores.find(
     (s) =>
       s.participant_id === currentEntry?.participant_id &&
       s.attempt_no === attemptNo &&
       (heatId == null || s.heat_id === heatId),
   );
+  const formLocked = busy || switching;
 
   const refreshDrafts = useCallback(() => {
     if (!userId) return;
@@ -160,48 +176,47 @@ export default function JudgeWorkplacePage() {
   }, [canJudge, eventId, loadStart, refreshDrafts, router, user]);
 
   useEffect(() => {
-    if (!userId || !currentEntry || !engine) return;
-    const working = loadWorkingSheet(userId, eventId, {
-      heat_id: heatId,
-      participant_id: currentEntry.participant_id,
-      attempt_no: attemptNo,
-    });
+    if (!userId || !formIdentity || !engine || switching) return;
+    const identityKey = scoreIdentityKey(formIdentity);
+    const working = loadWorkingSheet(userId, eventId, formIdentity);
     if (working) {
       setCriteria(working.criteria);
-      return;
-    }
-    if (mySheet) {
+    } else if (mySheet && mySheet.heat_id === formIdentity.heat_id) {
       setCriteria(
         Object.fromEntries(engine.criteria.map((key) => [key, String(mySheet.criteria[key] ?? "")])),
       );
-      return;
+    } else {
+      setCriteria(Object.fromEntries(engine.criteria.map((key) => [key, ""])));
     }
-    setCriteria(Object.fromEntries(engine.criteria.map((key) => [key, ""])));
-  }, [attemptNo, currentEntry, engine, eventId, heatId, mySheet, userId]);
+    loadedIdentityRef.current = identityKey;
+    // Reload only when the immutable Judge/Event/Heat/Athlete/Attempt key changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engine, eventId, formKey, mySheet, switching, userId]);
 
   useEffect(() => {
-    if (!userId || !currentEntry || !engine) return;
+    if (!userId || !formIdentity || !engine || switching) return;
+    const identityKey = scoreIdentityKey(formIdentity);
+    if (loadedIdentityRef.current !== identityKey) return;
     saveWorkingSheet(userId, eventId, {
-      participant_id: currentEntry.participant_id,
-      heat_id: heatId,
-      attempt_no: attemptNo,
+      participant_id: formIdentity.participant_id,
+      heat_id: formIdentity.heat_id,
+      attempt_no: formIdentity.attempt_no,
       criteria,
       expected_version: mySheet?.version ?? null,
       idempotency_key:
-        loadWorkingSheet(userId, eventId, {
-          heat_id: heatId,
-          participant_id: currentEntry.participant_id,
-          attempt_no: attemptNo,
-        })?.idempotency_key ?? crypto.randomUUID(),
+        loadWorkingSheet(userId, eventId, formIdentity)?.idempotency_key ?? crypto.randomUUID(),
     });
-  }, [attemptNo, criteria, currentEntry, engine, eventId, heatId, mySheet?.version, userId]);
+  }, [criteria, engine, eventId, formIdentity, formKey, mySheet?.version, switching, userId]);
 
   const completeness = useMemo(() => {
     if (!canModerate) return [];
     return startList.map((entry) => {
       const athlete = participants.find((p) => p.id === entry.participant_id);
       const sheets = scores.filter(
-        (s) => s.participant_id === entry.participant_id && s.attempt_no === attemptNo,
+        (s) =>
+          s.participant_id === entry.participant_id &&
+          s.attempt_no === attemptNo &&
+          (heatId == null || s.heat_id === heatId),
       );
       return {
         entry,
@@ -209,13 +224,61 @@ export default function JudgeWorkplacePage() {
         count: sheets.length,
       };
     });
-  }, [attemptNo, canModerate, participants, scores, startList]);
+  }, [attemptNo, canModerate, heatId, participants, scores, startList]);
+
+  function persistCurrentWorkingSheet() {
+    if (!userId || !formIdentity || !engine) return;
+    const identityKey = scoreIdentityKey(formIdentity);
+    if (loadedIdentityRef.current !== identityKey) return;
+    saveWorkingSheet(userId, eventId, {
+      participant_id: formIdentity.participant_id,
+      heat_id: formIdentity.heat_id,
+      attempt_no: formIdentity.attempt_no,
+      criteria,
+      expected_version: mySheet?.version ?? null,
+      idempotency_key:
+        loadWorkingSheet(userId, eventId, formIdentity)?.idempotency_key ?? crypto.randomUUID(),
+    });
+  }
+
+  function beginIdentitySwitch() {
+    persistCurrentWorkingSheet();
+    loadedIdentityRef.current = null;
+    setCriteria({});
+  }
 
   async function onChangeHeat(nextHeatId: number) {
     const token = getStoredToken();
-    if (!token) return;
+    if (!token || formLocked || nextHeatId === heatId) return;
+    beginIdentitySwitch();
+    setSwitching(true);
+    setBusy(true);
+    setStartList([]);
+    setEntryIndex(0);
     setHeatId(nextHeatId);
-    await loadStart(token, nextHeatId);
+    setError(null);
+    setMessage(null);
+    try {
+      await loadStart(token, nextHeatId);
+    } catch (err) {
+      setStartList([]);
+      setError(err instanceof ApiError ? err.message : "Не удалось загрузить стартовый список заезда");
+    } finally {
+      setSwitching(false);
+      setBusy(false);
+    }
+  }
+
+  function onChangeAttempt(nextAttempt: number) {
+    if (formLocked || nextAttempt === attemptNo) return;
+    beginIdentitySwitch();
+    setAttemptNo(nextAttempt);
+  }
+
+  function onNextAthlete() {
+    if (formLocked || !nextEntry) return;
+    beginIdentitySwitch();
+    setEntryIndex((idx) => Math.min(idx + 1, startList.length - 1));
   }
 
   function collectCriteria(): Record<string, number> | null {
@@ -238,19 +301,17 @@ export default function JudgeWorkplacePage() {
   async function onSave(event?: FormEvent) {
     event?.preventDefault();
     const token = getStoredToken();
-    if (!token || !userId || !currentEntry || !engine) return;
+    if (!token || !userId || !currentEntry || !engine || formLocked || !formIdentity) return;
+    const identity = { ...formIdentity };
+    const identityKey = scoreIdentityKey(identity);
+    if (loadedIdentityRef.current !== identityKey) return;
     const values = collectCriteria();
     if (!values) return;
-    const identity = {
-      heat_id: heatId,
-      participant_id: currentEntry.participant_id,
-      attempt_no: attemptNo,
-    };
     const working = loadWorkingSheet(userId, eventId, identity);
     const payload = {
-      participant_id: currentEntry.participant_id,
-      heat_id: heatId,
-      attempt_no: attemptNo,
+      participant_id: identity.participant_id,
+      heat_id: identity.heat_id,
+      attempt_no: identity.attempt_no,
       criteria: values,
       expected_version: mySheet?.version ?? working?.expected_version ?? null,
       idempotency_key: working?.idempotency_key ?? crypto.randomUUID(),
@@ -409,6 +470,7 @@ export default function JudgeWorkplacePage() {
               <select
                 className={styles.control}
                 value={heatId ?? ""}
+                disabled={formLocked}
                 onChange={(e) => void onChangeHeat(Number(e.target.value))}
               >
                 {heats.map((heat) => (
@@ -423,7 +485,8 @@ export default function JudgeWorkplacePage() {
               <select
                 className={styles.control}
                 value={attemptNo}
-                onChange={(e) => setAttemptNo(Number(e.target.value))}
+                disabled={formLocked}
+                onChange={(e) => onChangeAttempt(Number(e.target.value))}
               >
                 {[1, 2, 3].map((n) => (
                   <option key={n} value={n}>
@@ -450,8 +513,12 @@ export default function JudgeWorkplacePage() {
           </div>
         </section>
 
-        {engine && engine.engine !== "MANUAL_PLACE" && currentEntry ? (
-          <form className={styles.panel} onSubmit={(e) => void onSave(e)}>
+        {engine && engine.engine !== "MANUAL_PLACE" && currentEntry && !switching ? (
+          <form
+            key={formKey ?? "empty"}
+            className={styles.panel}
+            onSubmit={(e) => void onSave(e)}
+          >
             <p className={styles.muted}>
               {engine.rules_pack || engine.engine}
               {engine.scale_note ? ` · ${engine.scale_note}` : ""}
@@ -468,6 +535,7 @@ export default function JudgeWorkplacePage() {
                     max={engine.max_score ?? 100}
                     step={engine.score_step ?? 0.1}
                     value={criteria[key] ?? ""}
+                    disabled={formLocked}
                     onChange={(e) =>
                       setCriteria((prev) => ({ ...prev, [key]: e.target.value }))
                     }
@@ -476,14 +544,14 @@ export default function JudgeWorkplacePage() {
               ))}
             </div>
             <div className={styles.actions} style={{ marginTop: "1rem" }}>
-              <button className={`btn btnPrimary ${styles.bigBtn}`} type="submit" disabled={busy}>
+              <button className={`btn btnPrimary ${styles.bigBtn}`} type="submit" disabled={formLocked}>
                 Сохранить
               </button>
               <button
                 className={`btn btnSecondary ${styles.bigBtn}`}
                 type="button"
-                disabled={busy || !nextEntry}
-                onClick={() => setEntryIndex((idx) => Math.min(idx + 1, startList.length - 1))}
+                disabled={formLocked || !nextEntry}
+                onClick={() => onNextAthlete()}
               >
                 Следующий спортсмен
               </button>

@@ -298,6 +298,11 @@ export default function EventDetailPage() {
           } catch {
             setProtocolReadiness(null);
           }
+          try {
+            setJudgeAssignments(await listJudgeAssignments(token, eventId));
+          } catch {
+            setJudgeAssignments([]);
+          }
         }
       } catch (err) {
         if (cancelled) return;
@@ -678,6 +683,7 @@ export default function EventDetailPage() {
       (s) =>
         s.participant_id === pid &&
         s.attempt_no === scoreAttemptNo &&
+        (selectedHeatId == null || s.heat_id === selectedHeatId) &&
         user &&
         String(s.judge_user_id) === String(user.id),
     );

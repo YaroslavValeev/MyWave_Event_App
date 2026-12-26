@@ -114,8 +114,8 @@ Kinds протокола: `judge_sheet`, `chief_protocol`, `photo_result`, `othe
 | GET | `/api/v1/events/{id}/judge-assignments` | Bearer | назначения Judge ID → Event ID → Heat ID; судья видит только свои |
 | POST | `/api/v1/events/{id}/judge-assignments` | Bearer organizer+ | назначить судью: `judge_email` или `judge_user_id`, `heat_id` обязателен если есть заезды |
 | GET | `/api/v1/events/{id}/judge-scores` | Bearer | листы (`?participant_id=` / `?heat_id=`); судья видит только свои листы назначенных заездов |
-| POST | `/api/v1/events/{id}/judge-scores` | Bearer organizer+/judge | критерии → total; судья пишет только в назначенный heat; спортсмен из start list; DNS/DNF — отказ; `engine` из клиента при расхождении с pack → 400; header `Idempotency-Key`; обновление листа без `expected_version` или с чужой версией → 409 |
-| POST | `/api/v1/events/{id}/judge-scores/aggregate` | Bearer organizer+ | панель → result draft |
+| POST | `/api/v1/events/{id}/judge-scores` | Bearer organizer+/judge | критерии → total; судья пишет только в назначенный heat; спортсмен из start list; DNS/DNF — отказ; `engine` из клиента при расхождении с pack → 400; header `Idempotency-Key`; тот же ключ с другими оценками → 409 `idempotency_conflict`; обновление листа без `expected_version` или с чужой версией → 409 |
+| POST | `/api/v1/events/{id}/judge-scores/aggregate` | Bearer organizer+ | панель → result draft; если у события есть заезды, `heat_id` обязателен |
 
 Уникальность листа: `event_id + heat_id + participant_id + judge_user_id + attempt_no`. ФИО self-serve участника судья видит только если назначен на заезд этого спортсмена. Глобальная роль `judge` сама по себе ФИО не раскрывает.
 
