@@ -33,6 +33,8 @@
 - **0.5.20 UI:** профиль группирует согласия + guardian helper; register links на publish/analytics; staff-панель допуска/guardian на вкладке «Участники»; табло — RU DNS/DNF, danger tone, сортировка, фильтр, счётчик.
 - **Публичный UI (PR #19, стенд `b393adb`):** водный hero, WaveMark в шапке, афиша `/events`, карточки входа/регистрации. Гость по-прежнему видит только опубликованные события.
 
+- **CHECKLIST-01 P0 (feature branch, не production):** каталог организатора, импорт с сайта, экземпляр 73 пунктов, предпросмотры official/sport/spectator. Внутренний чек-лист и official/sport preview требуют организатора; spectator показывает ФИО только с согласием публикации; ключ импорта привязан к одному событию.
+
 ## Частично / нет
 
 - ~~Live board polish / DNS-DNF UX~~ — базовый polish 0.5.20 (RU labels / danger / filter); дальнейший mobile start-list compact — optional

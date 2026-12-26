@@ -120,6 +120,18 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                 )
             )
 
+        checklist_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(event_organizer_checklists)")).fetchall()
+        }
+        if checklist_cols:
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_event_organizer_checklist_import "
+                    "ON event_organizer_checklists (import_id)"
+                )
+            )
+
 
 def get_engine():
     if _engine is None:

@@ -13,6 +13,7 @@
 | Roadmap | `docs/PRODUCT/ROADMAP.md` | этапы | приоритеты |
 | Kazan dry-run | `docs/PRODUCT/KAZAN_VIRTUAL_DRY_RUN.md` | виртуальный E2E Казань P/N | пилот / seed gaps |
 | Event reporting | `docs/PRODUCT/EVENT_REPORTING_MODEL.md` | Dual-track отчётность | слой отчёта / AI flags |
+| CHECKLIST-01 | `docs/PRODUCT/CHECKLIST-01_SPEC.md` | чек-лист организатора → кабинет события | каталог / импорт / экземпляр |
 | Role physical actions | `docs/PRODUCT/ROLE_PHYSICAL_ACTIONS.md` | физ. шаги ↔ роли ↔ App | handoff на площадке |
 | Architecture | `docs/ARCHITECTURE/ARCHITECTURE.md` | фактическая архитектура | модули |
 | Data model | `docs/ARCHITECTURE/DATA_MODEL.md` | сущности | schema |

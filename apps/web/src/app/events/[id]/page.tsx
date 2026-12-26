@@ -9,6 +9,7 @@ import { EventSectionNav } from "@/components/EventSectionNav";
 import { JourneyGuidancePanel } from "@/components/JourneyGuidancePanel";
 import { EligibilityStaffPanel } from "@/components/EligibilityStaffPanel";
 import { LiveScoreboardPanel } from "@/components/LiveScoreboardPanel";
+import { OrganizerChecklistPanel } from "@/components/OrganizerChecklistPanel";
 import { PreparationActionList } from "@/components/PreparationActionList";
 import { PublicationFeedPanel } from "@/components/PublicationFeedPanel";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -1332,13 +1333,20 @@ export default function EventDetailPage() {
             ) : null}
 
             {tab === "checklist" ? (
-              <PreparationActionList
-                items={checklist}
-                doneCount={checklistDone}
-                canModerate={canModerate}
-                onToggle={(item) => void onToggleChecklist(item)}
-                onOpenTab={(id) => selectTab(id as TabId)}
-              />
+              <>
+                <PreparationActionList
+                  items={checklist}
+                  doneCount={checklistDone}
+                  canModerate={canModerate}
+                  onToggle={(item) => void onToggleChecklist(item)}
+                  onOpenTab={(id) => selectTab(id as TabId)}
+                />
+                <OrganizerChecklistPanel
+                  eventId={eventId}
+                  token={getStoredToken()}
+                  canModerate={canModerate}
+                />
+              </>
             ) : null}
 
             {tab === "docs" ? (
