@@ -136,21 +136,7 @@ $CaCert = Join-Path $CertDir "ca-cert.pem"
 $ServerCert = Join-Path $CertDir "server-cert.pem"
 $ServerKey = Join-Path $CertDir "server-key.pem"
 
-$certCheck = @'
-import ssl, sys
-from pathlib import Path
-ca = Path(sys.argv[1])
-server = Path(sys.argv[2])
-ssl.create_default_context(cafile=str(ca))
-cert = ssl._ssl._test_decode_cert(str(server))
-not_after = cert.get("notAfter")
-print("server_notAfter=" + str(not_after))
-print("server_subject=" + str(cert.get("subject")))
-print("server_issuer=" + str(cert.get("issuer")))
-if not not_after:
-    raise SystemExit("server cert has no notAfter")
-'@
-& $VenvPython -c $certCheck $CaCert $ServerCert
+& $VenvPython "$Root\scripts\champ02_check_cert.py" $CaCert $ServerCert
 if ($LASTEXITCODE -ne 0) { throw "Проверка серверного сертификата не прошла." }
 
 # Isolated copy DB lives only in the new stand dir.
