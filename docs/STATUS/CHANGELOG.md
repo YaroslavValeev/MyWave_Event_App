@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-- Integration #21+#22 (временная ветка, do not merge): CHECKLIST-01 и CHAMP-01 собраны вместе. Production/staging не выкладывались.
+- Integration #21+#22 (временная ветка, do not merge): CHECKLIST-01 и CHAMP-01 0.5.23 собраны вместе. Production/staging не выкладывались.
 - CHECKLIST-01 P0: каталог 73 пунктов, идемпотентный импорт с сайта, экземпляр чек-листа события, 3 предпросмотра. Production не выкладывался.
 - CHECKLIST-01 review: sport preview закрыт без организатора; spectator не показывает ФИО без согласия публикации; один ключ импорта = одно событие.
 - CHECKLIST-01 re-review: внутренний чек-лист и official preview только для organizer/admin; concurrent consume на тестовой БД даёт один Event ID.
+- CHAMP-01 / 0.5.23: агрегация панели требует `heat_id` при наличии заездов; смена заезда не переносит черновик; назначения первого заезда грузятся сразу; повтор Idempotency-Key с другими оценками → 409. Staging не выкладывался.
 - CHAMP-01 / 0.5.22: назначение судьи Judge→Event→Heat; уникальность листа с Heat ID; ФИО только назначенному судье; обязательный `expected_version`; запрет подмены engine. Миграция только на копии/тестовой БД. Staging не выкладывался.
 - CHAMP-01 / 0.5.21: рабочее место судьи `/events/{id}/judge`, очередь по судье, heat+start list+попытка, шкала из rule-pack. Staging не выкладывался.
 - SMTP: при недоступности порта 587 пробуем implicit TLS 465 (Gmail), IPv4 first.

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.domain.roles import EVENT_WRITE_ROLES, Role
@@ -66,6 +67,71 @@ def pack_scale(meta: dict) -> tuple[float, float]:
     min_score = float(meta.get("min_score", 0) or 0)
     max_score = float(meta.get("max_score", 100) or 100)
     return min_score, max_score
+
+
+def _criteria_equal(stored_json: str, incoming: dict[str, float]) -> bool:
+    try:
+        stored = json.loads(stored_json or "{}")
+    except json.JSONDecodeError:
+        stored = {}
+    if not isinstance(stored, dict):
+        return False
+    if set(stored) != set(incoming):
+        return False
+    for key, value in incoming.items():
+        try:
+            if float(stored[key]) != float(value):
+                return False
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def _idempotent_replay_or_conflict(
+    row: JudgeScore,
+    *,
+    data: JudgeScoreSubmit,
+    criteria_norm: dict[str, float],
+) -> JudgeScore:
+    same_identity = (
+        row.participant_id == data.participant_id
+        and row.heat_id == data.heat_id
+        and row.attempt_no == data.attempt_no
+    )
+    same_scores = _criteria_equal(row.criteria_json, criteria_norm)
+    same_notes = (row.notes or None) == (data.notes or None)
+    if same_identity and same_scores and same_notes:
+        return row
+    raise EventServiceError(
+        "idempotency_conflict",
+        (
+            "Повтор с тем же Idempotency-Key, но другими данными листа. "
+            "Первая версия сохранена, тихой перезаписи нет."
+        ),
+        409,
+    )
+
+
+def _find_sheet(
+    db: Session,
+    *,
+    event_id: int,
+    participant_id: int,
+    judge_user_id: int,
+    attempt_no: int,
+    heat_id: int | None,
+) -> JudgeScore | None:
+    stmt = select(JudgeScore).where(
+        JudgeScore.event_id == event_id,
+        JudgeScore.participant_id == participant_id,
+        JudgeScore.judge_user_id == judge_user_id,
+        JudgeScore.attempt_no == attempt_no,
+    )
+    if heat_id is not None:
+        stmt = stmt.where(JudgeScore.heat_id == heat_id)
+    else:
+        stmt = stmt.where(JudgeScore.heat_id.is_(None))
+    return db.scalar(stmt)
 
 
 def list_judge_scores(
@@ -144,16 +210,6 @@ def submit_judge_score(
     assert_judge_heat_access(db, event_id=event_id, heat_id=data.heat_id, actor=actor)
 
     idem = (data.idempotency_key or "").strip() or None
-    if idem:
-        by_key = db.scalar(
-            select(JudgeScore).where(
-                JudgeScore.event_id == event_id,
-                JudgeScore.judge_user_id == actor.id,
-                JudgeScore.idempotency_key == idem,
-            )
-        )
-        if by_key is not None:
-            return by_key
 
     _pack_id, pack = resolve_pack_for_event(db, event_id=event_id, actor=actor)
     engine = str(pack.get("engine") or "MANUAL_PLACE")
@@ -188,17 +244,27 @@ def submit_judge_score(
     except ScoringError as exc:
         raise EventServiceError(exc.code, exc.message, 400) from exc
 
-    existing_stmt = select(JudgeScore).where(
-        JudgeScore.event_id == event_id,
-        JudgeScore.participant_id == data.participant_id,
-        JudgeScore.judge_user_id == actor.id,
-        JudgeScore.attempt_no == data.attempt_no,
+    if idem:
+        by_key = db.scalar(
+            select(JudgeScore).where(
+                JudgeScore.event_id == event_id,
+                JudgeScore.judge_user_id == actor.id,
+                JudgeScore.idempotency_key == idem,
+            )
+        )
+        if by_key is not None:
+            return _idempotent_replay_or_conflict(
+                by_key, data=data, criteria_norm=criteria_norm
+            )
+
+    existing = _find_sheet(
+        db,
+        event_id=event_id,
+        participant_id=data.participant_id,
+        judge_user_id=actor.id,
+        attempt_no=data.attempt_no,
+        heat_id=data.heat_id,
     )
-    if data.heat_id is not None:
-        existing_stmt = existing_stmt.where(JudgeScore.heat_id == data.heat_id)
-    else:
-        existing_stmt = existing_stmt.where(JudgeScore.heat_id.is_(None))
-    existing = db.scalar(existing_stmt)
     if existing is not None:
         server_version = int(existing.version or 1)
         if data.expected_version is None:
@@ -220,15 +286,43 @@ def submit_judge_score(
                 ),
                 409,
             )
-        existing.engine = engine
-        existing.heat_id = data.heat_id
-        existing.criteria_json = json.dumps(criteria_norm, ensure_ascii=False)
-        existing.total = total
-        existing.notes = data.notes
-        existing.version = server_version + 1
+        values = {
+            "engine": engine,
+            "heat_id": data.heat_id,
+            "criteria_json": json.dumps(criteria_norm, ensure_ascii=False),
+            "total": total,
+            "notes": data.notes,
+            "version": server_version + 1,
+        }
         if idem and not existing.idempotency_key:
-            existing.idempotency_key = idem
-        row = existing
+            values["idempotency_key"] = idem
+        result = db.execute(
+            update(JudgeScore)
+            .where(JudgeScore.id == existing.id, JudgeScore.version == server_version)
+            .values(**values)
+        )
+        db.flush()
+        db.expire_all()
+        row = db.get(JudgeScore, existing.id)
+        wrote_ours = (
+            row is not None
+            and int(row.version or 1) == server_version + 1
+            and _criteria_equal(row.criteria_json, criteria_norm)
+            and float(row.total) == float(total)
+        )
+        if result.rowcount == 0 or not wrote_ours:
+            db.rollback()
+            current = db.get(JudgeScore, existing.id)
+            current_version = int(current.version or 1) if current is not None else server_version
+            raise EventServiceError(
+                "version_conflict",
+                (
+                    f"Конфликт версии оценки: сервер v{current_version}, "
+                    f"клиент ожидал v{data.expected_version}. "
+                    "Одновременное обновление не перезаписывает чужую оценку."
+                ),
+                409,
+            )
     else:
         row = JudgeScore(
             event_id=event_id,
@@ -244,7 +338,44 @@ def submit_judge_score(
             idempotency_key=idem,
         )
         db.add(row)
-    db.flush()
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            if idem:
+                by_key = db.scalar(
+                    select(JudgeScore).where(
+                        JudgeScore.event_id == event_id,
+                        JudgeScore.judge_user_id == actor.id,
+                        JudgeScore.idempotency_key == idem,
+                    )
+                )
+                if by_key is not None:
+                    return _idempotent_replay_or_conflict(
+                        by_key, data=data, criteria_norm=criteria_norm
+                    )
+            raced = _find_sheet(
+                db,
+                event_id=event_id,
+                participant_id=data.participant_id,
+                judge_user_id=actor.id,
+                attempt_no=data.attempt_no,
+                heat_id=data.heat_id,
+            )
+            if raced is not None:
+                raise EventServiceError(
+                    "version_conflict",
+                    (
+                        f"Лист уже создан другим запросом (сервер v{int(raced.version or 1)}). "
+                        "Повторите с expected_version, без silent overwrite."
+                    ),
+                    409,
+                )
+            raise EventServiceError(
+                "sheet_conflict",
+                "Одновременная запись листа отклонена. Оценка не потеряна молча.",
+                409,
+            )
 
     append_audit(
         db,
@@ -284,17 +415,27 @@ def aggregate_to_result(
         raise EventServiceError("forbidden", "Only organizer+ can aggregate panel scores", 403)
 
     get_event(db, event_id=event_id, actor=actor, require_mutable=True)
-    sheets = list(
-        db.scalars(
-            select(JudgeScore).where(
-                JudgeScore.event_id == event_id,
-                JudgeScore.participant_id == participant_id,
-                JudgeScore.attempt_no == attempt_no,
-            )
-        ).all()
+    has_heats = event_has_heats(db, event_id)
+    if has_heats and heat_id is None:
+        raise EventServiceError(
+            "heat_required",
+            "Для события с заездами укажите heat_id: агрегация не смешивает листы разных заездов.",
+            400,
+        )
+    if heat_id is not None:
+        heat = db.get(Heat, heat_id)
+        if heat is None or heat.event_id != event_id:
+            raise EventServiceError("invalid_heat", "Heat not found for event", 400)
+    stmt = select(JudgeScore).where(
+        JudgeScore.event_id == event_id,
+        JudgeScore.participant_id == participant_id,
+        JudgeScore.attempt_no == attempt_no,
     )
     if heat_id is not None:
-        sheets = [s for s in sheets if s.heat_id == heat_id]
+        stmt = stmt.where(JudgeScore.heat_id == heat_id)
+    else:
+        stmt = stmt.where(JudgeScore.heat_id.is_(None))
+    sheets = list(db.scalars(stmt).all())
     if not sheets:
         raise EventServiceError("no_scores", "No judge scores for this participant/attempt", 400)
 

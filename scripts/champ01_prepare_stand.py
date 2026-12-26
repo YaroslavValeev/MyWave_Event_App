@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -13,6 +14,7 @@ from pathlib import Path
 
 API_ROOT = Path(__file__).resolve().parents[1] / "services" / "api"
 sys.path.insert(0, str(API_ROOT))
+_SSL_CONTEXT: ssl.SSLContext | None = None
 
 
 def _req(method: str, url: str, *, token: str | None = None, body: dict | None = None) -> dict:
@@ -22,7 +24,7 @@ def _req(method: str, url: str, *, token: str | None = None, body: dict | None =
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=30) as resp:
+        with urllib.request.urlopen(request, timeout=30, context=_SSL_CONTEXT) as resp:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
@@ -129,8 +131,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--api", default="http://127.0.0.1:8010")
     parser.add_argument("--web", default="http://127.0.0.1:3000")
+    parser.add_argument("--ca", default="", help="Local stand CA PEM for HTTPS seed")
     args = parser.parse_args()
     api = args.api.rstrip("/")
+    global _SSL_CONTEXT
+    if args.ca:
+        _SSL_CONTEXT = ssl.create_default_context(cafile=args.ca)
+    elif api.startswith("https://"):
+        raise SystemExit("HTTPS seed requires --ca with the local stand CA.")
 
     health = _req("GET", f"{api}/health")
     print(f"health={health.get('status')} version={health.get('version')}")

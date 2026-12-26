@@ -74,7 +74,17 @@ def test_idempotency_key_returns_same_sheet(client):
         json={"participant_id": pid, "attempt_no": 1, "criteria": CRITERIA},
     )
     assert first.status_code == 201, first.text
-    second = client.post(
+    replay = client.post(
+        f"/api/v1/events/{event_id}/judge-scores",
+        headers=headers,
+        json={"participant_id": pid, "attempt_no": 1, "criteria": CRITERIA},
+    )
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["id"] == first.json()["id"]
+    assert replay.json()["total"] == first.json()["total"]
+    assert replay.json()["version"] == first.json()["version"]
+
+    conflict = client.post(
         f"/api/v1/events/{event_id}/judge-scores",
         headers=headers,
         json={
@@ -83,10 +93,11 @@ def test_idempotency_key_returns_same_sheet(client):
             "criteria": {**CRITERIA, "execution": 99},
         },
     )
-    assert second.status_code == 201, second.text
-    assert second.json()["id"] == first.json()["id"]
-    assert second.json()["total"] == first.json()["total"]
-    assert second.json()["version"] == first.json()["version"]
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error"]["code"] == "idempotency_conflict"
+    listed = client.get(f"/api/v1/events/{event_id}/judge-scores", headers=judge)
+    assert listed.json()["items"][0]["total"] == first.json()["total"]
+    assert listed.json()["items"][0]["criteria"]["execution"] == CRITERIA["execution"]
 
 
 def test_version_conflict_returns_409(client):
