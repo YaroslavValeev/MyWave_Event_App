@@ -35,6 +35,8 @@
 - **CHAMP-01 (локально 0.5.23):** `/events/{id}/judge`, очередь по user/event/heat/athlete/attempt, назначение судьи на heat, уникальность листа с Heat ID, агрегация только внутри heat, ФИО только назначенному судье. Полевой пилот и Xiaomi 14 — ещё не PASS. Draft PR #22 не мержить.
 - **CHAMP-02 Isolation Gate (локально, не production):** стенд поднимается из чистого checkout на новом временном каталоге, без реальных `.env`, с эфемерным SECRET_KEY, без SMTP/LLM/Telegram. `dev-login` только loopback. Повтор после потерянного HTTP-ответа не создаёт дубль листа. Xiaomi 14 по-прежнему NOT RUN до решения владельца.
 
+- **CHECKLIST-01 P0 (feature branch, не production):** каталог организатора, импорт с сайта, экземпляр 73 пунктов, предпросмотры official/sport/spectator. Внутренний чек-лист и official/sport preview требуют организатора; spectator показывает ФИО только с согласием публикации; ключ импорта привязан к одному событию.
+
 ## Частично / нет
 
 - ~~Live board polish / DNS-DNF UX~~ — базовый polish 0.5.20 (RU labels / danger / filter); дальнейший mobile start-list compact — optional
