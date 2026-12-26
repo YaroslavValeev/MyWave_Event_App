@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
@@ -19,8 +19,11 @@ import { Suspense } from "react";
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const [loopbackUi, setLoopbackUi] = useState(false);
   const showDev =
-    process.env.NODE_ENV === "development" && searchParams.get("dev") === "1";
+    process.env.NODE_ENV === "development" &&
+    searchParams.get("dev") === "1" &&
+    loopbackUi;
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"phone" | "code">("phone");
@@ -33,6 +36,11 @@ function LoginForm() {
     () => postLoginPath(searchParams.get("next")),
     [searchParams],
   );
+
+  useEffect(() => {
+    const host = window.location.hostname;
+    setLoopbackUi(host === "localhost" || host === "127.0.0.1");
+  }, []);
 
   async function onRequestOtp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

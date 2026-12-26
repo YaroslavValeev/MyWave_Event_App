@@ -5,10 +5,11 @@ from __future__ import annotations
 from html import escape
 from typing import Annotated
 
-from fastapi import APIRouter, Form
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
 from app.api.deps import AppSettings, CurrentUser, DbSession
+from app.api.local_client import is_loopback_request
 from app.api.errors import raise_api_error
 from app.domain.roles import EVENT_WRITE_ROLES, Role
 from app.schemas.auth import (
@@ -130,12 +131,16 @@ def post_register(body: RegisterRequest, db: DbSession, settings: AppSettings) -
 
 @router.post("/auth/phone/request-otp", response_model=PhoneOtpResponse)
 def post_request_otp(
-    body: PhoneOtpRequest, db: DbSession, settings: AppSettings
+    body: PhoneOtpRequest, request: Request, db: DbSession, settings: AppSettings
 ) -> PhoneOtpResponse:
     try:
         masked, ttl, dev_otp = request_phone_otp(db, phone_raw=body.phone, settings=settings)
     except AuthError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
+
+    # LAN/phone clients must read OTP from the local outbox, not from the JSON body.
+    if not is_loopback_request(request):
+        dev_otp = None
 
     return PhoneOtpResponse(
         phone_masked=masked,
@@ -277,7 +282,9 @@ def post_email_confirm(
 
 
 @router.post("/auth/dev-login", response_model=TokenResponse)
-def post_dev_login(body: DevLoginRequest, db: DbSession, settings: AppSettings) -> TokenResponse:
+def post_dev_login(
+    body: DevLoginRequest, request: Request, db: DbSession, settings: AppSettings
+) -> TokenResponse:
     if settings.is_production or (
         not settings.is_development and settings.app_env != "test"
     ):
@@ -285,6 +292,12 @@ def post_dev_login(body: DevLoginRequest, db: DbSession, settings: AppSettings) 
             403,
             "dev_login_forbidden",
             "Dev login is only available when APP_ENV=development",
+        )
+    if not is_loopback_request(request):
+        raise_api_error(
+            403,
+            "dev_login_loopback_only",
+            "Тестовый вход доступен только с этого компьютера, не из локальной сети.",
         )
 
     try:

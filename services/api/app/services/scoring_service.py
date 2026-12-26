@@ -294,14 +294,36 @@ def submit_judge_score(
             "notes": data.notes,
             "version": server_version + 1,
         }
-        if idem and not existing.idempotency_key:
+        # Keep the latest accepted operation key so a lost HTTP response can
+        # be retried with the same Idempotency-Key without a second version bump.
+        if idem:
             values["idempotency_key"] = idem
-        result = db.execute(
-            update(JudgeScore)
-            .where(JudgeScore.id == existing.id, JudgeScore.version == server_version)
-            .values(**values)
-        )
-        db.flush()
+        try:
+            result = db.execute(
+                update(JudgeScore)
+                .where(JudgeScore.id == existing.id, JudgeScore.version == server_version)
+                .values(**values)
+            )
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            if idem:
+                by_key = db.scalar(
+                    select(JudgeScore).where(
+                        JudgeScore.event_id == event_id,
+                        JudgeScore.judge_user_id == actor.id,
+                        JudgeScore.idempotency_key == idem,
+                    )
+                )
+                if by_key is not None:
+                    return _idempotent_replay_or_conflict(
+                        by_key, data=data, criteria_norm=criteria_norm
+                    )
+            raise EventServiceError(
+                "sheet_conflict",
+                "Одновременная запись листа отклонена. Оценка не потеряна молча.",
+                409,
+            )
         db.expire_all()
         row = db.get(JudgeScore, existing.id)
         wrote_ours = (
