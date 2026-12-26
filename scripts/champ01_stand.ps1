@@ -219,28 +219,18 @@ stand_dir=$StandDirFull
 "@ | Set-Content -Path $PidFile -Encoding ASCII
 
 function Wait-Https([string]$Url, [int]$Seconds) {
-  $deadline = (Get-Date).AddSeconds($Seconds)
-  $py = @"
-import ssl, sys, urllib.request
-ctx = ssl.create_default_context(cafile=sys.argv[1])
-urllib.request.urlopen(sys.argv[2], context=ctx, timeout=5).read()
-"@
-  while ((Get-Date) -lt $deadline) {
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    & $VenvPython -c $py $CaCert $Url 1>$null 2>$null
-    $ok = ($LASTEXITCODE -eq 0)
-    $ErrorActionPreference = $prevEap
-    if ($ok) { return $true }
-    Start-Sleep -Seconds 2
-  }
-  return $false
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  & $VenvPython "$Root\scripts\champ02_wait_https.py" $CaCert $Url $Seconds 1>$null 2>$null
+  $ok = ($LASTEXITCODE -eq 0)
+  $ErrorActionPreference = $prevEap
+  return $ok
 }
 
-if (-not (Wait-Https "$ApiLocal/health" 60)) {
+if (-not (Wait-Https "$ApiLocal/health" 180)) {
   throw "API не поднялся. Смотрите $apiErr"
 }
-if (-not (Wait-Https $WebLocal 300)) {
+if (-not (Wait-Https $WebLocal 360)) {
   throw "Web не поднялся. Смотрите $webErr"
 }
 
