@@ -13,7 +13,9 @@ from app.models.heat import Heat, Run, StartListEntry
 from app.models.participant import Participant
 from app.models.user import User
 from app.services.audit_service import append_audit
+from app.domain.roles import Role
 from app.services.event_service import EventServiceError, can_write_events, get_event
+from app.services.judge_assignment_service import assert_judge_heat_access, assigned_heat_ids
 
 HEAT_STATUSES = frozenset({"planned", "ready", "on_water", "completed", "cancelled"})
 ENTRY_STATUSES = frozenset(
@@ -24,13 +26,21 @@ RUN_STATUSES = frozenset({"scheduled", "ready", "on_water", "completed", "dns", 
 
 def list_heats(db: Session, *, event_id: int, actor: User | None) -> list[Heat]:
     get_event(db, event_id=event_id, actor=actor)
-    return list(
+    items = list(
         db.scalars(
             select(Heat)
             .where(Heat.event_id == event_id)
             .order_by(Heat.heat_number, Heat.id)
         ).all()
     )
+    if actor is not None:
+        try:
+            if Role(actor.role) == Role.judge:
+                allowed = assigned_heat_ids(db, event_id=event_id, judge_user_id=actor.id)
+                items = [heat for heat in items if heat.id in allowed]
+        except ValueError:
+            pass
+    return items
 
 
 def create_heat(
@@ -124,6 +134,11 @@ def list_start_list(db: Session, *, event_id: int, heat_id: int, actor: User) ->
     heat = db.get(Heat, heat_id)
     if heat is None or heat.event_id != event_id:
         raise EventServiceError("not_found", "Heat not found", 404)
+    try:
+        if Role(actor.role) == Role.judge:
+            assert_judge_heat_access(db, event_id=event_id, heat_id=heat_id, actor=actor)
+    except ValueError:
+        pass
     return list(
         db.scalars(
             select(StartListEntry)
