@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import auth_header
+from conftest import assign_judge, auth_header
 
 
 def _create_scored_event(client):
@@ -56,6 +56,7 @@ def _create_scored_event(client):
         "execution": 85,
     }
     for headers in (j1, j2, j3):
+        assign_judge(client, org, event_id, headers)
         posted = client.post(
             f"/api/v1/events/{event_id}/judge-scores",
             headers=headers,

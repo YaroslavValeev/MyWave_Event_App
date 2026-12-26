@@ -22,6 +22,7 @@ from app.models.fvls_contract import (
 from app.models.protocol_capture import ProtocolCapture
 from app.models.publication import Publication, PublicationMedia
 from app.models.protocol_revision import OfficialProtocolRevision
+from app.models.judge_assignment import JudgeHeatAssignment
 from app.models.judge_score import JudgeScore
 from app.models.heat import Heat, Run, StartListEntry
 from app.models.notification import Notification
@@ -54,6 +55,7 @@ __all__ = [
     "ResultHistory",
     "EventRulesProfile",
     "ProtocolCapture",
+    "JudgeHeatAssignment",
     "JudgeScore",
     "EventReport",
     "Publication",

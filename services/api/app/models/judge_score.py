@@ -17,6 +17,7 @@ class JudgeScore(Base):
     __table_args__ = (
         UniqueConstraint(
             "event_id",
+            "heat_id",
             "participant_id",
             "judge_user_id",
             "attempt_no",

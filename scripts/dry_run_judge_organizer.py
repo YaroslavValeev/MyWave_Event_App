@@ -112,6 +112,12 @@ def main() -> int:
         start = _req("GET", f"{api}/api/v1/events/{eid}/heats/{hid}/start-list", token=org)
         entries = list(start.get("items") or [])
     print(f"heat_id={hid} start_list={len(entries)}")
+    _req(
+        "POST",
+        f"{api}/api/v1/events/{eid}/judge-assignments",
+        token=org,
+        body={"judge_email": f"dry-judge-{stamp}@example.com", "heat_id": hid},
+    )
 
     _req("PATCH", f"{api}/api/v1/events/{eid}/status", token=org, body={"status": "live"})
 

@@ -99,3 +99,24 @@ def auth_header(client: TestClient, email: str, role: str) -> dict[str, str]:
     assert response.status_code == 200, response.text
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+def assign_judge(
+    client: TestClient,
+    org_headers: dict[str, str],
+    event_id: int,
+    judge_headers: dict[str, str],
+    heat_id: int | None = None,
+) -> dict:
+    me = client.get("/api/v1/me", headers=judge_headers)
+    assert me.status_code == 200, me.text
+    payload: dict = {"judge_user_id": me.json()["id"]}
+    if heat_id is not None:
+        payload["heat_id"] = heat_id
+    assigned = client.post(
+        f"/api/v1/events/{event_id}/judge-assignments",
+        headers=org_headers,
+        json=payload,
+    )
+    assert assigned.status_code == 201, assigned.text
+    return assigned.json()
