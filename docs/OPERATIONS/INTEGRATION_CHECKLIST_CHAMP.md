@@ -42,7 +42,7 @@ C:\tmp\mw_event_api_venv\Scripts\python.exe scripts/integration/migrate_copy.py 
 C:\tmp\mw_event_api_venv\Scripts\python.exe scripts/integration/route_http.py --api http://127.0.0.1:8012 --db .tmp\integration_stand\champ01.copy.db
 ```
 
-Для локального HTTPS-стенда CHAMP-01 передайте `--api https://127.0.0.1:8011` и `--ca` на локальный CA. `dev-login` допустим только при `APP_ENV=development`. OTP, токены и `.env` в отчёт не писать.
+Для изолированного HTTPS-стенда CHAMP-02 передайте `--api https://127.0.0.1:8022` и `--ca` на CA из нового каталога `C:\tmp\champ02_iso_*`. `dev-login` допустим только с loopback при `APP_ENV=development`. OTP, токены и `.env` в отчёт не писать. Прежний `C:\tmp\champ01_stand` не удалять.
 
 Прогон 2026-12-26 на копии `.tmp/integration_stand/champ01.copy.db` и API `http://127.0.0.1:8012`: migrate_copy `missing_tables=[]`, unique index `uq_judge_score_sheet_heat`; `route_http.py` → `ROUTE_PASS`, Event ID 2, H1 panel 75.0, H2 panel 58.0.
 
