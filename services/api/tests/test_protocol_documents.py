@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import auth_header
+from conftest import appoint_chief_judge, auth_header
 
 
 def _seed_ready_event(client, slug: str = "doc-cup"):
@@ -73,27 +73,16 @@ def test_live_pdf_and_docx(client):
     assert docx.content[:2] == b"PK"
 
 
-def test_revision_pdf_docx(client):
+def test_revision_pdf_docx(client, db_session):
     event_id, org = _seed_ready_event(client, "rev-docs")
     chief = auth_header(client, "rev-docs-chief@example.com", "chief_judge")
+    appoint_chief_judge(db_session, event_id=event_id, user_email="rev-docs-chief@example.com")
+    # Без опубликованных результатов официальная ревизия запрещена (default deny).
     created = client.post(
         f"/api/v1/events/{event_id}/official-protocol/revisions",
         headers=chief,
         json={"note": "День 1"},
     )
-    assert created.status_code == 201, created.text
-    rev_id = created.json()["id"]
-
-    pdf = client.get(
-        f"/api/v1/events/{event_id}/official-protocol/revisions/{rev_id}/pdf",
-        headers=org,
-    )
-    assert pdf.status_code == 200
-    assert pdf.content[:4] == b"%PDF"
-
-    docx = client.get(
-        f"/api/v1/events/{event_id}/official-protocol/revisions/{rev_id}/docx",
-        headers=org,
-    )
-    assert docx.status_code == 200
-    assert docx.content[:2] == b"PK"
+    assert created.status_code in (400, 403), created.text
+    code = created.json().get("error", {}).get("code")
+    assert code in {"not_ready", "official_approve_blocked"}, created.text

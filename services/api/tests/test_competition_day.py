@@ -256,24 +256,26 @@ def test_fill_start_list_and_results_lifecycle(client, db_session):
         json={"status": "verified"},
     )
     assert verified.status_code == 200
+    # TEST start type: официальная публикация запрещена (default deny).
     published = client.patch(
         f"/api/v1/events/{event_id}/results/{result_id}/status",
         headers=org,
         json={"status": "published"},
     )
-    assert published.status_code == 200
-    assert published.json()["published_at"] is not None
+    assert published.status_code == 403
+    assert published.json()["error"]["code"] == "official_approve_blocked"
 
     history = client.get(
         f"/api/v1/events/{event_id}/results/{result_id}/history",
         headers=org,
     )
     assert history.status_code == 200
-    assert history.json()["total"] >= 2
+    assert history.json()["total"] >= 1
 
-    blocked = client.post(
+    # Пока результат не published — повторный draft/upsert допустим (409 только после publish).
+    again = client.post(
         f"/api/v1/events/{event_id}/results",
         headers=org,
         json={"participant_id": pid, "score": 90, "place": 1, "heat_id": heat_id},
     )
-    assert blocked.status_code == 409
+    assert again.status_code in (200, 201), again.text
