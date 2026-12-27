@@ -134,3 +134,25 @@ def advance_by_places(
             )
         advanced.extend(places[:top_each])
     return advanced
+
+
+def lcq_pool_by_places(
+    group_places: list[list[int]],
+    *,
+    top_each: int,
+) -> list[int]:
+    """Не прошедшие напрямую → пул последнего шанса (места после top_each).
+
+    Порядок: по группам, затем по месту внутри группы (худшие места последними в группе).
+    """
+    if top_each < 1:
+        raise BracketError("invalid_top_each", "top_each must be >= 1")
+    pool: list[int] = []
+    for places in group_places:
+        if len(places) < top_each:
+            raise BracketError(
+                "insufficient_ranked",
+                f"Group has {len(places)} ranked athletes, need top {top_each}",
+            )
+        pool.extend(places[top_each:])
+    return pool

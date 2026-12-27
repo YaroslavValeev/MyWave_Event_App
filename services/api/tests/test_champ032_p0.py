@@ -210,7 +210,24 @@ def test_cable_best_of_stores_attempt_no_not_index(client, db_session):
     assert res.attempt_no == 2
 
 
+def _seed_verified_places(db_session, *, event_id, category_id, heat_id, ordered_pids):
+    for place, pid in enumerate(ordered_pids, start=1):
+        db_session.add(
+            Result(
+                event_id=event_id,
+                participant_id=pid,
+                heat_id=heat_id,
+                category_id=category_id,
+                status="verified",
+                place=place,
+                score=float(100 - place),
+                attempt_no=1,
+            )
+        )
+
+
 def test_form_next_round_n8_e2e_from_scores(client, db_session):
+    """N=8 без LCQ: квалификация → финал (4 прямых)."""
     org = auth_header(client, "n8e2e@example.com", "organizer")
     event_id = _open_event(client, org, "n8-e2e")
     cat = Category(event_id=event_id, code="m", title="M", discipline="wakeboard_boat")
@@ -224,6 +241,10 @@ def test_form_next_round_n8_e2e_from_scores(client, db_session):
         pids.append(p.id)
     db_session.commit()
 
+    packs = {
+        "rules_pack_id": "IWWF_BOAT_EIC_2025",
+        "bracket_pack_id": "RU_808_APP_B_DRAFT",
+    }
     qual = client.post(
         f"/api/v1/events/{event_id}/sport-rounds",
         headers=org,
@@ -232,8 +253,8 @@ def test_form_next_round_n8_e2e_from_scores(client, db_session):
             "round_kind": "qualification",
             "code": "q",
             "title_ru": "Квалификация",
-            "rules_pack_id": "IWWF_BOAT_EIC_2025",
-            "bracket_pack_id": "RU_808_APP_B_DRAFT",
+            "lcq_enabled": False,
+            **packs,
         },
     )
     qual_id = qual.json()["id"]
@@ -257,19 +278,9 @@ def test_form_next_round_n8_e2e_from_scores(client, db_session):
                 headers=org,
                 json={"participant_id": pid, "start_order": order},
             )
-        for place, pid in enumerate(chunk, start=1):
-            db_session.add(
-                Result(
-                    event_id=event_id,
-                    participant_id=pid,
-                    heat_id=heat_ids[-1],
-                    category_id=cat.id,
-                    status="verified",
-                    place=place,
-                    score=float(100 - place),
-                    attempt_no=1,
-                )
-            )
+        _seed_verified_places(
+            db_session, event_id=event_id, category_id=cat.id, heat_id=heat_ids[-1], ordered_pids=chunk
+        )
     db_session.commit()
 
     formed = client.post(
@@ -280,9 +291,8 @@ def test_form_next_round_n8_e2e_from_scores(client, db_session):
             "target_round_kind": "final",
             "code": "f",
             "title_ru": "Финал",
-            "rules_pack_id": "IWWF_BOAT_EIC_2025",
-            "bracket_pack_id": "RU_808_APP_B_DRAFT",
             "participant_count": 8,
+            **packs,
         },
     )
     assert formed.status_code == 201, formed.text
@@ -290,16 +300,20 @@ def test_form_next_round_n8_e2e_from_scores(client, db_session):
     assert advanced == [pids[0], pids[1], pids[4], pids[5]]
 
 
-def test_form_next_round_n13_qual_to_semi_to_final(client, db_session):
-    """N=13: квалификация → полуфинал → финал через form-next-from-places."""
-    org = auth_header(client, "n13e2e@example.com", "organizer")
-    event_id = _open_event(client, org, "n13-e2e")
-    cat = Category(event_id=event_id, code="m13", title="M13", discipline="wakeboard_boat")
-    db_session.add(cat)
-    db_session.commit()
+def test_form_next_round_n8_with_lcq_to_final(client, db_session):
+    """N=8 с LCQ: 4 напрямую + 2 из LCQ = 6 в финале; без дублей, порядок посева."""
+    org = auth_header(client, "n8lcq@example.com", "organizer")
+    event_id = _open_event(client, org, "n8-lcq")
+    cat_res = client.post(
+        f"/api/v1/events/{event_id}/categories",
+        headers=org,
+        json={"code": "m8", "title": "M8", "discipline": "wakeboard_boat"},
+    )
+    assert cat_res.status_code == 201, cat_res.text
+    cat_id = cat_res.json()["id"]
     pids = []
-    for i in range(13):
-        p = Participant(event_id=event_id, category_id=cat.id, full_name=f"N{i}", status="accepted")
+    for i in range(8):
+        p = Participant(event_id=event_id, category_id=cat_id, full_name=f"B{i}", status="accepted")
         db_session.add(p)
         db_session.flush()
         pids.append(p.id)
@@ -313,10 +327,118 @@ def test_form_next_round_n13_qual_to_semi_to_final(client, db_session):
         f"/api/v1/events/{event_id}/sport-rounds",
         headers=org,
         json={
-            "category_id": cat.id,
+            "category_id": cat_id,
+            "round_kind": "qualification",
+            "code": "q8l",
+            "title_ru": "Квалификация",
+            "lcq_enabled": True,
+            **packs,
+        },
+    )
+    qual_id = qual.json()["id"]
+    g1, g2 = pids[:4], pids[4:]
+    for gi, chunk in enumerate((g1, g2), start=1):
+        h = client.post(
+            f"/api/v1/events/{event_id}/heats",
+            headers=org,
+            json={
+                "code": f"Q8L{gi}",
+                "title": f"G{gi}",
+                "category_id": cat_id,
+                "sport_round_id": qual_id,
+                "heat_number": gi,
+            },
+        )
+        heat_id = h.json()["id"]
+        for order, pid in enumerate(chunk, start=1):
+            client.post(
+                f"/api/v1/events/{event_id}/heats/{heat_id}/start-list",
+                headers=org,
+                json={"participant_id": pid, "start_order": order},
+            )
+        _seed_verified_places(
+            db_session, event_id=event_id, category_id=cat_id, heat_id=heat_id, ordered_pids=chunk
+        )
+    db_session.commit()
+
+    lcq = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds/form-next-from-places",
+        headers=org,
+        json={
+            "source_sport_round_id": qual_id,
+            "target_round_kind": "lcq",
+            "code": "lcq8",
+            "title_ru": "Последний шанс",
+            "participant_count": 8,
+            **packs,
+        },
+    )
+    assert lcq.status_code == 201, lcq.text
+    lcq_field = lcq.json()["advanced_participant_ids"]
+    assert lcq_field == [g1[2], g1[3], g2[2], g2[3]]
+    assert len(lcq_field) == len(set(lcq_field))
+    lcq_id = lcq.json()["target_sport_round_id"]
+    lcq_heat = lcq.json()["heat_ids"][0]
+    # LCQ places: winners = first two in ranked order
+    _seed_verified_places(
+        db_session, event_id=event_id, category_id=cat_id, heat_id=lcq_heat, ordered_pids=lcq_field
+    )
+    db_session.commit()
+
+    final = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds/form-next-from-places",
+        headers=org,
+        json={
+            "source_sport_round_id": lcq_id,
+            "target_round_kind": "final",
+            "code": "f8l",
+            "title_ru": "Финал",
+            "participant_count": 8,
+            **packs,
+        },
+    )
+    assert final.status_code == 201, final.text
+    advanced = final.json()["advanced_participant_ids"]
+    direct = [g1[0], g1[1], g2[0], g2[1]]
+    lcq_winners = lcq_field[:2]
+    assert advanced == direct + lcq_winners
+    assert len(advanced) == 6
+    assert len(advanced) == len(set(advanced))
+    assert set(advanced).isdisjoint(set(lcq_field[2:]))
+
+
+def test_form_next_round_n13_qual_lcq_semi_final(client, db_session):
+    """N=13: 9 напрямую + 1 из LCQ = 10 в полуфинале; затем финал 6."""
+    org = auth_header(client, "n13e2e@example.com", "organizer")
+    event_id = _open_event(client, org, "n13-e2e")
+    cat_res = client.post(
+        f"/api/v1/events/{event_id}/categories",
+        headers=org,
+        json={"code": "m13", "title": "M13", "discipline": "wakeboard_boat"},
+    )
+    assert cat_res.status_code == 201, cat_res.text
+    cat_id = cat_res.json()["id"]
+    pids = []
+    for i in range(13):
+        p = Participant(event_id=event_id, category_id=cat_id, full_name=f"N{i}", status="accepted")
+        db_session.add(p)
+        db_session.flush()
+        pids.append(p.id)
+    db_session.commit()
+
+    packs = {
+        "rules_pack_id": "IWWF_BOAT_EIC_2025",
+        "bracket_pack_id": "RU_808_APP_B_DRAFT",
+    }
+    qual = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds",
+        headers=org,
+        json={
+            "category_id": cat_id,
             "round_kind": "qualification",
             "code": "q13",
             "title_ru": "Квалификация",
+            "lcq_enabled": True,
             **packs,
         },
     )
@@ -329,7 +451,7 @@ def test_form_next_round_n13_qual_to_semi_to_final(client, db_session):
             json={
                 "code": f"Q{gi}",
                 "title": f"G{gi}",
-                "category_id": cat.id,
+                "category_id": cat_id,
                 "sport_round_id": qual_id,
                 "heat_number": gi,
             },
@@ -341,26 +463,48 @@ def test_form_next_round_n13_qual_to_semi_to_final(client, db_session):
                 headers=org,
                 json={"participant_id": pid, "start_order": order},
             )
-        for place, pid in enumerate(chunk, start=1):
-            db_session.add(
-                Result(
-                    event_id=event_id,
-                    participant_id=pid,
-                    heat_id=heat_id,
-                    category_id=cat.id,
-                    status="verified",
-                    place=place,
-                    score=float(100 - place),
-                    attempt_no=1,
-                )
-            )
+        _seed_verified_places(
+            db_session, event_id=event_id, category_id=cat_id, heat_id=heat_id, ordered_pids=chunk
+        )
     db_session.commit()
+
+    g1, g2, g3 = chunks
+    direct = [g1[0], g1[1], g1[2], g2[0], g2[1], g2[2], g3[0], g3[1], g3[2]]
+    expected_lcq = [g1[3], g2[3], g3[3], g3[4]]
+
+    lcq = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds/form-next-from-places",
+        headers=org,
+        json={
+            "source_sport_round_id": qual_id,
+            "target_round_kind": "lcq",
+            "code": "lcq13",
+            "title_ru": "Последний шанс",
+            "participant_count": 13,
+            **packs,
+        },
+    )
+    assert lcq.status_code == 201, lcq.text
+    assert lcq.json()["advanced_participant_ids"] == expected_lcq
+    assert len(set(lcq.json()["advanced_participant_ids"])) == 4
+    lcq_id = lcq.json()["target_sport_round_id"]
+    lcq_heat = lcq.json()["heat_ids"][0]
+    # Winner of LCQ = first in ranked order
+    _seed_verified_places(
+        db_session,
+        event_id=event_id,
+        category_id=cat_id,
+        heat_id=lcq_heat,
+        ordered_pids=expected_lcq,
+    )
+    db_session.commit()
+    lcq_winner = expected_lcq[0]
 
     semi = client.post(
         f"/api/v1/events/{event_id}/sport-rounds/form-next-from-places",
         headers=org,
         json={
-            "source_sport_round_id": qual_id,
+            "source_sport_round_id": lcq_id,
             "target_round_kind": "semifinal",
             "code": "sf13",
             "title_ru": "Полуфинал",
@@ -369,34 +513,46 @@ def test_form_next_round_n13_qual_to_semi_to_final(client, db_session):
         },
     )
     assert semi.status_code == 201, semi.text
-    # top-3 from each of [4,4,5] → 9; LCQ winner not included yet
-    assert len(semi.json()["advanced_participant_ids"]) == 9
+    advanced = semi.json()["advanced_participant_ids"]
+    assert advanced == direct + [lcq_winner]
+    assert len(advanced) == 10
+    assert len(advanced) == len(set(advanced))
+    assert lcq_winner not in direct
+    # Seeding order into [5,5]
     semi_id = semi.json()["target_sport_round_id"]
-    semi_heats = [
-        h
-        for h in client.get(f"/api/v1/events/{event_id}/heats", headers=org).json()["items"]
-        if h.get("sport_round_id") == semi_id
-    ]
+    semi_heats = sorted(
+        [
+            h
+            for h in client.get(f"/api/v1/events/{event_id}/heats", headers=org).json()["items"]
+            if h.get("sport_round_id") == semi_id
+        ],
+        key=lambda h: h["heat_number"],
+    )
     assert len(semi_heats) == 2
+    sl1 = [
+        e["participant_id"]
+        for e in client.get(
+            f"/api/v1/events/{event_id}/heats/{semi_heats[0]['id']}/start-list", headers=org
+        ).json()["items"]
+    ]
+    sl2 = [
+        e["participant_id"]
+        for e in client.get(
+            f"/api/v1/events/{event_id}/heats/{semi_heats[1]['id']}/start-list", headers=org
+        ).json()["items"]
+    ]
+    assert sl1 == advanced[:5]
+    assert sl2 == advanced[5:10]
 
     for heat in semi_heats:
         entries = client.get(
             f"/api/v1/events/{event_id}/heats/{heat['id']}/start-list",
             headers=org,
         ).json()["items"]
-        for place, entry in enumerate(entries, start=1):
-            db_session.add(
-                Result(
-                    event_id=event_id,
-                    participant_id=entry["participant_id"],
-                    heat_id=heat["id"],
-                    category_id=cat.id,
-                    status="verified",
-                    place=place,
-                    score=float(50 - place),
-                    attempt_no=1,
-                )
-            )
+        ordered = [e["participant_id"] for e in sorted(entries, key=lambda x: x["start_order"])]
+        _seed_verified_places(
+            db_session, event_id=event_id, category_id=cat_id, heat_id=heat["id"], ordered_pids=ordered
+        )
     db_session.commit()
 
     final = client.post(
@@ -413,6 +569,9 @@ def test_form_next_round_n13_qual_to_semi_to_final(client, db_session):
     )
     assert final.status_code == 201, final.text
     assert len(final.json()["advanced_participant_ids"]) == 6
+    assert len(final.json()["advanced_participant_ids"]) == len(
+        set(final.json()["advanced_participant_ids"])
+    )
 
 
 def test_discipline_codes_appendix_c(client):

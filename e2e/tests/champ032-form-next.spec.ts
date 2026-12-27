@@ -6,7 +6,6 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 
 const API = process.env.E2E_API_BASE || "http://127.0.0.1:8000";
 const WEB = process.env.E2E_WEB_BASE || "http://127.0.0.1:3000";
-const DB = process.env.E2E_SQLITE_PATH || "/tmp/champ032.db";
 
 async function devLogin(request: APIRequestContext, email: string, role: string) {
   const res = await request.post(`${API}/api/v1/auth/dev-login`, { data: { email, role } });
@@ -38,21 +37,6 @@ async function injectSession(page: Page, token: string, user: Record<string, unk
   );
 }
 
-async function insertCategory(eventId: number) {
-  const { execFileSync } = await import("child_process");
-  const out = execFileSync(
-    "sqlite3",
-    [
-      DB,
-      "PRAGMA busy_timeout=8000;",
-      `INSERT INTO categories (event_id, code, title, discipline) VALUES (${eventId}, 'm', 'M', 'wakeboard_boat');`,
-      "SELECT last_insert_rowid();",
-    ],
-    { encoding: "utf8" },
-  ).trim();
-  return Number(out.split("\n").pop());
-}
-
 test.describe("CHAMP-03.2 form-next button", () => {
   test.beforeAll(async ({ request }) => {
     const health = await request.get(`${API}/health`);
@@ -76,10 +60,29 @@ test.describe("CHAMP-03.2 form-next button", () => {
         scoring_mode: "structured",
       },
     });
-    const categoryId = await insertCategory(eventId);
+    const catRes = await request.post(`${API}/api/v1/events/${eventId}/categories`, {
+      headers: org.headers,
+      data: { code: "m", title: "M", discipline: "wakeboard_boat" },
+    });
+    expect(catRes.ok(), await catRes.text()).toBeTruthy();
+    const categoryId = (await catRes.json()).id as number;
     const pids: number[] = [];
+    const names = [
+      "Алексей Смирнов",
+      "Борис Козлов",
+      "Виктор Попов",
+      "Глеб Васильев",
+      "Денис Михайлов",
+      "Егор Федоров",
+      "Жан Петров",
+      "Захар Алексеев",
+    ];
     for (let i = 0; i < 8; i++) {
       const athlete = await devLogin(request, `fn-a-${stamp}-${i}@example.com`, "participant");
+      await request.patch(`${API}/api/v1/me`, {
+        headers: athlete.headers,
+        data: { display_name: names[i] },
+      });
       const app = await request.post(`${API}/api/v1/events/${eventId}/applications`, {
         headers: athlete.headers,
         data: { category_id: categoryId },

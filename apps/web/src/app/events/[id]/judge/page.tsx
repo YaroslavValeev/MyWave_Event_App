@@ -141,17 +141,21 @@ export default function JudgeWorkplacePage() {
   const criteriaTotal = useMemo(() => {
     if (!engine) return null;
     let sum = 0;
-    let any = false;
+    let filled = 0;
     for (const key of engine.criteria) {
       const raw = criteria[key];
       if (raw === "" || raw == null) continue;
       const num = Number(raw);
       if (Number.isNaN(num)) return null;
-      any = true;
+      filled += 1;
       sum += num;
     }
-    return any ? sum : null;
+    if (filled === 0) return null;
+    // Пока не все критерии заполнены — показываем частичную сумму.
+    return Math.round(sum * 10) / 10;
   }, [criteria, engine]);
+
+  const formatSheetTotal = (value: number) => value.toFixed(1).replace(".", ",");
 
   const compactContext = useMemo(() => {
     const discipline =
@@ -423,14 +427,7 @@ export default function JudgeWorkplacePage() {
       }
       out[key] = num;
     }
-    if (engine.placement_overrides_score) {
-      const placeRaw = judgePlacement.trim();
-      const placeNum = Number(placeRaw);
-      if (placeRaw === "" || Number.isNaN(placeNum) || placeNum < 1) {
-        setError("Укажите место спортсмена (целое число от 1).");
-        return null;
-      }
-    }
+    // Место в группе выставляется на экране «Рейтинг группы», не здесь.
     return out;
   }
 
@@ -444,10 +441,13 @@ export default function JudgeWorkplacePage() {
     const values = collectCriteria();
     if (!values) return false;
     const working = loadWorkingSheet(userId, eventId, identity);
+    // Keep previously saved placement (from ranking screen) if present on the sheet.
     const placementValue =
-      engine.placement_overrides_score && judgePlacement.trim() !== ""
-        ? Number(judgePlacement)
-        : undefined;
+      mySheet?.judge_placement != null
+        ? mySheet.judge_placement
+        : judgePlacement.trim() !== ""
+          ? Number(judgePlacement)
+          : undefined;
     const payload = {
       participant_id: identity.participant_id,
       heat_id: identity.heat_id,
@@ -595,12 +595,12 @@ export default function JudgeWorkplacePage() {
     }
   }
 
+  const displayedTotal =
+    criteriaTotal != null ? criteriaTotal : mySheet != null ? Number(mySheet.total) : null;
   const saveBarLabel =
-    criteriaTotal != null
-      ? `Итог ${criteriaTotal}/${maxSheetTotal} · Сохранить и далее`
-      : mySheet
-        ? `Итог ${mySheet.total}/${maxSheetTotal} · Сохранить и далее`
-        : `Сохранить и далее`;
+    displayedTotal != null
+      ? `Итог ${formatSheetTotal(displayedTotal)}/${maxSheetTotal} · Сохранить и далее`
+      : `Сохранить и далее`;
 
   return (
     <>
@@ -658,38 +658,38 @@ export default function JudgeWorkplacePage() {
               }}
             >
               <div className={styles.scoreRows}>
-                {engine.placement_overrides_score ? (
-                  <label className={`${styles.scoreRow} ${styles.placementRow}`}>
-                    <span className={styles.scoreLabel}>Место в группе</span>
-                    <input
-                      className={styles.scoreInput}
-                      type="number"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      value={judgePlacement}
-                      disabled={formLocked}
-                      onChange={(e) => setJudgePlacement(e.target.value)}
-                    />
-                  </label>
-                ) : null}
-                {engine.criteria.map((key) => (
-                  <label key={key} className={styles.scoreRow}>
-                    <span className={styles.scoreLabel}>{engine.criteria_labels_ru[key] || key}</span>
-                    <input
-                      className={styles.scoreInput}
-                      type="number"
-                      inputMode="decimal"
-                      min={engine.min_score ?? 0}
-                      max={engine.max_score ?? 100}
-                      step={engine.score_step ?? 0.1}
-                      value={criteria[key] ?? ""}
-                      disabled={formLocked}
-                      onChange={(e) => setCriteria((prev) => ({ ...prev, [key]: e.target.value }))}
-                    />
-                  </label>
-                ))}
+                {engine.criteria.map((key) => {
+                  const hint = engine.criteria_hints_ru?.[key];
+                  return (
+                    <label key={key} className={styles.scoreRow}>
+                      <span className={styles.scoreLabel}>
+                        {engine.criteria_labels_ru[key] || key}
+                        {hint ? (
+                          <span className={styles.hintBtn} title={hint} aria-label={hint}>
+                            ⓘ
+                          </span>
+                        ) : null}
+                      </span>
+                      <input
+                        className={styles.scoreInput}
+                        type="number"
+                        inputMode="decimal"
+                        min={engine.min_score ?? 0}
+                        max={engine.max_score ?? 100}
+                        step={engine.score_step ?? 0.1}
+                        value={criteria[key] ?? ""}
+                        disabled={formLocked}
+                        onChange={(e) => setCriteria((prev) => ({ ...prev, [key]: e.target.value }))}
+                      />
+                    </label>
+                  );
+                })}
               </div>
+              {engine.placement_overrides_score ? (
+                <p className={styles.muted}>
+                  Ранжирование группы — на экране «Рейтинг группы» после оценок всех спортсменов.
+                </p>
+              ) : null}
             </form>
           ) : (
             <p className={styles.muted}>Для этого события структурированная оценка недоступна.</p>

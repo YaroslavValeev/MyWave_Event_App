@@ -20,6 +20,13 @@ class CategoryOut(BaseModel):
     created_at: datetime
 
 
+class CategoryCreate(BaseModel):
+    code: str = Field(..., min_length=1, max_length=128)
+    title: str = Field(..., min_length=1, max_length=255)
+    discipline: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class ParticipantOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

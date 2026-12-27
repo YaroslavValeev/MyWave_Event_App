@@ -363,14 +363,9 @@ def submit_judge_score(
             400,
         )
 
-    placement_required = bool(pack.get("placement_overrides_score"))
+    # Место судьи в группе обязательно к агрегации, но не к первому сохранению критериев:
+    # судья сначала ставит оценки, затем — рейтинг группы отдельным экраном.
     judge_placement = data.judge_placement
-    if placement_required and judge_placement is None:
-        raise EventServiceError(
-            "placement_required",
-            "Для этого листа нужно место судьи в группе (placement overrides score).",
-            400,
-        )
     if judge_placement is not None and judge_placement < 1:
         raise EventServiceError("invalid_placement", "judge_placement must be >= 1", 400)
 
@@ -440,6 +435,9 @@ def submit_judge_score(
                 ),
                 409,
             )
+        # Criteria-only resubmit must not wipe a ranking already set on the sheet.
+        if judge_placement is None and getattr(existing, "judge_placement", None) is not None:
+            judge_placement = int(existing.judge_placement)
         values = {
             "engine": engine,
             "heat_id": data.heat_id,

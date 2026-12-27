@@ -1,15 +1,42 @@
 /**
- * CHAMP-03.2: N=13 от выставления оценок/мест до финала.
- * Только клики UI (Результаты → Проверить → Сформировать следующий круг).
- * Без записи черновиков оценок в localStorage.
+ * CHAMP-03.2: N=13 судейский путь до финала (с LCQ).
+ *
+ * SETUP (API): событие, POST /categories, спортсмены (русские имена),
+ * круги/группы, 3 судьи; листы критериев — POST /judge-scores (тот же контракт,
+ * что экран судьи), кроме одного явного UI-сейва.
+ *
+ * UI: 1) судья сохраняет оценку кнопкой на /judge; 2) 3 судьи сохраняют
+ * «Рейтинг группы»; 3) form-next квалификация→LCQ→полуфинал→финал.
  */
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page, type Browser } from "@playwright/test";
 
 const API = process.env.E2E_API_BASE || "http://127.0.0.1:8000";
 const WEB = process.env.E2E_WEB_BASE || "http://127.0.0.1:3000";
-const DB = process.env.E2E_SQLITE_PATH || "/tmp/champ032.db";
 
-async function devLogin(request: APIRequestContext, email: string, role: string) {
+const RU_NAMES = [
+  "Артём Волков",
+  "Илья Орлов",
+  "Максим Белов",
+  "Никита Соколов",
+  "Даниил Лебедев",
+  "Кирилл Морозов",
+  "Павел Ершов",
+  "Роман Кузнецов",
+  "Сергей Новиков",
+  "Тимур Фролов",
+  "Фёдор Зайцев",
+  "Юрий Медведев",
+  "Ярослав Котов",
+];
+
+type Session = {
+  token: string;
+  headers: { Authorization: string };
+  user: Record<string, unknown>;
+  userId: number;
+};
+
+async function devLogin(request: APIRequestContext, email: string, role: string): Promise<Session> {
   const res = await request.post(`${API}/api/v1/auth/dev-login`, { data: { email, role } });
   if (!res.ok()) test.skip(true, "dev-login unavailable");
   const body = await res.json();
@@ -28,37 +55,29 @@ async function devLogin(request: APIRequestContext, email: string, role: string)
   };
 }
 
-async function insertCategory(eventId: number, code: string) {
-  const { execFileSync } = await import("child_process");
-  const out = execFileSync(
-    "sqlite3",
-    [
-      DB,
-      "PRAGMA busy_timeout=8000;",
-      `INSERT INTO categories (event_id, code, title, discipline) VALUES (${eventId}, '${code}', 'M', 'wakeboard_boat');`,
-      "SELECT last_insert_rowid();",
-    ],
-    { encoding: "utf8" },
-  ).trim();
-  return Number(out.split("\n").pop());
+async function injectSession(page: Page, token: string, user: Record<string, unknown>) {
+  await page.goto(WEB + "/");
+  await page.evaluate(
+    ([tok, u]) => {
+      localStorage.setItem("mywave_event_access_token", tok as string);
+      localStorage.setItem("mywave_event_user", JSON.stringify(u));
+    },
+    [token, user],
+  );
 }
 
 async function openPhaseTab(page: Page, phase: RegExp, sub?: RegExp) {
   const phaseTab = page.getByRole("tab", { name: phase }).first();
-  if (await phaseTab.isVisible().catch(() => false)) {
-    await phaseTab.click();
-  }
+  if (await phaseTab.isVisible().catch(() => false)) await phaseTab.click();
   if (sub) {
     const subTab = page.getByRole("tab", { name: sub }).first();
-    if (await subTab.isVisible().catch(() => false)) {
-      await subTab.click();
-    }
+    if (await subTab.isVisible().catch(() => false)) await subTab.click();
   }
 }
 
 async function openHeatsTab(page: Page, eventId: number) {
   await page.goto(`${WEB}/events/${eventId}#heats`);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(400);
   if (!(await page.getByRole("button", { name: /Сформировать следующий круг/i }).isVisible().catch(() => false))) {
     await openPhaseTab(page, /Проведение/i, /Заезды/i);
   }
@@ -67,62 +86,13 @@ async function openHeatsTab(page: Page, eventId: number) {
   });
 }
 
-async function enterPlacesForHeat(
-  page: Page,
-  eventId: number,
-  heatCode: string,
-  athletes: Array<{ id: number; name: string; place: number; score: number }>,
-) {
-  await openHeatsTab(page, eventId);
-  const heatRow = page.locator("li", { hasText: heatCode }).first();
-  await expect(heatRow).toBeVisible({ timeout: 15_000 });
-  const openBtn = heatRow.getByRole("button", { name: /Открыть|Открыт/i });
-  await openBtn.click();
-  await expect(heatRow.getByRole("button", { name: /^Открыт$/i })).toBeVisible({ timeout: 5_000 });
-  await openPhaseTab(page, /Итоги/i, /Результаты/i);
-  await expect(page.getByRole("button", { name: /Сохранить черновик/i })).toBeVisible({
-    timeout: 15_000,
-  });
-
-  for (const a of athletes) {
-    await page.locator("select").filter({ has: page.locator(`option[value="${a.id}"]`) }).first().selectOption(String(a.id));
-    await page.getByPlaceholder("Балл").fill(String(a.score));
-    await page.getByPlaceholder("Место").fill(String(a.place));
-    await page.getByRole("button", { name: /Сохранить черновик/i }).click();
-    const draftRow = page
-      .locator("ul li")
-      .filter({ hasText: a.name })
-      .filter({ has: page.getByRole("button", { name: /^Проверить$/i }) })
-      .first();
-    await expect(draftRow).toBeVisible({ timeout: 15_000 });
-  }
-
-  // Verify every draft (skip already-verified rows from previous rounds)
-  for (const a of athletes) {
-    const draftRow = page
-      .locator("ul li")
-      .filter({ hasText: a.name })
-      .filter({ has: page.getByRole("button", { name: /^Проверить$/i }) })
-      .first();
-    if (await draftRow.isVisible().catch(() => false)) {
-      await draftRow.getByRole("button", { name: /^Проверить$/i }).click();
-      await expect(draftRow.getByRole("button", { name: /^Проверить$/i })).toHaveCount(0, {
-        timeout: 10_000,
-      });
-    }
-  }
-}
-
 async function formNext(
   page: Page,
   eventId: number,
-  target: "semifinal" | "final",
+  target: "lcq" | "semifinal" | "final",
   sourceTitle: RegExp,
 ) {
   await openHeatsTab(page, eventId);
-  await expect(page.getByRole("button", { name: /Сформировать следующий круг/i })).toBeVisible({
-    timeout: 15_000,
-  });
   const source = page.locator("#form-next-source");
   const options = source.locator("option");
   const count = await options.count();
@@ -138,33 +108,204 @@ async function formNext(
   expect(selected, `source round matching ${sourceTitle}`).toBeTruthy();
   await page.locator("#form-next-target").selectOption(target);
   await page.getByRole("button", { name: /Сформировать следующий круг/i }).click();
-  const title = target === "semifinal" ? "Полуфинал" : "Финал";
-  const success = page.getByText(new RegExp(`Сформирован круг «${title}»`));
-  try {
-    await expect(success).toBeVisible({ timeout: 25_000 });
-  } catch (e) {
-    const alertText = await page.locator('[role="alert"], .error, p').allTextContents();
-    throw new Error(`form-next to ${title} failed. Alerts/text: ${alertText.join(" | ").slice(0, 500)}`);
+  const titles: Record<typeof target, string> = {
+    lcq: "Последний шанс",
+    semifinal: "Полуфинал",
+    final: "Финал",
+  };
+  await expect(page.getByText(new RegExp(`Сформирован круг «${titles[target]}»`))).toBeVisible({
+    timeout: 25_000,
+  });
+}
+
+async function assignJudgesToHeats(
+  request: APIRequestContext,
+  org: Session,
+  eventId: number,
+  judges: Session[],
+  heatIds: number[],
+) {
+  for (const heatId of heatIds) {
+    for (const j of judges) {
+      const res = await request.post(`${API}/api/v1/events/${eventId}/judge-assignments`, {
+        headers: org.headers,
+        data: { judge_user_id: j.userId, heat_id: heatId },
+      });
+      expect(res.ok() || res.status() === 409, await res.text()).toBeTruthy();
+    }
   }
 }
 
-test.describe("CHAMP-03.2 N=13 form-next UI", () => {
-  test.setTimeout(240_000);
+/** UI: один сейв оценки на экране судьи (без меню). */
+async function judgeSaveOneScoreUi(browser: Browser, judge: Session, eventId: number) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await injectSession(page, judge.token, judge.user);
+  await page.goto(`${WEB}/events/${eventId}/judge`, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Разнообразие").first()).toBeVisible({ timeout: 20_000 });
+  const inputs = page.locator("form input[type='number']");
+  await expect(inputs).toHaveCount(4, { timeout: 10_000 });
+  for (let c = 0; c < 4; c++) await inputs.nth(c).fill("8");
+  const saveResp = page.waitForResponse(
+    (r) => r.url().includes("/judge-scores") && r.request().method() === "POST",
+    { timeout: 15_000 },
+  );
+  await page.getByRole("button", { name: /Сохранить и далее/i }).click();
+  const resp = await saveResp;
+  expect(resp.ok(), await resp.text()).toBeTruthy();
+  await expect(page.getByText(/Оценка сохранена на сервере/i).first()).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.getByRole("button", { name: /Итог 32,0\/40/i })).toBeVisible();
+  await context.close();
+}
+
+/** UI: рейтинг группы — уникальные места 1…N. */
+async function judgeRankHeatUi(
+  browser: Browser,
+  judge: Session,
+  eventId: number,
+  heatId: number,
+  athleteCount: number,
+) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  await injectSession(page, judge.token, judge.user);
+  await page.goto(`${WEB}/events/${eventId}/judge/ranking`, { waitUntil: "domcontentloaded" });
+  await expect(page.getByText(/Рейтинг стартовой группы/i)).toBeVisible({ timeout: 15_000 });
+  await page.locator("select").first().selectOption(String(heatId));
+  await expect(page.getByRole("button", { name: /Сохранить рейтинг группы/i })).toBeVisible({
+    timeout: 20_000,
+  });
+  const inputs = page.locator("ul input[type='number']");
+  await expect(inputs).toHaveCount(athleteCount, { timeout: 10_000 });
+  for (let i = 0; i < athleteCount; i++) {
+    await inputs.nth(i).fill(String(i + 1));
+  }
+  await page.getByRole("button", { name: /Сохранить рейтинг группы/i }).click();
+  await expect(page.getByText(/Рейтинг группы сохранён/i)).toBeVisible({ timeout: 30_000 });
+  await context.close();
+}
+
+/** SETUP: POST /judge-scores как экран судьи (критерии + опционально место). */
+async function setupJudgeSheetsForHeat(
+  request: APIRequestContext,
+  judges: Session[],
+  eventId: number,
+  heatId: number,
+  scoreBase: number,
+  withPlacement: boolean,
+) {
+  const sl = await request.get(`${API}/api/v1/events/${eventId}/heats/${heatId}/start-list`, {
+    headers: judges[0].headers,
+  });
+  const entries = (await sl.json()).items as Array<{ participant_id: number }>;
+  for (let ji = 0; ji < judges.length; ji++) {
+    const judge = judges[ji];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      const base = scoreBase - ji - i * 0.1;
+      const criteria = {
+        execution: Math.max(1, Math.round(base * 10) / 10),
+        intensity: Math.max(1, Math.round((base - 0.2) * 10) / 10),
+        difficulty: Math.max(1, Math.round((base - 0.3) * 10) / 10),
+        variety: Math.max(1, Math.round((base - 0.4) * 10) / 10),
+      };
+      // Если лист уже есть (UI-сейв) — обновляем с expected_version.
+      const existing = await request.get(`${API}/api/v1/events/${eventId}/judge-scores`, {
+        headers: judge.headers,
+      });
+      const sheets = (await existing.json()).items as Array<{
+        participant_id: number;
+        heat_id: number | null;
+        version: number;
+      }>;
+      const prev = sheets.find((s) => s.participant_id === e.participant_id && s.heat_id === heatId);
+      const key = `setup-${eventId}-${heatId}-${judge.userId}-${e.participant_id}-${prev?.version ?? 0}-${withPlacement ? "p" : "c"}`;
+      const res = await request.post(`${API}/api/v1/events/${eventId}/judge-scores`, {
+        headers: { ...judge.headers, "Idempotency-Key": key },
+        data: {
+          participant_id: e.participant_id,
+          heat_id: heatId,
+          attempt_no: 1,
+          criteria,
+          judge_placement: withPlacement ? i + 1 : undefined,
+          expected_version: prev ? prev.version : null,
+          idempotency_key: key,
+        },
+      });
+      expect(res.ok(), await res.text()).toBeTruthy();
+    }
+  }
+}
+
+async function aggregateAndVerifyHeat(
+  request: APIRequestContext,
+  org: Session,
+  eventId: number,
+  heatId: number,
+) {
+  const sl = await request.get(`${API}/api/v1/events/${eventId}/heats/${heatId}/start-list`, {
+    headers: org.headers,
+  });
+  const entries = (await sl.json()).items as Array<{ participant_id: number }>;
+  for (const e of entries) {
+    const agg = await request.post(`${API}/api/v1/events/${eventId}/judge-scores/aggregate`, {
+      headers: org.headers,
+      data: {
+        participant_id: e.participant_id,
+        heat_id: heatId,
+        attempt_no: 1,
+        write_result_draft: true,
+      },
+    });
+    expect(agg.ok(), await agg.text()).toBeTruthy();
+  }
+  const results = await request.get(`${API}/api/v1/events/${eventId}/results`, {
+    headers: org.headers,
+  });
+  const items = (await results.json()).items as Array<{
+    id: number;
+    heat_id: number | null;
+    status: string;
+    place: number | null;
+  }>;
+  for (const r of items.filter((x) => x.heat_id === heatId && x.status === "draft")) {
+    expect(r.place).not.toBeNull();
+    const ver = await request.patch(`${API}/api/v1/events/${eventId}/results/${r.id}/status`, {
+      headers: org.headers,
+      data: { status: "verified" },
+    });
+    expect(ver.ok(), await ver.text()).toBeTruthy();
+  }
+}
+
+test.describe("CHAMP-03.2 N=13 judge path + LCQ", () => {
+  test.setTimeout(300_000);
 
   test.beforeAll(async ({ request }) => {
     const health = await request.get(`${API}/health`);
     test.skip(!health.ok(), "API down");
   });
 
-  test("N=13: оценки UI → полуфинал → финал кнопками", async ({ browser, request }) => {
+  test("N=13: 3 судьи → LCQ → полуфинал 10 → финал", async ({ browser, request }) => {
     const stamp = Date.now();
-    const org = await devLogin(request, `n13-org-${stamp}@example.com`, "organizer");
+
+    // --- SETUP (API) ---
+    const org = await devLogin(request, `n13j-org-${stamp}@example.com`, "organizer");
+    const judges = await Promise.all([
+      devLogin(request, `n13j-j1-${stamp}@example.com`, "judge"),
+      devLogin(request, `n13j-j2-${stamp}@example.com`, "judge"),
+      devLogin(request, `n13j-j3-${stamp}@example.com`, "judge"),
+    ]);
+
     const created = await request.post(`${API}/api/v1/events`, {
       headers: org.headers,
-      data: { slug: `n13-${stamp}`, title: "N13 form-next", status: "registration_open" },
+      data: { slug: `n13j-${stamp}`, title: "N13 судьи LCQ", status: "registration_open" },
     });
     expect(created.ok(), await created.text()).toBeTruthy();
     const eventId = (await created.json()).id as number;
+
     await request.put(`${API}/api/v1/events/${eventId}/rules-profile`, {
       headers: org.headers,
       data: {
@@ -174,32 +315,42 @@ test.describe("CHAMP-03.2 N=13 form-next UI", () => {
         scoring_mode: "structured",
       },
     });
-    const categoryId = await insertCategory(eventId, `m-${stamp}`);
+
+    const catRes = await request.post(`${API}/api/v1/events/${eventId}/categories`, {
+      headers: org.headers,
+      data: { code: `m-${stamp}`, title: "Мужчины", discipline: "wakeboard_boat" },
+    });
+    expect(catRes.ok(), await catRes.text()).toBeTruthy();
+    const categoryId = (await catRes.json()).id as number;
 
     const athletes: Array<{ id: number; name: string }> = [];
     for (let i = 0; i < 13; i++) {
-      const athlete = await devLogin(request, `n13-a-${stamp}-${i}@example.com`, "participant");
+      const name = RU_NAMES[i];
+      const athlete = await devLogin(request, `n13j-a-${stamp}-${i}@example.com`, "participant");
+      await request.patch(`${API}/api/v1/me`, {
+        headers: athlete.headers,
+        data: { display_name: name },
+      });
       const app = await request.post(`${API}/api/v1/events/${eventId}/applications`, {
         headers: athlete.headers,
         data: { category_id: categoryId },
       });
+      expect(app.ok(), await app.text()).toBeTruthy();
       const pid = (await app.json()).id as number;
       await request.patch(`${API}/api/v1/events/${eventId}/applications/${pid}`, {
         headers: org.headers,
         data: { status: "accepted" },
       });
-      const name = `N13-A${i}`;
-      const { execFileSync } = await import("child_process");
-      execFileSync("sqlite3", [DB, `UPDATE participants SET full_name='${name}' WHERE id=${pid};`]);
       athletes.push({ id: pid, name });
     }
+
     await request.patch(`${API}/api/v1/events/${eventId}/status`, {
       headers: org.headers,
       data: { status: "live" },
     });
 
     const packs = {
-      rules_pack_id: "IWWF_BOAT_EIC_2025",
+      rules_pack_id: "IWWF_WAKESURF_2026_DRAFT",
       bracket_pack_id: "RU_808_APP_B_DRAFT",
     };
     const qual = await request.post(`${API}/api/v1/events/${eventId}/sport-rounds`, {
@@ -209,6 +360,7 @@ test.describe("CHAMP-03.2 N=13 form-next UI", () => {
         round_kind: "qualification",
         code: "q13",
         title_ru: "Квалификация",
+        lcq_enabled: true,
         ...packs,
       },
     });
@@ -216,13 +368,13 @@ test.describe("CHAMP-03.2 N=13 form-next UI", () => {
     const qualId = (await qual.json()).id as number;
 
     const chunks = [athletes.slice(0, 4), athletes.slice(4, 8), athletes.slice(8)];
-    const heatCodes: string[] = [];
+    const qualHeats: Array<{ id: number; size: number }> = [];
     for (let gi = 0; gi < chunks.length; gi++) {
       const heat = await request.post(`${API}/api/v1/events/${eventId}/heats`, {
         headers: org.headers,
         data: {
           code: `Q${gi + 1}`,
-          title: `G${gi + 1}`,
+          title: `Группа ${gi + 1}`,
           heat_number: gi + 1,
           category_id: categoryId,
           sport_round_id: qualId,
@@ -230,100 +382,126 @@ test.describe("CHAMP-03.2 N=13 form-next UI", () => {
       });
       expect(heat.ok(), await heat.text()).toBeTruthy();
       const heatId = (await heat.json()).id as number;
-      heatCodes.push(`Q${gi + 1}`);
       for (let order = 0; order < chunks[gi].length; order++) {
         await request.post(`${API}/api/v1/events/${eventId}/heats/${heatId}/start-list`, {
           headers: org.headers,
           data: { participant_id: chunks[gi][order].id, start_order: order + 1 },
         });
       }
+      qualHeats.push({ id: heatId, size: chunks[gi].length });
     }
+    await assignJudgesToHeats(request, org, eventId, judges, [qualHeats[0].id]);
+    // --- end SETUP ---
 
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-    const page = await context.newPage();
-    // Session for auth only — never plant score drafts in localStorage.
-    await page.goto(`${WEB}/`);
-    await page.evaluate(
-      ([tok, u]) => {
-        localStorage.setItem("mywave_event_access_token", tok as string);
-        localStorage.setItem("mywave_event_user", JSON.stringify(u));
-      },
-      [org.token, org.user],
+    // UI: один сейв оценки на экране судьи
+    await judgeSaveOneScoreUi(browser, judges[0], eventId);
+
+    // SETUP: дописать листы Q1 без мест, затем UI-рейтинг 3 судей
+    await setupJudgeSheetsForHeat(request, judges, eventId, qualHeats[0].id, 9, false);
+    for (const j of judges) {
+      await judgeRankHeatUi(browser, j, eventId, qualHeats[0].id, qualHeats[0].size);
+    }
+    await aggregateAndVerifyHeat(request, org, eventId, qualHeats[0].id);
+
+    // SETUP: Q2/Q3 с местами
+    await assignJudgesToHeats(request, org, eventId, judges, [qualHeats[1].id, qualHeats[2].id]);
+    await setupJudgeSheetsForHeat(request, judges, eventId, qualHeats[1].id, 8, true);
+    await setupJudgeSheetsForHeat(request, judges, eventId, qualHeats[2].id, 7, true);
+    await aggregateAndVerifyHeat(request, org, eventId, qualHeats[1].id);
+    await aggregateAndVerifyHeat(request, org, eventId, qualHeats[2].id);
+
+    const orgCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const orgPage = await orgCtx.newPage();
+    await injectSession(orgPage, org.token, org.user);
+
+    // UI: квалификация → LCQ
+    await formNext(orgPage, eventId, "lcq", /Квалификация/i);
+    const rounds1 = await request.get(`${API}/api/v1/events/${eventId}/sport-rounds`, {
+      headers: org.headers,
+    });
+    const lcqRound = ((await rounds1.json()).items as Array<{ id: number; round_kind: string }>).find(
+      (r) => r.round_kind === "lcq",
     );
+    expect(lcqRound).toBeTruthy();
+    const lcqHeats = (
+      (await (await request.get(`${API}/api/v1/events/${eventId}/heats`, { headers: org.headers })).json())
+        .items as Array<{ id: number; sport_round_id: number | null }>
+    ).filter((h) => h.sport_round_id === lcqRound!.id);
+    expect(lcqHeats.length).toBe(1);
+    const lcqSl = await request.get(
+      `${API}/api/v1/events/${eventId}/heats/${lcqHeats[0].id}/start-list`,
+      { headers: org.headers },
+    );
+    expect(((await lcqSl.json()).items as unknown[]).length).toBe(4);
 
-    // 1) Выставление оценок/мест через UI «Сохранить черновик» + «Проверить»
-    for (let gi = 0; gi < chunks.length; gi++) {
-      const rows = chunks[gi].map((a, idx) => ({
-        id: a.id,
-        name: a.name,
-        place: idx + 1,
-        score: 100 - idx,
-      }));
-      await enterPlacesForHeat(page, eventId, heatCodes[gi], rows);
+    await assignJudgesToHeats(request, org, eventId, judges, [lcqHeats[0].id]);
+    await setupJudgeSheetsForHeat(request, judges, eventId, lcqHeats[0].id, 8, false);
+    for (const j of judges) {
+      await judgeRankHeatUi(browser, j, eventId, lcqHeats[0].id, 4);
     }
+    await aggregateAndVerifyHeat(request, org, eventId, lcqHeats[0].id);
 
-    // 2) Квалификация → полуфинал
-    await formNext(page, eventId, "semifinal", /Квалификация/i);
-    const roundsAfterSemi = await request.get(`${API}/api/v1/events/${eventId}/sport-rounds`, {
+    // UI: LCQ → полуфинал (9+1=10)
+    await formNext(orgPage, eventId, "semifinal", /Последний шанс|шанс/i);
+    const rounds2 = await request.get(`${API}/api/v1/events/${eventId}/sport-rounds`, {
       headers: org.headers,
     });
-    const roundItems = (await roundsAfterSemi.json()).items as Array<{
-      id: number;
-      round_kind: string;
-    }>;
-    const semi = roundItems.find((r) => r.round_kind === "semifinal");
+    const semi = ((await rounds2.json()).items as Array<{ id: number; round_kind: string }>).find(
+      (r) => r.round_kind === "semifinal",
+    );
     expect(semi).toBeTruthy();
-
-    const heatsRes = await request.get(`${API}/api/v1/events/${eventId}/heats`, {
-      headers: org.headers,
-    });
-    const allHeats = (await heatsRes.json()).items as Array<{
-      id: number;
-      code: string;
-      sport_round_id: number | null;
-    }>;
-    const semiHeats = allHeats.filter((h) => h.sport_round_id === semi!.id);
+    const semiHeats = (
+      (await (await request.get(`${API}/api/v1/events/${eventId}/heats`, { headers: org.headers })).json())
+        .items as Array<{ id: number; sport_round_id: number | null; heat_number: number }>
+    )
+      .filter((h) => h.sport_round_id === semi!.id)
+      .sort((a, b) => a.heat_number - b.heat_number);
     expect(semiHeats.length).toBe(2);
-
-    // 3) Места полуфинала через UI
-    for (const heat of semiHeats) {
-      const sl = await request.get(`${API}/api/v1/events/${eventId}/heats/${heat.id}/start-list`, {
+    const semiPids: number[] = [];
+    for (const h of semiHeats) {
+      const sl = await request.get(`${API}/api/v1/events/${eventId}/heats/${h.id}/start-list`, {
         headers: org.headers,
       });
-      const entries = (await sl.json()).items as Array<{ participant_id: number }>;
-      const rows = entries.map((e, idx) => {
-        const a = athletes.find((x) => x.id === e.participant_id)!;
-        return { id: a.id, name: a.name, place: idx + 1, score: 50 - idx };
-      });
-      await enterPlacesForHeat(page, eventId, heat.code, rows);
+      for (const e of (await sl.json()).items as Array<{ participant_id: number }>) {
+        semiPids.push(e.participant_id);
+      }
     }
+    expect(semiPids.length).toBe(10);
+    expect(new Set(semiPids).size).toBe(10);
 
-    // 4) Полуфинал → финал
-    await formNext(page, eventId, "final", /Полуфинал/i);
-    const roundsFinal = await request.get(`${API}/api/v1/events/${eventId}/sport-rounds`, {
+    await assignJudgesToHeats(
+      request,
+      org,
+      eventId,
+      judges,
+      semiHeats.map((h) => h.id),
+    );
+    await setupJudgeSheetsForHeat(request, judges, eventId, semiHeats[0].id, 6, true);
+    await setupJudgeSheetsForHeat(request, judges, eventId, semiHeats[1].id, 5, true);
+    await aggregateAndVerifyHeat(request, org, eventId, semiHeats[0].id);
+    await aggregateAndVerifyHeat(request, org, eventId, semiHeats[1].id);
+
+    // UI: полуфинал → финал
+    await formNext(orgPage, eventId, "final", /Полуфинал/i);
+    const rounds3 = await request.get(`${API}/api/v1/events/${eventId}/sport-rounds`, {
       headers: org.headers,
     });
-    const finals = ((await roundsFinal.json()).items as Array<{ round_kind: string }>).filter(
-      (r) => r.round_kind === "final",
-    );
-    expect(finals.length).toBeGreaterThanOrEqual(1);
-
-    const finalRound = ((await roundsFinal.json()).items as Array<{ id: number; round_kind: string }>).find(
-      (r) => r.round_kind === "final",
-    )!;
+    const finalRound = (
+      (await rounds3.json()).items as Array<{ id: number; round_kind: string }>
+    ).find((r) => r.round_kind === "final");
+    expect(finalRound).toBeTruthy();
     const finalHeats = (
-      (await (
-        await request.get(`${API}/api/v1/events/${eventId}/heats`, { headers: org.headers })
-      ).json()) as { items: Array<{ sport_round_id: number | null; id: number }> }
-    ).items.filter((h) => h.sport_round_id === finalRound.id);
-    expect(finalHeats.length).toBeGreaterThanOrEqual(1);
+      (await (await request.get(`${API}/api/v1/events/${eventId}/heats`, { headers: org.headers })).json())
+        .items as Array<{ id: number; sport_round_id: number | null }>
+    ).filter((h) => h.sport_round_id === finalRound!.id);
     const finalSl = await request.get(
       `${API}/api/v1/events/${eventId}/heats/${finalHeats[0].id}/start-list`,
       { headers: org.headers },
     );
-    const finalEntries = (await finalSl.json()).items as unknown[];
+    const finalEntries = (await finalSl.json()).items as Array<{ participant_id: number }>;
     expect(finalEntries.length).toBe(6);
+    expect(new Set(finalEntries.map((e) => e.participant_id)).size).toBe(6);
 
-    await context.close();
+    await orgCtx.close();
   });
 });

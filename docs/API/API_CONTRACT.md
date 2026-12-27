@@ -64,6 +64,7 @@
 | Method | Path | Auth | Описание |
 |--------|------|------|----------|
 | GET | `/api/v1/events/{id}/categories` | optional | категории |
+| POST | `/api/v1/events/{id}/categories` | Bearer organizer+ | создать категорию (`code`, `title`, `discipline?`, `notes?`); аудит `category.create` |
 | GET | `/api/v1/events/{id}/participants` | Bearer | участники (**accepted/registered**, без phone; self-serve без publish-consent — псевдоним) |
 | POST | `/api/v1/events/{id}/applications` | Bearer | подать заявку (registration_open) |
 | GET | `/api/v1/events/{id}/applications/me` | Bearer | своя заявка |
