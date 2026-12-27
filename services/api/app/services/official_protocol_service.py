@@ -78,31 +78,46 @@ def _assess_readiness(
 def assert_can_officially_approve(db: Session, *, event_id: int, actor: User) -> None:
     """Block direct API approve/publish for training events, DRAFT packs, non-chief-judge."""
     event = get_event(db, event_id=event_id, actor=actor)
+    start_type = (getattr(event, "competition_start_type", None) or "test").lower()
+    if start_type != "official":
+        raise EventServiceError(
+            "official_approve_blocked",
+            "Официальное утверждение доступно только при competition_start_type=official",
+            403,
+        )
     profile_row = get_rules_profile(db, event_id=event_id, actor=actor)
     rules_profile = profile_to_out(profile_row).model_dump(mode="json") if profile_row else None
 
     draft_packs: list[str] = []
+    unknown_packs: list[str] = []
     if rules_profile:
         packs = rules_profile.get("rules_packs") or {}
         if isinstance(packs, dict):
             for _disc, pid in packs.items():
-                meta = RULES_PACKS.get(str(pid)) or {}
-                if pack_is_draft(meta) or pack_is_draft({"status": "DRAFT"} if str(pid).endswith("_DRAFT") else {}):
-                    draft_packs.append(str(pid))
-                elif str(pid) in RULES_PACKS and pack_is_draft(RULES_PACKS[str(pid)]):
-                    draft_packs.append(str(pid))
+                pack_key = str(pid)
+                meta = RULES_PACKS.get(pack_key)
+                if meta is None and pack_key != "MANUAL_PLACE_v1":
+                    unknown_packs.append(pack_key)
+                    continue
+                if pack_is_draft(meta) or pack_is_draft({"status": "DRAFT"} if pack_key.endswith("_DRAFT") else {}):
+                    draft_packs.append(pack_key)
+                elif pack_key in RULES_PACKS and pack_is_draft(RULES_PACKS[pack_key]):
+                    draft_packs.append(pack_key)
     for sr in list_sport_rounds(db, event_id=event_id, actor=actor):
+        if sr.rules_pack_id not in RULES_PACKS:
+            unknown_packs.append(sr.rules_pack_id)
         meta = RULES_PACKS.get(sr.rules_pack_id) or {}
         if pack_is_draft(meta) or sr.rules_pack_id.endswith("_DRAFT"):
             if sr.rules_pack_id not in draft_packs:
                 draft_packs.append(sr.rules_pack_id)
+        if sr.bracket_pack_id and sr.bracket_pack_id not in RULES_PACKS:
+            # bracket packs live in sport_brackets JSON — allow known ids
+            from app.domain.sport_rounds.brackets import _PACK_FILES
+
+            if sr.bracket_pack_id not in _PACK_FILES:
+                unknown_packs.append(sr.bracket_pack_id)
 
     chief = is_chief_judge_for_event(db, event_id=event_id, actor=actor)
-    try:
-        if Role(actor.role) in OFFICIAL_APPROVE_ROLES:
-            chief = True
-    except ValueError:
-        pass
 
     readiness = _assess_readiness(
         event_status=event.status,
@@ -120,8 +135,15 @@ def assert_can_officially_approve(db: Session, *, event_id: int, actor: User) ->
             "training_or_draft_event",
             "draft_rules_pack",
             "chief_judge_required",
+            "unknown_rules_pack",
         }
     ]
+    if unknown_packs:
+        raise EventServiceError(
+            "official_approve_blocked",
+            "Неизвестный или не подтверждённый пакет правил: " + ", ".join(sorted(set(unknown_packs))),
+            403,
+        )
     if policy_blockers:
         raise EventServiceError(
             "official_approve_blocked",
@@ -302,11 +324,6 @@ def build_official_protocol_bundle(
                 draft_packs.append(sr.rules_pack_id)
 
     chief = is_chief_judge_for_event(db, event_id=event_id, actor=actor)
-    try:
-        if Role(actor.role) in OFFICIAL_APPROVE_ROLES:
-            chief = True
-    except ValueError:
-        pass
 
     readiness = _assess_readiness(
         event_status=event.status,

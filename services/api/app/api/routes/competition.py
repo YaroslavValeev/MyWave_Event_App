@@ -45,6 +45,8 @@ from app.schemas.competition import (
     ResultStatusUpdate,
     RunListResponse,
     RunOut,
+    FormNextRoundFromPlaces,
+    FormNextRoundOut,
     ScheduleHint,
     StartListEntryCreate,
     StartListEntryOut,
@@ -105,6 +107,7 @@ from app.services.heat_service import (
 )
 from app.services.sport_round_service import (
     create_sport_round,
+    form_next_round_from_approved_places,
     get_bracket_plan,
     get_sport_round,
     list_sport_rounds,
@@ -545,6 +548,44 @@ def post_sport_round(
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     return SportRoundOut.model_validate(row)
+
+
+@router.post(
+    "/{event_id}/sport-rounds/form-next-from-places",
+    response_model=FormNextRoundOut,
+    status_code=201,
+)
+def post_form_next_round_from_places(
+    event_id: int,
+    body: FormNextRoundFromPlaces,
+    db: DbSession,
+    user: CurrentUser,
+    settings: AppSettings,
+) -> FormNextRoundOut:
+    try:
+        outcome = form_next_round_from_approved_places(
+            db,
+            event_id=event_id,
+            actor=user,
+            source_sport_round_id=body.source_sport_round_id,
+            target_round_kind=body.target_round_kind,
+            code=body.code,
+            title_ru=body.title_ru,
+            rules_pack_id=body.rules_pack_id,
+            bracket_pack_id=body.bracket_pack_id,
+            participant_count=body.participant_count,
+            extra_participant_ids=body.extra_participant_ids or None,
+            audit_enabled=settings.enable_audit_log,
+        )
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    target = outcome["target_sport_round"]
+    heats = outcome["heats"]
+    return FormNextRoundOut(
+        target_sport_round_id=target.id,
+        advanced_participant_ids=outcome["advanced_participant_ids"],
+        heat_ids=[h.id for h in heats],
+    )
 
 
 @router.get("/{event_id}/bracket-plan", response_model=BracketPlanOut)
@@ -1086,6 +1127,9 @@ def post_aggregate_scores(
         judge_count=panel["judge_count"],
         judge_totals=panel["judge_totals"],
         result_id=panel.get("result_id"),
+        place=panel.get("place"),
+        place_contested=bool(panel.get("place_contested")),
+        rules_pack_id=panel.get("rules_pack_id"),
         detail=panel.get("detail") or panel,
     )
 
@@ -1315,16 +1359,19 @@ def schedule_hint(event_id: int, db: DbSession, user: OptionalUser) -> ScheduleH
         event = get_event(db, event_id=event_id, actor=user)
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
-    _ = event
-    return ScheduleHint(
-        summary=(
-            "Официальные тренировки 11–12.08.2026: Вейкборд — оз. Кабан; "
-            "Вейксерф — ул. Торфяная, 83. Актуальные слоты загружены из Excel."
-        ),
-        notes=[
-            "11.08 — запасной тренировочный день",
-            "12.08 — основные тренировочные слоты",
-            "13.08 — квалификация · 14.08 полуфиналы · 15.08 финалы · 16.08 резерв",
-            "Вкладка «ЧП России» в Excel — реестр заявок (не расписание); телефоны импортируются в User для phone-login",
-        ],
-    )
+    notes: list[str] = []
+    if event.description:
+        notes.append(event.description.strip())
+    location_bits = [b for b in (event.city, event.venue, event.location) if b]
+    if location_bits:
+        notes.append("Площадка: " + ", ".join(location_bits))
+    if event.starts_at and event.ends_at:
+        summary = (
+            f"Соревнование {event.title}: "
+            f"{event.starts_at.date().isoformat()} — {event.ends_at.date().isoformat()}"
+        )
+    elif event.starts_at:
+        summary = f"Соревнование {event.title}: старт {event.starts_at.date().isoformat()}"
+    else:
+        summary = "Даты не заданы"
+    return ScheduleHint(summary=summary, notes=notes)

@@ -198,10 +198,8 @@ def get_bracket_plan(*, pack_id: str, participant_count: int) -> dict:
 
 
 def is_chief_judge_for_event(db: Session, *, event_id: int, actor: User) -> bool:
-    """Chief judge = Role.chief_judge OR Official linked to user with chief position."""
+    """Chief judge for event = appointment in officials (not global role alone)."""
     try:
-        if _role(actor) == Role.chief_judge:
-            return True
         if _role(actor) == Role.platform_admin:
             return True
     except ValueError:
@@ -217,3 +215,156 @@ def is_chief_judge_for_event(db: Session, *, event_id: int, actor: User) -> bool
         if "chief_judge" in pos or "главн" in pos and "суд" in pos:
             return True
     return False
+
+
+def form_next_round_from_approved_places(
+    db: Session,
+    *,
+    event_id: int,
+    actor: User,
+    source_sport_round_id: int,
+    target_round_kind: str,
+    code: str,
+    title_ru: str,
+    rules_pack_id: str,
+    bracket_pack_id: str,
+    participant_count: int,
+    extra_participant_ids: list[int] | None = None,
+    audit_enabled: bool = True,
+) -> dict:
+    """Create next sport round + heats/start lists from verified places in source round."""
+    from app.domain.sport_rounds.brackets import lookup_entry, validate_group_sizes
+    from app.domain.sport_rounds.brackets import advance_by_places, BracketError
+    from app.models.heat import Heat
+    from app.models.result import Result
+    from app.services.heat_service import add_start_list_entry, create_heat
+
+    if target_round_kind not in ROUND_KINDS:
+        raise EventServiceError("invalid_round_kind", f"Unknown target round {target_round_kind}", 400)
+
+    source = get_sport_round(db, event_id=event_id, sport_round_id=source_sport_round_id, actor=actor)
+    source_kind = source.round_kind
+    entry = lookup_entry(bracket_pack_id, participant_count)
+    source_stage = entry.get(source_kind)
+    if not source_stage or not source_stage.get("advance"):
+        raise EventServiceError(
+            "advance_not_defined",
+            f"Для круга {source_kind} нет правила advance в пакете {bracket_pack_id}",
+            400,
+        )
+    adv = source_stage["advance"]
+    top_each = int(adv.get("top_each") or 0)
+    if adv.get("to") != target_round_kind:
+        raise EventServiceError(
+            "advance_target_mismatch",
+            f"Пакет ведёт в {adv.get('to')}, запрошен {target_round_kind}",
+            400,
+        )
+
+    heats = list(
+        db.scalars(
+            select(Heat)
+            .where(Heat.event_id == event_id, Heat.sport_round_id == source_sport_round_id)
+            .order_by(Heat.heat_number, Heat.id)
+        ).all()
+    )
+    if not heats:
+        raise EventServiceError("no_heats", "В исходном круге нет стартовых групп", 400)
+
+    group_places: list[list[int]] = []
+    approved_statuses = frozenset({"verified", "published"})
+    for heat in heats:
+        rows = list(
+            db.scalars(
+                select(Result)
+                .where(
+                    Result.event_id == event_id,
+                    Result.heat_id == heat.id,
+                    Result.status.in_(tuple(approved_statuses)),
+                )
+                .order_by(Result.place.asc().nulls_last(), Result.id)
+            ).all()
+        )
+        ranked: list[int] = []
+        for res in rows:
+            if res.place is None:
+                raise EventServiceError(
+                    "place_not_approved",
+                    f"Участник {res.participant_id}: место не утверждено в группе {heat.code}",
+                    400,
+                )
+            ranked.append(res.participant_id)
+        group_places.append(ranked)
+
+    try:
+        advanced = advance_by_places(group_places, top_each=top_each)
+    except BracketError as exc:
+        raise EventServiceError(exc.code, exc.message, 400) from exc
+
+    if extra_participant_ids:
+        for pid in extra_participant_ids:
+            if pid not in advanced:
+                advanced.append(pid)
+
+    target = create_sport_round(
+        db,
+        event_id=event_id,
+        actor=actor,
+        category_id=source.category_id,
+        round_kind=target_round_kind,
+        code=code,
+        title_ru=title_ru,
+        rules_pack_id=rules_pack_id,
+        bracket_pack_id=bracket_pack_id,
+        audit_enabled=audit_enabled,
+    )
+
+    target_stage = entry.get(target_round_kind)
+    if not target_stage:
+        raise EventServiceError("target_stage_missing", f"Нет этапа {target_round_kind} в пакете", 400)
+    group_sizes = validate_group_sizes(target_stage)
+    if sum(group_sizes) < len(advanced):
+        raise EventServiceError(
+            "seed_overflow",
+            f"Прошло {len(advanced)} участников, группы вмещают {sum(group_sizes)}",
+            400,
+        )
+
+    created_heats: list[Heat] = []
+    offset = 0
+    for gi, size in enumerate(group_sizes, start=1):
+        if offset >= len(advanced):
+            break
+        chunk = advanced[offset : offset + size]
+        offset += len(chunk)
+        heat = create_heat(
+            db,
+            event_id=event_id,
+            actor=actor,
+            code=f"{code}-g{gi}",
+            title=f"{title_ru} — группа {gi}",
+            category_id=source.category_id,
+            sport_round_id=target.id,
+            heat_number=gi,
+            audit_enabled=audit_enabled,
+        )
+        created_heats.append(heat)
+        for order, pid in enumerate(chunk, start=1):
+            add_start_list_entry(
+                db,
+                event_id=event_id,
+                heat_id=heat.id,
+                actor=actor,
+                participant_id=pid,
+                start_order=order,
+                audit_enabled=False,
+                commit=False,
+            )
+    db.commit()
+
+    return {
+        "source_sport_round_id": source_sport_round_id,
+        "target_sport_round": target,
+        "advanced_participant_ids": advanced,
+        "heats": created_heats,
+    }

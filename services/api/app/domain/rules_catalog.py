@@ -15,13 +15,17 @@ DISCIPLINES: dict[str, dict[str, str]] = {
         "title_ru": "Вейкборд (катер)",
         "default_rules_pack": "IWWF_BOAT_EIC_2025",
     },
-    # CHAMP-03.1: короткая доска (вейкборд) vs длинная (вейксерф) — отдельные id.
-    "wakeboard_boat_short": {
-        "title_ru": "Вейкборд — короткая доска (катер)",
-        "default_rules_pack": "IWWF_BOAT_EIC_2025",
+    # №808 Приложение С: вейкским (короткая) / вейксерф (длинная) — не EIC вейкборда.
+    "wakeskim_boat_short": {
+        "title_ru": "Вейкским — короткая доска (катер)",
+        "minsport_code": "0640131811Я",
+        "default_bracket_pack": "RU_808_APP_C_DRAFT",
+        "default_rules_pack": "MANUAL_PLACE_v1",
     },
     "wakesurf_boat_long": {
         "title_ru": "Вейксерф — длинная доска (катер)",
+        "minsport_code": "0640141811Я",
+        "default_bracket_pack": "RU_808_APP_C_DRAFT",
         "default_rules_pack": "IWWF_WAKESURF_2026_DRAFT",
     },
     "wakeboard_cable": {
@@ -74,19 +78,30 @@ RULES_PACKS: dict[str, dict[str, object]] = {
         "criteria": ["technical_performance", "impression"],
         "runs": 2,
         "best_of_runs": True,
-        # Cable V12 §§9.5–9.9: шкала 1–100 (не 0–100).
         "min_score": 1,
         "max_score": 100,
         "score_step": 0.1,
         "scorenow_alternative": True,
         "no_ties_in_group": True,
         "source": "IWWF Cable Wakeboard World Rule Book V12 2026 §§8.5–8.9, 9.5–9.9; №808 п.14.6",
-        "official_calc_note_ru": (
-            "Итог судьи — среднее двух критериев 1–100; коллегия из трёх усредняется; "
-            "в результат — лучшее из двух выступлений. Представление критериев и вес "
-            "согласует главный судья — расчёт в приложении не объявляется официальным."
-        ),
+    },
+    "IWWF_CABLE_TI_2026_DRAFT": {
+        "engine": "IWWF_CABLE_TI",
         "status": "DRAFT",
+        "version": "V12-2026-draft",
+        "judges_min": 3,
+        "criteria": ["technical_performance", "impression"],
+        "runs": 2,
+        "best_of_runs": True,
+        "min_score": 1,
+        "max_score": 100,
+        "score_step": 0.1,
+        "no_ties_in_group": True,
+        "source": "IWWF Cable — черновик представления критериев (отдельный id, legacy не пересчитываем)",
+        "official_calc_note_ru": (
+            "DRAFT: представление критериев и вес согласует главный судья. "
+            "Листы IWWF_CABLE_TI_2025 не мигрируются."
+        ),
     },
     "IWWF_WAKESURF_2024": {
         "engine": "IWWF_WAKESURF_SUBJECTIVE",
@@ -140,9 +155,9 @@ SCORING_MODES: dict[str, dict[str, str]] = {
 P0_DISCIPLINE_CODES = frozenset(
     {
         "wakeboard_boat",
-        "wakeboard_boat_short",
         "wakeboard_cable",
         "wakesurf_boat",
+        "wakeskim_boat_short",
         "wakesurf_boat_long",
         "wakeskim",
     }

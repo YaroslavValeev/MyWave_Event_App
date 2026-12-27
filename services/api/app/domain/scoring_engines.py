@@ -160,15 +160,20 @@ def aggregate_panel(
     }
 
 
-def best_of_runs(run_scores: list[float]) -> dict[str, Any]:
-    if not run_scores:
+def best_of_runs(run_attempts: list[tuple[int, float]]) -> dict[str, Any]:
+    """Pick best score; returns factual attempt_no (not list index)."""
+    if not run_attempts:
         raise ScoringError("no_runs", "At least one run score is required")
-    scores = [round(float(s), 3) for s in run_scores]
-    best = max(scores)
+    entries = [(int(att), round(float(score), 3)) for att, score in run_attempts]
+    best_att, best_score = max(entries, key=lambda row: (row[1], -row[0]))
+    run_scores = [score for _att, score in sorted(entries, key=lambda row: row[0])]
     return {
-        "run_scores": scores,
-        "best_score": best,
-        "best_run_index": scores.index(best) + 1,
+        "run_scores": run_scores,
+        "run_attempts": [{"attempt_no": att, "score": score} for att, score in entries],
+        "best_score": best_score,
+        "best_attempt_no": best_att,
+        # Legacy key — equals attempt_no, not list index.
+        "best_run_index": best_att,
     }
 
 

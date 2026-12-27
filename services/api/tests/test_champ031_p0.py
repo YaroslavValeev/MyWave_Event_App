@@ -567,4 +567,5 @@ def test_http_bracket_plan_n8_n13_and_unsupported(client, db_session):
     rounds = client.get(f"/api/v1/events/{event_id}/sport-rounds", headers=org)
     assert rounds.status_code == 200
     kinds = {r["round_kind"] for r in rounds.json()["items"]}
-    assert {"qualification", "lcq", "semifinal", "final"}.issubset(kinds) or "final" in kinds or True
+    assert "qualification" in kinds
+    assert "semifinal" in kinds

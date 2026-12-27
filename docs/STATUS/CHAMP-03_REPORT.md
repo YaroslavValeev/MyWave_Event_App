@@ -215,18 +215,21 @@ WSWS (5 критериев + «Риск», 0–100) **не** выдаём за �
 
 Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / удаление); на `main` и пилот не влияло.
 
-## 11. CHAMP-03.1 — закрытие P0 (ревью HOLD)
+## 11. CHAMP-03.1 / 03.2 — P0 (backend, ветка `cursor/champ-032-api-60fe`)
 
 | P0 | Статус | Что сделано |
 |----|--------|-------------|
-| 1. Целостность круга | DONE | `assert_sport_round_belongs` в `create_heat`; API GET/POST `/sport-rounds`; audit `sport_round.create`; SQLite rebuild heats с FK; тесты чужое событие/категория → 400 |
-| 2. Экран судьи | DONE (web+api) | attempt cap из pack (`runs`/`best_of`); engine meta: `max_attempt_no`, `ui_label_ru`; web убрал [1,2,3], показывает `title_ru` круга |
-| 3. Pack по дисциплине | DONE | `resolve_pack_for_event(category_id/heat_id/sport_round)`; ambiguous multi-discipline → 400; `rules_pack_id`+version на листе; тест |
-| 4. Вейксерф Rule 13 | DONE | 4×1–10 sum≤40; `judge_placement`; placement overrides score; step 0.1; полная коллегия для EIDV; тест места выше при меньшем балле |
-| 5. Электротяга Cable | DONE (DRAFT) | шкала **1–100**; mean 2 критериев; best-of-2; no ties helper; `official_calc_note_ru` — не объявляем официальным |
-| 6. Boat Freeride + ids | DONE (DRAFT) | `wakeboard_boat_freeride_two_passes`; `RU_808_BOAT_EIC_10_DRAFT`; дисциплины `wakeboard_boat_short` / `wakesurf_boat_long` |
-| 7. Official limits | DONE | readiness: training/draft, DRAFT packs, `chief_judge_required`; revision/report publish gated; роль `chief_judge` |
-| 8. Переходы N=8/13 | DONE | domain + HTTP e2e `test_http_bracket_plan_n8_n13_and_unsupported`; API `GET …/bracket-plan`; LCQ decision на sport_round; DNS filter; unsupported N → «Не поддерживается»; Playwright `e2e/tests/champ031-transitions.spec.ts` |
+| 1. Чек-лист организатора | DONE (api) | `sync_auto_confirm` на GET; evidence с `event_id` / entity SoT; авто-revoke; **без** client auto (web не трогали в 03.2) |
+| 2. Offline / idempotency placement | DONE (api) | `_idempotent_replay_or_conflict` сравнивает `judge_placement` + `rules_pack_*`; тест conflict |
+| 3. Агрегация мест | DONE (api) | `resolve_heat_placements` — sum of ranks, без `round(mean)`; contested → `place=None`; API `place` в aggregate |
+| 4. Cable best_of | DONE (api) | `best_attempt_no`; `merge_by_heat` при re-aggregate; `IWWF_CABLE_TI_2025` без DRAFT; `IWWF_CABLE_TI_2026_DRAFT` |
+| 5. Official gates | DONE (api) | `competition_start_type` test/official; ГС только appointment; publish result/photo/protocol; unknown pack deny |
+| 6. Дисциплины №808 С | DONE (api) | `wakeskim_boat_short` / `wakesurf_boat_long` + коды 0640131811Я / 0640141811Я; Appendix C bracket |
+| 7. Переходы N=8/13 | DONE (api) | `POST …/sport-rounds/form-next-from-places`; E2E `test_form_next_round_n8_e2e_from_scores`; убран `or True` |
+| 8. schedule-hint | DONE (api) | Только поля `Event`; пустые даты → «Даты не заданы» |
+| — | PARTIAL | Full DB migration FK rebuild test (расширение #8) — pending отдельным коммитом |
+| 03.1 целостность круга | DONE | `assert_sport_round_belongs`; SQLite FK heats |
+| 03.1 bracket-plan | DONE | `GET …/bracket-plan`; тесты N=8/13 |
 
 ### UX (03.1)
 

@@ -120,3 +120,27 @@ def assign_judge(
     )
     assert assigned.status_code == 201, assigned.text
     return assigned.json()
+
+
+def appoint_chief_judge(db_session: Session, *, event_id: int, user_email: str) -> None:
+    from sqlalchemy import select
+
+    from app.models.event import Event
+    from app.models.official import Official
+    from app.models.user import User
+
+    user = db_session.scalar(select(User).where(User.email == user_email))
+    assert user is not None, f"user {user_email} not found"
+    event = db_session.get(Event, event_id)
+    assert event is not None
+    event.competition_start_type = "official"
+    db_session.add(
+        Official(
+            event_id=event_id,
+            full_name="Главный судья",
+            position="chief_judge",
+            user_id=user.id,
+            sort_order=1,
+        )
+    )
+    db_session.commit()
