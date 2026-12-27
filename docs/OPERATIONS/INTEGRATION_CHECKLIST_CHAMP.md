@@ -9,7 +9,7 @@
 Из `services/api`:
 
 ```powershell
-C:\tmp\mw_event_api_venv\Scripts\python.exe -m pytest -q tests/test_integration_checklist_champ_route.py
+C:\tmp\mw_event_api_venv\Scripts\python.exe -m pytest -q tests/test_integration_checklist_champ_route.py tests/test_integration_scripts_safety.py
 ```
 
 Сценарий `test_site_126_reimport_heats_offline_aggregate_protocol_matches_scoreboard`:
@@ -21,6 +21,13 @@ C:\tmp\mw_event_api_venv\Scripts\python.exe -m pytest -q tests/test_integration_
 5. Смена судьи не показывает чужие листы.
 6. Агрегация H1 и H2 раздельно; учебный протокол совпадает с табло по результатам, DNS/DNF видны на табло.
 
+Негативные проверки `test_integration_scripts_safety.py`:
+
+- внешние API-хосты отклоняются;
+- HTTP-редиректы не следуются;
+- несинтетическая / production-like БД отклоняется;
+- `migrate_copy.py` не перезаписывает `--dst` без `--overwrite` и не наследует секреты из shell/.env.
+
 ## Копия БД и HTTP-маршрут
 
 Скрипты лежат в репозитории, без абсолютных путей и секретов:
@@ -28,9 +35,20 @@ C:\tmp\mw_event_api_venv\Scripts\python.exe -m pytest -q tests/test_integration_
 - `scripts/integration/migrate_copy.py`
 - `scripts/integration/route_http.py`
 
-`migrate_copy.py` не перезаписывает существующий `--dst`, пока оператор явно не передаст `--overwrite`. Источник — только локальная копия БД, не production.
+### `migrate_copy.py`
 
-`route_http.py` принимает `--api` только для loopback, частных LAN-адресов или хоста из `--allow-host`. Публичный URL скрипт отклоняет. `dev-login` допустим только с loopback при `APP_ENV=development`.
+- Не перезаписывает существующий `--dst`, пока оператор явно не передаст `--overwrite`.
+- Источник и назначение — только синтетический/тестовый стенд: каталог `.tmp/`, либо путь/имя с `integration` / `stand` / `copy` / `synthetic` / `champ01` / `champ02`, либо файл-маркер `INTEGRATION_SYNTHETIC` рядом с БД. Одного системного `/tmp` недостаточно.
+- Отказывает для `data/mywave_event.db` и путей под `repo/data`, `staging`, `production`.
+- Перед `init_db` сбрасывает чувствительные env и ставит **новый случайный** `SECRET_KEY` (не из `.env`).
+- `DATA_DIR` по умолчанию — `<dst-dir>/data` (не `repo/data`). После копирования пишет маркер `INTEGRATION_SYNTHETIC`.
+
+### `route_http.py`
+
+- `--api` только loopback, частные LAN-адреса или хост из `--allow-host`.
+- HTTP-редиректы **не следуются** (редирект → отказ).
+- `--db` должен быть синтетическим (те же правила пути/маркера, что у migrate).
+- `dev-login` допустим только с loopback при `APP_ENV=development` на самом API.
 
 Пример (пути задаёт оператор, production не указывать):
 
@@ -40,7 +58,7 @@ New-Item -ItemType Directory -Force -Path $CopyDir | Out-Null
 C:\tmp\mw_event_api_venv\Scripts\python.exe scripts/integration/migrate_copy.py --src <local-stand-copy.db> --dst (Join-Path $CopyDir "stand.copy.db")
 ```
 
-Поднять API на копии, затем:
+Поднять API на этой копии с **отдельным** `DATA_DIR` и ephemeral `SECRET_KEY` (не из checkout `.env`), затем:
 
 ```powershell
 C:\tmp\mw_event_api_venv\Scripts\python.exe scripts/integration/route_http.py --api http://127.0.0.1:8012 --db .tmp\integration_stand\stand.copy.db

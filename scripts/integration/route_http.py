@@ -1,4 +1,10 @@
-"""Walk Site import → Event ID → heats/judges/scores → protocol vs scoreboard."""
+"""Walk Site import → Event ID → heats/judges/scores → protocol vs scoreboard.
+
+Safety:
+- Targets exactly one isolated local stand (loopback/private LAN, or --allow-host).
+- Does not follow HTTP redirects (blocks open-redirect / host switching).
+- Requires a synthetic/test SQLite copy (path marker or INTEGRATION_SYNTHETIC file).
+"""
 
 from __future__ import annotations
 
@@ -23,6 +29,18 @@ CRITERIA = {
 }
 CRITERIA_H2 = {**CRITERIA, "execution": 40, "difficulty": 40}
 DEFAULT_ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1"}
+MARKER_NAME = "INTEGRATION_SYNTHETIC"
+MARKER_CONTENTS = "mywave-integration-synthetic"
+STAND_PATH_TOKENS = (
+    "integration",
+    "stand",
+    "copy",
+    "synthetic",
+    "champ01",
+    "champ02",
+)
+REPO_DIR = Path(__file__).resolve().parents[2]
+REPO_DATA_PATH = (REPO_DIR / "data").resolve()
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,7 +68,7 @@ def is_local_api_host(host: str) -> bool:
     return bool(ip.is_loopback or ip.is_private or ip.is_link_local)
 
 
-def require_local_api(api: str, extra_hosts: list[str]) -> str:
+def require_local_api(api: str, extra_hosts: list[str] | None = None) -> str:
     parsed = urlparse(api)
     if parsed.scheme not in {"http", "https"}:
         raise SystemExit(f"refusing API URL with scheme {parsed.scheme!r}: {api}")
@@ -59,7 +77,9 @@ def require_local_api(api: str, extra_hosts: list[str]) -> str:
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         raise SystemExit(f"refusing API URL without host: {api}")
-    allowed_extra = {item.strip().lower().rstrip(".") for item in extra_hosts if item.strip()}
+    allowed_extra = {
+        item.strip().lower().rstrip(".") for item in (extra_hosts or []) if item.strip()
+    }
     if host not in allowed_extra and not is_local_api_host(host):
         raise SystemExit(
             "refusing non-local API URL; use loopback/private LAN or --allow-host: "
@@ -68,10 +88,98 @@ def require_local_api(api: str, extra_hosts: list[str]) -> str:
     return api.rstrip("/")
 
 
+def has_synthetic_marker(db_path: Path) -> bool:
+    marker = db_path.parent / MARKER_NAME
+    if not marker.is_file():
+        return False
+    try:
+        text = marker.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return MARKER_CONTENTS in text
+
+
+def _segment_looks_synthetic(part: str) -> bool:
+    if part in STAND_PATH_TOKENS or part in {".tmp", "integration_stand"}:
+        return True
+    for token in ("champ01", "champ02", "integration", "synthetic"):
+        if part.startswith(f"{token}_") or part.startswith(f"{token}-"):
+            return True
+    if part.endswith(("_stand", "-stand")) or part.startswith(("stand_", "stand-")):
+        return True
+    return False
+
+
+def _filename_looks_synthetic(name: str) -> bool:
+    stem = Path(name).stem.lower()
+    dotted = f".{stem}."
+    for token in STAND_PATH_TOKENS:
+        if stem == token or stem.startswith(f"{token}.") or stem.endswith(f".{token}"):
+            return True
+        if f".{token}." in dotted:
+            return True
+    return False
+
+
+def path_looks_synthetic(path: Path) -> bool:
+    """True for intentional stand paths; false for bare /tmp or random folders."""
+    resolved = Path(path).expanduser().resolve()
+    parts = [part.lower() for part in resolved.parts]
+    if any(_segment_looks_synthetic(part) for part in parts):
+        return True
+    return _filename_looks_synthetic(resolved.name)
+
+
+def is_forbidden_production_db(path: Path) -> bool:
+    resolved = path.resolve()
+    try:
+        resolved.relative_to(REPO_DATA_PATH)
+        return True
+    except ValueError:
+        pass
+    lowered = str(resolved).lower().replace("\\", "/")
+    forbidden_tokens = ("/staging/", "\\staging\\", "/production/", "\\production\\", "/prod/")
+    return any(token in lowered for token in forbidden_tokens)
+
+
+def require_synthetic_db(db_path: Path) -> Path:
+    resolved = db_path.expanduser().resolve()
+    if is_forbidden_production_db(resolved):
+        raise SystemExit(f"refusing production/repo data DB: {resolved}")
+    if has_synthetic_marker(resolved) or path_looks_synthetic(resolved):
+        return resolved
+    raise SystemExit(
+        "refusing DB that is not verifiably synthetic/test. "
+        f"Use a path under .tmp/ or *integration*/*stand*/*copy*/*champ*, or place "
+        f"{MARKER_NAME} next to the DB: {resolved}"
+    )
+
+
+class RejectRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects — keeps the client on one isolated stand origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"refusing HTTP redirect to {newurl}",
+            headers,
+            fp,
+        )
+
+
+def build_opener(ca: str = "") -> urllib.request.OpenerDirector:
+    handlers: list[urllib.request.BaseHandler] = [RejectRedirectHandler()]
+    if ca:
+        ctx = ssl.create_default_context(cafile=ca)
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    return urllib.request.build_opener(*handlers)
+
+
 class Client:
-    def __init__(self, api: str, ca: str) -> None:
+    def __init__(self, api: str, ca: str = "", *, opener: urllib.request.OpenerDirector | None = None) -> None:
         self.api = api.rstrip("/")
-        self.ctx = ssl.create_default_context(cafile=ca) if ca else None
+        self.opener = opener or build_opener(ca)
 
     def req(self, method: str, path: str, *, token: str | None = None, body: dict | None = None, extra_headers: dict | None = None):
         data = None if body is None else json.dumps(body).encode("utf-8")
@@ -82,11 +190,14 @@ class Client:
             headers.update(extra_headers)
         request = urllib.request.Request(self.api + path, data=data, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=30, context=self.ctx) as resp:
+            with self.opener.open(request, timeout=30) as resp:
                 raw = resp.read().decode("utf-8")
                 return resp.status, json.loads(raw) if raw else {}
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
+            detail = exc.read().decode("utf-8", errors="replace") if exc.fp is not None else ""
+            # Redirect refusals are hard failures — do not treat as API payload.
+            if 300 <= exc.code < 400 and "refusing HTTP redirect" in str(exc.reason):
+                raise SystemExit(f"refusing HTTP redirect from {self.api}{path}: {exc.reason}") from exc
             try:
                 payload = json.loads(detail) if detail else {}
             except json.JSONDecodeError:
@@ -155,11 +266,19 @@ def accept_athlete(client: Client, db_path: Path, org: str, event_id: int, email
 
 def main() -> int:
     args = parse_args()
-    db_path = Path(args.db).expanduser().resolve()
+    try:
+        db_path = require_synthetic_db(Path(args.db))
+    except SystemExit as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     if not db_path.is_file():
         print(f"db copy missing: {db_path}", file=sys.stderr)
         return 1
-    api = require_local_api(args.api, args.allow_host)
+    try:
+        api = require_local_api(args.api, args.allow_host)
+    except SystemExit as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     client = Client(api, args.ca)
     stamp = str(int(time.time()))
 
