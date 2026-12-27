@@ -215,48 +215,45 @@ WSWS (5 критериев + «Риск», 0–100) **не** выдаём за �
 
 Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / удаление); на `main` и пилот не влияло.
 
-## 11. CHAMP-03.1 / 03.2 — P0 (backend, ветка `cursor/champ-032-api-60fe`)
+## 11. CHAMP-03.2 — P0 (HOLD → закрытие дефектов)
 
 | P0 | Статус | Что сделано |
 |----|--------|-------------|
-| 1. Чек-лист организатора | DONE (api) | `sync_auto_confirm` на GET; evidence с `event_id` / entity SoT; авто-revoke; **без** client auto (web не трогали в 03.2) |
-| 2. Offline / idempotency placement | DONE (api) | `_idempotent_replay_or_conflict` сравнивает `judge_placement` + `rules_pack_*`; тест conflict |
-| 3. Агрегация мест | DONE (api) | `resolve_heat_placements` — sum of ranks, без `round(mean)`; contested → `place=None`; API `place` в aggregate |
-| 4. Cable best_of | DONE (api) | `best_attempt_no`; `merge_by_heat` при re-aggregate; `IWWF_CABLE_TI_2025` без DRAFT; `IWWF_CABLE_TI_2026_DRAFT` |
-| 5. Official gates | DONE (api) | `competition_start_type` test/official; ГС только appointment; publish result/photo/protocol; unknown pack deny |
-| 6. Дисциплины №808 С | DONE (api) | `wakeskim_boat_short` / `wakesurf_boat_long` + коды 0640131811Я / 0640141811Я; Appendix C bracket |
-| 7. Переходы N=8/13 | DONE (api) | `POST …/sport-rounds/form-next-from-places`; E2E `test_form_next_round_n8_e2e_from_scores`; убран `or True` |
-| 8. schedule-hint | DONE (api) | Только поля `Event`; пустые даты → «Даты не заданы» |
-| — | PARTIAL | Full DB migration FK rebuild test (расширение #8) — pending отдельным коммитом |
-| 03.1 целостность круга | DONE | `assert_sport_round_belongs`; SQLite FK heats |
-| 03.1 bracket-plan | DONE | `GET …/bracket-plan`; тесты N=8/13 |
+| 1. Чек-лист | DONE | Сервер `sync_auto_confirm` на GET (SoT evidence + revoke); клиентский auto-confirm **удалён** |
+| 2. Offline placement | DONE | Working/queue хранят `judge_placement`; flush шлёт место; idempotency сравнивает placement + pack version; тесты conflict |
+| 3. Агрегация мест | DONE | `resolve_heat_placements` без `round(mean)`; contested → ГС; тест через aggregate API |
+| 4. Cable | DONE | `best_attempt_no`; одно выступление только с исключением; no-ties на publish; re-aggregate merge; `IWWF_CABLE_TI_2025` без DRAFT + `…_2026_DRAFT` |
+| 5. Official | DONE | `competition_start_type` TEST/OFFICIAL; ГС = appointment на событии; все publish-пути; default deny |
+| 6. Переходы кругов | DONE | `POST …/form-next-from-places`; E2E N=8; убран `or True`; Playwright UX с реальными кнопками |
+| 7. Дисциплины | DONE | `wakeskim_boat_short` (0640131811Я) / `wakesurf_boat_long` (0640141811Я), Appendix C; не B/EIC |
+| 8. Migration FK | DONE | `test_champ032_heats_fk_migration.py` — полная копия БД, IDs/связи, `PRAGMA foreign_key_check`, повторный прогон |
+| schedule-hint | DONE | Только поля текущего Event; без дат → «Даты не заданы» (без Казани) |
 
-### UX (03.1)
+### UX (03.2)
 
 | Пункт | Статус |
 |-------|--------|
-| DayControl без фиктивных данных / dataConnected | DONE |
-| Скрыть Open Men / DRAFT / HTTP / engine; «Учебная шкала…» | DONE |
-| Естественные подсказки + ⓘ | DONE |
-| Fix onNext/beginIdentitySwitch stale draft | DONE (+ не сохранять пустую форму после Save) |
-| Вкладки Подготовка\|Проведение\|Итоги; два показателя судей | DONE; блокеры протокола с ответственными (RU) |
-| Чек-лист select+секции | DONE; автоподтверждение объективных пунктов с `evidence=auto:…;record=…;checked_at=…` |
+| Судья fullscreen + sticky «Сохранить и далее» | DONE |
+| Рейтинг группы — отдельный экран | DONE |
+| DayControl `onCallNext` / disable | DONE |
+| Вкладки не обрезаются на 360/390 | DONE |
+| Казань-расписание чужого события | DONE (API+UI) |
+| Скрыть «Подать заявку» у организатора | DONE |
+| Русификация рабочих экранов | DONE (техблок под «Технические сведения») |
+| Подсказки «проблема/действие» | DONE |
+| Скриншоты viewport 360×800 / 390×844 | DONE → `docs/STATUS/champ-03/champ032-*.png` |
 
-### Доказательства (live)
+### Доказательства
 
-- Live screenshots (работающее приложение, не статичный HTML):
-  - `/opt/cursor/artifacts/champ031-live-judge-360.png`
-  - `/opt/cursor/artifacts/champ031-live-judge-390.png`
-  - `/opt/cursor/artifacts/champ031-live-org-360.png`
-  - `/opt/cursor/artifacts/champ031-live-org-390.png`
-  - копии: `docs/STATUS/champ-03/champ031-live-*.png`
-- Playwright: `e2e/tests/champ031-transitions.spec.ts` (bracket-plan, очередь судьи без stale draft, порядок вкладок) — green на локальном стенде.
-- PR остаётся **DRAFT**; #24/#25/main/пилот не трогали.
+- API: **178** pytest green (локально на merge).
+- Screenshots: `/opt/cursor/artifacts/champ032-*.png`, `docs/STATUS/champ-03/champ032-*.png`
+- Playwright: `e2e/tests/champ032-ux.spec.ts`, `champ032-screenshots.spec.ts`
+- PR **DRAFT**; #24/#25/main/пилот не трогали.
 
-### Вопросы главному судье (не утверждаем как правила)
+### Вопросы главному судье
 
-1. LCQ при N=8 и N=13 — включать по умолчанию или каждый раз явное решение в UI?
-2. Предполагаемые опечатки первоисточника №808 / IWWF Appendix B — **не** исправляем как утверждённые; нужен вердикт ГС по каждой строке матрицы.
-3. Cable TI: представление критериев и веса — согласовать (расчёт в приложении помечен как не официальный).
-4. Boat Freeride / EIC №808 из 10 — подтвердить шкалу для соревнования №808 отдельно от IWWF Boat EIC.
-5. Короткая/длинная доска: подтвердить коды дисциплин `wakeboard_boat_short` / `wakesurf_boat_long` для посева и протокола.
+1. LCQ при N=8/13 — по умолчанию или явное решение каждый раз?
+2. Опечатки первоисточника №808 / Appendix — не правим как утверждённые без вердикта ГС.
+3. Cable: веса/представление критериев (расчёт не официальный).
+4. EIC №808 шкала 1–10 vs IWWF Boat EIC.
+5. Подтвердить коды `wakeskim_boat_short` / `wakesurf_boat_long` (0640131811Я / 0640141811Я).
