@@ -255,6 +255,13 @@ export default function JudgeWorkplacePage() {
     if (!userId || !formIdentity || !engine || switching) return;
     const identityKey = scoreIdentityKey(formIdentity);
     if (loadedIdentityRef.current !== identityKey) return;
+    const filled =
+      Object.values(criteria).some((v) => String(v).trim() !== "") || judgePlacement.trim() !== "";
+    if (!filled) {
+      // Пустая форма после Save/Next не должна оставлять устаревший черновик.
+      clearWorkingSheet(userId, eventId, formIdentity);
+      return;
+    }
     saveWorkingSheet(userId, eventId, {
       participant_id: formIdentity.participant_id,
       heat_id: formIdentity.heat_id,
@@ -264,7 +271,17 @@ export default function JudgeWorkplacePage() {
       idempotency_key:
         loadWorkingSheet(userId, eventId, formIdentity)?.idempotency_key ?? crypto.randomUUID(),
     });
-  }, [criteria, engine, eventId, formIdentity, formKey, mySheet?.version, switching, userId]);
+  }, [
+    criteria,
+    engine,
+    eventId,
+    formIdentity,
+    formKey,
+    judgePlacement,
+    mySheet?.version,
+    switching,
+    userId,
+  ]);
 
   const completeness = useMemo(() => {
     if (!canModerate) return [];
@@ -284,10 +301,19 @@ export default function JudgeWorkplacePage() {
     });
   }, [attemptNo, canModerate, heatId, participants, scores, startList]);
 
+  function hasUnsavedCriteria(): boolean {
+    return Object.values(criteria).some((v) => String(v).trim() !== "") || judgePlacement.trim() !== "";
+  }
+
   function persistCurrentWorkingSheet() {
     if (!userId || !formIdentity || !engine) return;
     const identityKey = scoreIdentityKey(formIdentity);
     if (loadedIdentityRef.current !== identityKey) return;
+    // Не пересоздаём черновик после очистки формы (Save → Next / advanceAfterSave).
+    if (!hasUnsavedCriteria()) {
+      clearWorkingSheet(userId, eventId, formIdentity);
+      return;
+    }
     saveWorkingSheet(userId, eventId, {
       participant_id: formIdentity.participant_id,
       heat_id: formIdentity.heat_id,
@@ -408,6 +434,11 @@ export default function JudgeWorkplacePage() {
       await submitJudgeScore(token, eventId, payload);
       setScores(await listJudgeScores(token, eventId));
       clearWorkingSheet(userId, eventId, identity);
+      // Сразу очищаем форму, чтобы onNextAthlete/beginIdentitySwitch
+      // не перезаписал пустой/устаревший черновик поверх успешного save.
+      loadedIdentityRef.current = null;
+      setCriteria({});
+      setJudgePlacement("");
       setMessage(
         mySheet || payload.judge_placement != null
           ? `Оценка сохранена на сервере${payload.judge_placement != null ? ` · место ${payload.judge_placement}` : ""}.`

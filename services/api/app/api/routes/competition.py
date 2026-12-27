@@ -29,6 +29,7 @@ from app.schemas.competition import (
     HeatListResponse,
     HeatOut,
     HeatStatusUpdate,
+    BracketPlanOut,
     SportRoundCreate,
     SportRoundListResponse,
     SportRoundOut,
@@ -104,6 +105,7 @@ from app.services.heat_service import (
 )
 from app.services.sport_round_service import (
     create_sport_round,
+    get_bracket_plan,
     get_sport_round,
     list_sport_rounds,
 )
@@ -543,6 +545,23 @@ def post_sport_round(
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     return SportRoundOut.model_validate(row)
+
+
+@router.get("/{event_id}/bracket-plan", response_model=BracketPlanOut)
+def bracket_plan(
+    event_id: int,
+    db: DbSession,
+    user: OptionalUser,
+    pack_id: str = Query(..., min_length=1, max_length=64),
+    participant_count: int = Query(..., ge=1, le=500),
+) -> BracketPlanOut:
+    """План кругов для N. Unsupported N → supported=false + «Не поддерживается»."""
+    try:
+        get_event(db, event_id=event_id, actor=user)
+        plan = get_bracket_plan(pack_id=pack_id, participant_count=participant_count)
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    return BracketPlanOut.model_validate(plan)
 
 
 @router.get("/{event_id}/heats", response_model=HeatListResponse)

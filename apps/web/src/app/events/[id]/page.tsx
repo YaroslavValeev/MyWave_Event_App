@@ -1102,10 +1102,37 @@ export default function EventDetailPage() {
 
   const protocolBlockers = useMemo(() => {
     if (!protocolReadiness?.blockers?.length) return undefined;
-    return protocolReadiness.blockers.map((raw, index) => ({
-      code: raw.replace(/\s+/g, "_").slice(0, 48) || `blocker-${index}`,
-      label: raw,
-    }));
+    const LABELS: Record<string, { label: string; owner: string }> = {
+      training_or_draft_event: {
+        label: "Учебное или черновое событие — официальное утверждение запрещено",
+        owner: "организатор",
+      },
+      rules_profile_missing: {
+        label: "Не задан профиль правил события",
+        owner: "организатор",
+      },
+      draft_rules_pack: {
+        label: "Пакет правил DRAFT / не подтверждён на сервере",
+        owner: "главный судья",
+      },
+      no_published_results_or_protocol_captures: {
+        label: "Нет опубликованных результатов или вложений протокола",
+        owner: "организатор / секретарь",
+      },
+      chief_judge_required: {
+        label: "Нужно назначение главного судьи (роль chief_judge)",
+        owner: "главный судья",
+      },
+    };
+    return protocolReadiness.blockers.map((raw, index) => {
+      const key = raw.replace(/\s+/g, "_");
+      const mapped = LABELS[key] ?? LABELS[raw];
+      return {
+        code: key.slice(0, 48) || `blocker-${index}`,
+        label: mapped?.label ?? raw,
+        owner: mapped?.owner,
+      };
+    });
   }, [protocolReadiness]);
 
   const scoringAttemptMax = scoringEngine?.max_attempt_no ?? 1;

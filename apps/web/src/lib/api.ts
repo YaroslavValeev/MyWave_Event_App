@@ -1160,7 +1160,12 @@ export function updateOrganizerChecklistItem(
   token: string,
   eventId: number | string,
   itemPk: number,
-  body: { status?: string; comment?: string; not_applicable_reason?: string },
+  body: {
+    status?: string;
+    comment?: string;
+    evidence?: string;
+    not_applicable_reason?: string;
+  },
 ) {
   return apiFetch<OrganizerChecklistItemOut>(
     `/api/v1/events/${eventId}/organizer-checklist/${itemPk}`,

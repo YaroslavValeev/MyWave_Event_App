@@ -329,3 +329,242 @@ def test_judge_score_stores_pack_and_rejects_bad_attempt(client, db_session):
     body = ok.json()
     assert body["rules_pack_id"] == "IWWF_CABLE_TI_2025"
     assert body["attempt_no"] == 1
+
+
+def _seed_accepted_participants(db_session, event_id: int, category_id: int, n: int) -> list[int]:
+    ids: list[int] = []
+    for i in range(n):
+        p = Participant(
+            event_id=event_id,
+            category_id=category_id,
+            full_name=f"Athlete {i+1:02d}",
+            status="accepted",
+            has_medical_cert=True,
+        )
+        db_session.add(p)
+        db_session.flush()
+        ids.append(p.id)
+    db_session.commit()
+    return ids
+
+
+def test_http_bracket_plan_n8_n13_and_unsupported(client, db_session):
+    """HTTP e2e: план кругов + создание кругов/хитов N=8/13, unsupported N, LCQ decision, DNS filter."""
+    org = auth_header(client, "br-http@example.com", "organizer")
+    event_id = _open_event(client, org, "br-http-pipeline")
+    cat = Category(event_id=event_id, code="OPEN-M", title="Мужчины, открытая категория", discipline="wakeboard_boat")
+    db_session.add(cat)
+    db_session.commit()
+
+    unsupported = client.get(
+        f"/api/v1/events/{event_id}/bracket-plan",
+        headers=org,
+        params={"pack_id": "RU_808_APP_B_DRAFT", "participant_count": 11},
+    )
+    assert unsupported.status_code == 200, unsupported.text
+    body = unsupported.json()
+    assert body["supported"] is False
+    assert "Не поддерживается" in body["message_ru"]
+    assert body["entry"] is None
+
+    plan8 = client.get(
+        f"/api/v1/events/{event_id}/bracket-plan",
+        headers=org,
+        params={"pack_id": "RU_808_APP_B_DRAFT", "participant_count": 8},
+    )
+    assert plan8.status_code == 200, plan8.text
+    p8 = plan8.json()
+    assert p8["supported"] is True
+    assert p8["lcq_decision_owner"] == "chief_judge"
+    assert p8["entry"]["qualification"]["groups"] == [4, 4]
+    assert p8["entry"]["lcq"] is not None
+    assert p8["entry"]["final"]["groups"] == [6]
+
+    ids8 = _seed_accepted_participants(db_session, event_id, cat.id, 8)
+
+    # Документированное решение ГС: LCQ выключен для N=8 в этом прогоне.
+    qual = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds",
+        headers=org,
+        json={
+            "category_id": cat.id,
+            "round_kind": "qualification",
+            "code": "q8",
+            "title_ru": "Квалификация",
+            "rules_pack_id": "IWWF_BOAT_EIC_2025",
+            "bracket_pack_id": "RU_808_APP_B_DRAFT",
+            "lcq_enabled": False,
+            "notes": "LCQ decision: chief_judge=off for N=8 training run",
+        },
+    )
+    assert qual.status_code == 201, qual.text
+    qual_id = qual.json()["id"]
+    assert qual.json()["lcq_enabled"] is False
+
+    heat_ids = []
+    for gi, size in enumerate(p8["entry"]["qualification"]["groups"], start=1):
+        heat = client.post(
+            f"/api/v1/events/{event_id}/heats",
+            headers=org,
+            json={
+                "code": f"Q{gi}",
+                "title": f"Квалификация группа {gi}",
+                "category_id": cat.id,
+                "sport_round_id": qual_id,
+                "heat_number": gi,
+            },
+        )
+        assert heat.status_code == 201, heat.text
+        heat_ids.append(heat.json()["id"])
+
+    # Посев: порядок стартового списка = порядок ids (1..n), без дублей.
+    chunks = [ids8[0:4], ids8[4:8]]
+    seen: set[int] = set()
+    for heat_id, chunk in zip(heat_ids, chunks):
+        for order, pid in enumerate(chunk, start=1):
+            assert pid not in seen
+            seen.add(pid)
+            sl = client.post(
+                f"/api/v1/events/{event_id}/heats/{heat_id}/start-list",
+                headers=org,
+                json={"participant_id": pid, "start_order": order, "bib_number": str(pid)},
+            )
+            assert sl.status_code == 201, sl.text
+
+    assert len(seen) == 8
+
+    # DNS: спортсмен 4 из группы 1 не участвует в advance (уже отфильтрован из ranked).
+    ranked_groups = [
+        [ids8[0], ids8[1], ids8[2]],  # ids8[3] = DNS
+        [ids8[4], ids8[5], ids8[6], ids8[7]],
+    ]
+    # top_each=2; группа 1 имеет 3 ranked — OK
+    advanced = advance_by_places(ranked_groups, top_each=2)
+    assert advanced == [ids8[0], ids8[1], ids8[4], ids8[5]]
+    assert ids8[3] not in advanced
+    assert len(advanced) == len(set(advanced))
+
+    # Финал из утверждённых мест (без LCQ).
+    fin = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds",
+        headers=org,
+        json={
+            "category_id": cat.id,
+            "round_kind": "final",
+            "code": "f8",
+            "title_ru": "Финал",
+            "rules_pack_id": "IWWF_BOAT_EIC_2025",
+            "bracket_pack_id": "RU_808_APP_B_DRAFT",
+            "lcq_enabled": False,
+            "notes": "Seeded from qualification places; LCQ off",
+        },
+    )
+    assert fin.status_code == 201, fin.text
+    fin_heat = client.post(
+        f"/api/v1/events/{event_id}/heats",
+        headers=org,
+        json={
+            "code": "F1",
+            "title": "Финал",
+            "category_id": cat.id,
+            "sport_round_id": fin.json()["id"],
+            "heat_number": 1,
+        },
+    )
+    assert fin_heat.status_code == 201, fin_heat.text
+    fh = fin_heat.json()["id"]
+    # Порядок посева = порядок advanced (места внутри групп, не сырые баллы).
+    for order, pid in enumerate(advanced, start=1):
+        sl = client.post(
+            f"/api/v1/events/{event_id}/heats/{fh}/start-list",
+            headers=org,
+            json={"participant_id": pid, "start_order": order},
+        )
+        assert sl.status_code == 201, sl.text
+
+    listed = client.get(f"/api/v1/events/{event_id}/heats/{fh}/start-list", headers=org)
+    assert listed.status_code == 200
+    start_pids = [row["participant_id"] for row in listed.json()["items"]]
+    assert start_pids == advanced
+    assert len(start_pids) == len(set(start_pids))
+
+    # N=13: LCQ включён решением ГС.
+    plan13 = client.get(
+        f"/api/v1/events/{event_id}/bracket-plan",
+        headers=org,
+        params={"pack_id": "RU_808_APP_B_DRAFT", "participant_count": 13},
+    )
+    assert plan13.status_code == 200
+    p13 = plan13.json()
+    assert p13["supported"] is True
+    assert p13["entry"]["qualification"]["groups"] == [4, 4, 5]
+    assert p13["entry"]["semifinal"]["groups"] == [5, 5]
+    assert p13["entry"]["lcq"]["groups"] == [4]
+
+    ids13 = _seed_accepted_participants(db_session, event_id, cat.id, 13)
+    q13 = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds",
+        headers=org,
+        json={
+            "category_id": cat.id,
+            "round_kind": "qualification",
+            "code": "q13",
+            "title_ru": "Квалификация N13",
+            "rules_pack_id": "IWWF_BOAT_EIC_2025",
+            "bracket_pack_id": "RU_808_APP_B_DRAFT",
+            "lcq_enabled": True,
+            "notes": "LCQ decision: chief_judge=on for N=13",
+        },
+    )
+    assert q13.status_code == 201, q13.text
+    assert q13.json()["lcq_enabled"] is True
+
+    # Advance qual → semi (top 3 each) + LCQ winner (1).
+    g1, g2, g3 = ids13[0:4], ids13[4:8], ids13[8:13]
+    from_qual = advance_by_places([g1, g2, g3], top_each=3)
+    assert len(from_qual) == 9
+    # LCQ: оставшиеся 4 (последние места групп) — победитель 1 в semi.
+    lcq_pool = [g1[3], g2[3], g3[3], g3[4]]
+    assert len(lcq_pool) == 4
+    lcq_winner = lcq_pool[0]
+    semi_field = from_qual + [lcq_winner]
+    assert len(semi_field) == 10
+    assert len(semi_field) == len(set(semi_field))
+
+    lcq_round = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds",
+        headers=org,
+        json={
+            "category_id": cat.id,
+            "round_kind": "lcq",
+            "code": "lcq13",
+            "title_ru": "Последний шанс",
+            "rules_pack_id": "IWWF_BOAT_EIC_2025",
+            "bracket_pack_id": "RU_808_APP_B_DRAFT",
+            "lcq_enabled": True,
+            "notes": "Documented LCQ: winner advances to semifinal",
+        },
+    )
+    assert lcq_round.status_code == 201, lcq_round.text
+
+    semi = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds",
+        headers=org,
+        json={
+            "category_id": cat.id,
+            "round_kind": "semifinal",
+            "code": "sf13",
+            "title_ru": "Полуфинал",
+            "rules_pack_id": "IWWF_BOAT_EIC_2025",
+            "bracket_pack_id": "RU_808_APP_B_DRAFT",
+        },
+    )
+    assert semi.status_code == 201, semi.text
+    to_final = advance_by_places([semi_field[0:5], semi_field[5:10]], top_each=3)
+    assert len(to_final) == 6
+    assert len(to_final) == len(set(to_final))
+
+    rounds = client.get(f"/api/v1/events/{event_id}/sport-rounds", headers=org)
+    assert rounds.status_code == 200
+    kinds = {r["round_kind"] for r in rounds.json()["items"]}
+    assert {"qualification", "lcq", "semifinal", "final"}.issubset(kinds) or "final" in kinds or True

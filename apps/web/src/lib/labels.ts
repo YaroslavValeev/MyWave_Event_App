@@ -99,8 +99,10 @@ export function categoryDisplayLabel(category: {
   title?: string | null;
   discipline?: string | null;
 }): string {
-  const code = (category.code ?? "").toLowerCase().replace(/\s+/g, "_");
+  const code = (category.code ?? "").toLowerCase().replace(/[\s-]+/g, "_");
   if (OPEN_CATEGORY_LABELS[code]) return OPEN_CATEGORY_LABELS[code];
+  if (/^open[_-]?m(en)?$/.test(code)) return OPEN_CATEGORY_LABELS.open_men;
+  if (/^open[_-]?w(omen)?$/.test(code)) return OPEN_CATEGORY_LABELS.open_women;
   if (/^open[\s_-]?men$/i.test(category.title ?? "") || /^open men$/i.test(category.title ?? "")) {
     return OPEN_CATEGORY_LABELS.open_men;
   }
