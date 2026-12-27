@@ -106,7 +106,7 @@ export function DayControlPanel({
             <p className={styles.hint}>{disabledHint ?? "Данные не подключены"}</p>
           )}
         </article>
-        <article className={styles.card}>
+        <article className={`${styles.card} ${styles.secondaryCards}`}>
           <h3>Не допущены</h3>
           <p>{notEligibleCount} спортсмен(ов)</p>
           {medicalTotal > 0 ? (
@@ -136,7 +136,7 @@ export function DayControlPanel({
             </button>
           ) : null}
         </article>
-        <article className={styles.card}>
+        <article className={`${styles.card} ${styles.secondaryCards}`}>
           <h3>Ожидают оценок</h3>
           <p>
             {awaitingScoresCount != null
@@ -149,7 +149,7 @@ export function DayControlPanel({
             <p className={styles.hint}>Норма: {judgesNeeded} судей на попытку.</p>
           ) : null}
         </article>
-        <article className={styles.card}>
+        <article className={`${styles.card} ${styles.secondaryCards}`}>
           <h3>Не назначены судьи</h3>
           <p>
             {unassignedJudgesCount != null
@@ -172,7 +172,7 @@ export function DayControlPanel({
             </button>
           ) : null}
         </article>
-        <article className={styles.card}>
+        <article className={`${styles.card} ${styles.secondaryCards}`}>
           <h3>Готовность протокола</h3>
           {protocolBlockers && protocolBlockers.length > 0 ? (
             <ul className={styles.blockerList}>
