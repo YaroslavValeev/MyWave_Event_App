@@ -199,7 +199,8 @@ def test_judge_cannot_approve_protocol(client):
         headers=org,
         json={"note": "org"},
     )
-    assert attempted.status_code in {201, 400}
+    # CHAMP-03.1: organizer без роли главного судьи не утверждает протокол
+    assert attempted.status_code in {403, 400}
 
 
 def test_idempotent_replay_does_not_duplicate_sheet(client):

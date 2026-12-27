@@ -174,6 +174,39 @@ def transition_result(
             400,
         )
 
+    if status == "published":
+        from app.domain.rules_catalog import RULES_PACKS, pack_is_draft
+        from app.models.event import EventStatus
+        from app.services.rules_profile_service import get_rules_profile
+        from app.services.sport_round_service import list_sport_rounds
+        import json as _json
+
+        event = get_event(db, event_id=event_id, actor=actor)
+        if event.status == EventStatus.draft.value:
+            raise EventServiceError(
+                "official_approve_blocked",
+                "Учебный/черновой старт: официальная публикация результатов запрещена",
+                403,
+            )
+        profile = get_rules_profile(db, event_id=event_id, actor=actor)
+        draft_hits: list[str] = []
+        if profile is not None:
+            packs = _json.loads(profile.rules_packs_json or "{}")
+            for pid in packs.values():
+                meta = RULES_PACKS.get(str(pid)) or {}
+                if pack_is_draft(meta) or str(pid).endswith("_DRAFT"):
+                    draft_hits.append(str(pid))
+        for sr in list_sport_rounds(db, event_id=event_id, actor=actor):
+            meta = RULES_PACKS.get(sr.rules_pack_id) or {}
+            if pack_is_draft(meta) or sr.rules_pack_id.endswith("_DRAFT"):
+                draft_hits.append(sr.rules_pack_id)
+        if draft_hits:
+            raise EventServiceError(
+                "official_approve_blocked",
+                "Пакет правил DRAFT: официальная публикация запрещена до утверждения ГС",
+                403,
+            )
+
     prev = row.status
     row.status = status
     if status == "verified":

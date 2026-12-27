@@ -45,6 +45,11 @@ class JudgeScore(Base):
     judge_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     attempt_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     engine: Mapped[str] = mapped_column(String(64), nullable=False)
+    # CHAMP-03.1: pack used for this sheet (discipline/category/round aware).
+    rules_pack_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rules_pack_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Judge placement within heat/group (IWWF Wakesurf Rule 13 — overrides score).
+    judge_placement: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # JSON object of criterion -> float
     criteria_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     total: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)

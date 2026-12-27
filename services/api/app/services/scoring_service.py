@@ -12,13 +12,18 @@ from app.domain.roles import EVENT_WRITE_ROLES, Role
 from app.domain.scoring_engines import (
     ScoringError,
     aggregate_panel,
+    best_of_runs,
     judge_sheet_total,
     normalize_criteria_scores,
 )
 from app.domain.rules_catalog import RULES_PACKS, default_rules_pack_for
+from app.domain.sport_rounds.performance import performance_model_for_pack
+from app.domain.sport_rounds.ranking import RankingError, assert_no_panel_ties, rank_by_placement_then_score
+from app.models.category import Category
 from app.models.heat import Heat, StartListEntry
 from app.models.judge_score import JudgeScore
 from app.models.participant import Participant
+from app.models.sport_round import SportRound
 from app.models.user import User
 from app.schemas.scoring import JudgeScoreSubmit
 from app.services.audit_service import append_audit
@@ -32,7 +37,15 @@ from app.services.judge_assignment_service import (
 from app.services.result_service import upsert_draft_result
 from app.services.rules_profile_service import get_rules_profile
 
-JUDGE_SCORE_ROLES = EVENT_WRITE_ROLES | frozenset({Role.judge})
+JUDGE_SCORE_ROLES = EVENT_WRITE_ROLES | frozenset({Role.judge, Role.chief_judge})
+
+_FULL_PANEL_ENGINES = frozenset(
+    {"IWWF_WAKESURF_EIDV_2026", "IWWF_CABLE_TI", "IWWF_CABLE_2026", "IWWF_BOAT_EIC"}
+)
+
+
+def engine_name_requires_full_panel(engine: str) -> bool:
+    return engine in _FULL_PANEL_ENGINES
 
 
 def _role(user: User) -> Role:
@@ -43,30 +56,109 @@ def can_submit_judge_score(user: User) -> bool:
     return _role(user) in JUDGE_SCORE_ROLES
 
 
-def resolve_pack_for_event(db: Session, *, event_id: int, actor: User) -> tuple[str, dict]:
-    profile = get_rules_profile(db, event_id=event_id, actor=actor)
-    if profile is None:
-        return "MANUAL_PLACE_v1", dict(RULES_PACKS.get("MANUAL_PLACE_v1") or {})
-    packs = json.loads(profile.rules_packs_json or "{}")
-    codes = json.loads(profile.discipline_codes_json or "[]")
-    if not codes:
-        return "MANUAL_PLACE_v1", dict(RULES_PACKS.get("MANUAL_PLACE_v1") or {})
-    # Primary discipline = first selected
-    pack_id = packs.get(codes[0]) or default_rules_pack_for(codes[0])
+def _pack_meta(pack_id: str) -> dict:
     meta = dict(RULES_PACKS.get(pack_id) or {})
     meta["id"] = pack_id
+    return meta
+
+
+def resolve_pack_for_event(
+    db: Session,
+    *,
+    event_id: int,
+    actor: User,
+    category_id: int | None = None,
+    heat_id: int | None = None,
+    sport_round_id: int | None = None,
+) -> tuple[str, dict]:
+    """Resolve rules pack by sport round → category discipline → event profile.
+
+    Multi-discipline events must not silently use the first profile discipline.
+    """
+    profile = get_rules_profile(db, event_id=event_id, actor=actor)
+    packs_map: dict = {}
+    profile_codes: list = []
+    if profile is not None:
+        packs_map = json.loads(profile.rules_packs_json or "{}")
+        profile_codes = json.loads(profile.discipline_codes_json or "[]")
+
+    # 1) Explicit sport round
+    round_id = sport_round_id
+    heat: Heat | None = None
+    if heat_id is not None:
+        heat = db.get(Heat, heat_id)
+        if heat is None or heat.event_id != event_id:
+            raise EventServiceError("invalid_heat", "Heat not found for event", 400)
+        if round_id is None:
+            round_id = heat.sport_round_id
+        if category_id is None:
+            category_id = heat.category_id
+
+    if round_id is not None:
+        sround = db.get(SportRound, round_id)
+        if sround is None or sround.event_id != event_id:
+            raise EventServiceError("sport_round_not_found", "Sport round not found for event", 404)
+        pack_id = sround.rules_pack_id
+        meta = _pack_meta(pack_id)
+        meta["resolved_via"] = "sport_round"
+        meta["sport_round_id"] = sround.id
+        meta["discipline_code"] = sround.discipline_code
+        return str(pack_id), meta
+
+    # 2) Category discipline
+    if category_id is not None:
+        cat = db.get(Category, category_id)
+        if cat is None or cat.event_id != event_id:
+            raise EventServiceError("invalid_category", "Category not found for event", 400)
+        disc = (cat.discipline or "").strip()
+        if disc:
+            pack_id = packs_map.get(disc) or default_rules_pack_for(disc)
+            meta = _pack_meta(str(pack_id))
+            meta["resolved_via"] = "category_discipline"
+            meta["discipline_code"] = disc
+            meta["category_id"] = category_id
+            return str(pack_id), meta
+
+    # 3) Event profile fallback (single or first) — only if unambiguous
+    if not profile_codes:
+        return "MANUAL_PLACE_v1", _pack_meta("MANUAL_PLACE_v1")
+    if len(profile_codes) > 1 and category_id is None and heat_id is None:
+        raise EventServiceError(
+            "discipline_ambiguous",
+            "В событии несколько дисциплин: укажите category_id или heat_id для выбора пакета правил.",
+            400,
+        )
+    code = profile_codes[0]
+    pack_id = packs_map.get(code) or default_rules_pack_for(code)
+    meta = _pack_meta(str(pack_id))
+    meta["resolved_via"] = "event_profile"
+    meta["discipline_code"] = code
     return str(pack_id), meta
 
 
-def resolve_engine_for_event(db: Session, *, event_id: int, actor: User) -> str:
-    _pack_id, meta = resolve_pack_for_event(db, event_id=event_id, actor=actor)
+def resolve_engine_for_event(
+    db: Session,
+    *,
+    event_id: int,
+    actor: User,
+    category_id: int | None = None,
+    heat_id: int | None = None,
+) -> str:
+    _pack_id, meta = resolve_pack_for_event(
+        db,
+        event_id=event_id,
+        actor=actor,
+        category_id=category_id,
+        heat_id=heat_id,
+    )
     return str(meta.get("engine") or "MANUAL_PLACE")
 
 
-def pack_scale(meta: dict) -> tuple[float, float]:
+def pack_scale(meta: dict) -> tuple[float, float, float]:
     min_score = float(meta.get("min_score", 0) or 0)
     max_score = float(meta.get("max_score", 100) or 100)
-    return min_score, max_score
+    score_step = float(meta.get("score_step", 0.1) or 0.1)
+    return min_score, max_score, score_step
 
 
 def _criteria_equal(stored_json: str, incoming: dict[str, float]) -> bool:
@@ -211,13 +303,25 @@ def submit_judge_score(
 
     idem = (data.idempotency_key or "").strip() or None
 
-    _pack_id, pack = resolve_pack_for_event(db, event_id=event_id, actor=actor)
+    category_id = None
+    if data.heat_id is not None:
+        heat_row = db.get(Heat, data.heat_id)
+        category_id = heat_row.category_id if heat_row else None
+
+    pack_id, pack = resolve_pack_for_event(
+        db,
+        event_id=event_id,
+        actor=actor,
+        category_id=category_id,
+        heat_id=data.heat_id,
+    )
     engine = str(pack.get("engine") or "MANUAL_PLACE")
+    pack_version = str(pack.get("version") or "") or None
     requested_engine = (data.engine or "").strip() or None
     if requested_engine and requested_engine != engine:
         raise EventServiceError(
             "engine_mismatch",
-            "Движок оценки задаёт rule-pack события, клиент не может его подменить.",
+            "Движок оценки задаёт rule-pack круга/категории, клиент не может его подменить.",
             400,
         )
     if engine == "MANUAL_PLACE":
@@ -227,19 +331,55 @@ def submit_judge_score(
             400,
         )
 
-    min_score, max_score = pack_scale(pack)
+    perf = performance_model_for_pack(pack_id)
+    # Strict attempt caps for packs that declare runs / best-of / strict_attempts.
+    # Legacy WSWS etc. keep Stage-1 freedom up to schema max (10).
+    if pack.get("best_of_runs") or pack.get("strict_attempts") or pack.get("runs"):
+        max_attempt = int(
+            pack.get("runs")
+            or perf.get("scored_units_per_round")
+            or perf.get("runs_per_round")
+            or 1
+        )
+        if data.attempt_no < 1 or data.attempt_no > max_attempt:
+            raise EventServiceError(
+                "attempt_out_of_range",
+                f"Для пакета {pack_id} допустимы выступления 1…{max_attempt}, получено {data.attempt_no}",
+                400,
+            )
+    elif data.attempt_no < 1 or data.attempt_no > 10:
+        raise EventServiceError(
+            "attempt_out_of_range",
+            f"attempt_no must be 1…10, got {data.attempt_no}",
+            400,
+        )
+
+    placement_required = bool(pack.get("placement_overrides_score"))
+    judge_placement = data.judge_placement
+    if placement_required and judge_placement is None:
+        raise EventServiceError(
+            "placement_required",
+            "Для этого листа нужно место судьи в группе (placement overrides score).",
+            400,
+        )
+    if judge_placement is not None and judge_placement < 1:
+        raise EventServiceError("invalid_placement", "judge_placement must be >= 1", 400)
+
+    min_score, max_score, score_step = pack_scale(pack)
     try:
         criteria_norm = normalize_criteria_scores(
             engine,
             data.criteria,
             min_score=min_score,
             max_score=max_score,
+            score_step=score_step,
         )
         total = judge_sheet_total(
             engine,
             criteria_norm,
             min_score=min_score,
             max_score=max_score,
+            score_step=score_step,
         )
     except ScoringError as exc:
         raise EventServiceError(exc.code, exc.message, 400) from exc
@@ -289,6 +429,9 @@ def submit_judge_score(
         values = {
             "engine": engine,
             "heat_id": data.heat_id,
+            "rules_pack_id": pack_id,
+            "rules_pack_version": pack_version,
+            "judge_placement": judge_placement,
             "criteria_json": json.dumps(criteria_norm, ensure_ascii=False),
             "total": total,
             "notes": data.notes,
@@ -353,6 +496,9 @@ def submit_judge_score(
             judge_user_id=actor.id,
             attempt_no=data.attempt_no,
             engine=engine,
+            rules_pack_id=pack_id,
+            rules_pack_version=pack_version,
+            judge_placement=judge_placement,
             criteria_json=json.dumps(criteria_norm, ensure_ascii=False),
             total=total,
             notes=data.notes,
@@ -409,6 +555,9 @@ def submit_judge_score(
         payload={
             "participant_id": data.participant_id,
             "engine": engine,
+            "rules_pack_id": pack_id,
+            "rules_pack_version": pack_version,
+            "judge_placement": judge_placement,
             "total": total,
             "attempt_no": data.attempt_no,
             "version": row.version,
@@ -433,8 +582,8 @@ def aggregate_to_result(
     place: int | None = None,
     audit_enabled: bool = True,
 ) -> dict:
-    if not can_write_events(actor):
-        raise EventServiceError("forbidden", "Only organizer+ can aggregate panel scores", 403)
+    if not can_write_events(actor) and _role(actor) != Role.chief_judge:
+        raise EventServiceError("forbidden", "Only organizer+/chief_judge can aggregate panel scores", 403)
 
     get_event(db, event_id=event_id, actor=actor, require_mutable=True)
     has_heats = event_has_heats(db, event_id)
@@ -444,32 +593,94 @@ def aggregate_to_result(
             "Для события с заездами укажите heat_id: агрегация не смешивает листы разных заездов.",
             400,
         )
+    category_id = None
     if heat_id is not None:
         heat = db.get(Heat, heat_id)
         if heat is None or heat.event_id != event_id:
             raise EventServiceError("invalid_heat", "Heat not found for event", 400)
+        category_id = heat.category_id
+
+    pack_id, pack = resolve_pack_for_event(
+        db,
+        event_id=event_id,
+        actor=actor,
+        category_id=category_id,
+        heat_id=heat_id,
+    )
+    judges_min = int(pack.get("judges_min") or 3)
+    best_of = bool(pack.get("best_of_runs"))
+
     stmt = select(JudgeScore).where(
         JudgeScore.event_id == event_id,
         JudgeScore.participant_id == participant_id,
-        JudgeScore.attempt_no == attempt_no,
     )
     if heat_id is not None:
         stmt = stmt.where(JudgeScore.heat_id == heat_id)
     else:
         stmt = stmt.where(JudgeScore.heat_id.is_(None))
-    sheets = list(db.scalars(stmt).all())
-    if not sheets:
+    if not best_of:
+        stmt = stmt.where(JudgeScore.attempt_no == attempt_no)
+    all_sheets = list(db.scalars(stmt).all())
+    if not all_sheets:
         raise EventServiceError("no_scores", "No judge scores for this participant/attempt", 400)
 
-    engine = sheets[0].engine
-    try:
-        panel = aggregate_panel(
-            engine,
-            [s.total for s in sheets],
-            drop_extremes=(engine == "WSWS_DRIVE" and len(sheets) >= 5),
-        )
-    except ScoringError as exc:
-        raise EventServiceError(exc.code, exc.message, 400) from exc
+    engine = all_sheets[0].engine
+    # Полная коллегия обязательна для IWWF EIDV / Cable / Boat; WSWS Stage-1 — мягче.
+    require_panel = bool(
+        pack.get("require_full_panel")
+        or pack.get("placement_overrides_score")
+        or best_of
+        or engine_name_requires_full_panel(engine)
+    )
+
+    def _panel_for_attempt(att: int) -> dict:
+        sheets = [s for s in all_sheets if s.attempt_no == att]
+        if not sheets:
+            raise EventServiceError(
+                "no_scores",
+                f"No judge scores for attempt {att}",
+                400,
+            )
+        try:
+            return aggregate_panel(
+                engine,
+                [s.total for s in sheets],
+                drop_extremes=(engine == "WSWS_DRIVE" and len(sheets) >= 5),
+                judges_required=judges_min if require_panel else None,
+            )
+        except ScoringError as exc:
+            raise EventServiceError(exc.code, exc.message, 400) from exc
+
+    if best_of:
+        run_scores: list[float] = []
+        run_panels: list[dict] = []
+        attempts = sorted({s.attempt_no for s in all_sheets})
+        for att in attempts:
+            panel_att = _panel_for_attempt(att)
+            run_scores.append(float(panel_att["panel_score"]))
+            run_panels.append(panel_att)
+        try:
+            best = best_of_runs(run_scores)
+        except ScoringError as exc:
+            raise EventServiceError(exc.code, exc.message, 400) from exc
+        panel = dict(run_panels[best["best_run_index"] - 1])
+        panel["best_of_runs"] = best
+        panel_score = float(best["best_score"])
+        result_attempt = int(best["best_run_index"])
+    else:
+        panel = _panel_for_attempt(attempt_no)
+        panel_score = float(panel["panel_score"])
+        result_attempt = attempt_no
+
+    # Placement override (wakesurf Rule 13): median/mean of judge placements wins over score.
+    place_out = place
+    if bool(pack.get("placement_overrides_score")) and place_out is None:
+        sheets_for_place = [
+            s for s in all_sheets if (not best_of or s.attempt_no == result_attempt)
+        ]
+        placements = [s.judge_placement for s in sheets_for_place if s.judge_placement is not None]
+        if placements:
+            place_out = int(round(sum(placements) / len(placements)))
 
     result_id = None
     if write_result_draft:
@@ -478,11 +689,14 @@ def aggregate_to_result(
             event_id=event_id,
             actor=actor,
             participant_id=participant_id,
-            score=panel["panel_score"],
-            place=place,
+            score=panel_score,
+            place=place_out,
             heat_id=heat_id,
-            attempt_no=attempt_no,
-            notes=f"panel:{engine}; judges={panel['judge_count']}",
+            attempt_no=result_attempt,
+            notes=(
+                f"panel:{engine}; pack={pack_id}; judges={panel['judge_count']}"
+                + ("; best_of_runs" if best_of else "")
+            ),
             audit_enabled=audit_enabled,
         )
         result_id = result.id
@@ -494,12 +708,59 @@ def aggregate_to_result(
         actor_email=actor.email,
         entity_type="result" if result_id else "event",
         entity_id=str(result_id or event_id),
-        payload={"participant_id": participant_id, **panel},
+        payload={
+            "participant_id": participant_id,
+            "rules_pack_id": pack_id,
+            "place": place_out,
+            **panel,
+            "panel_score": panel_score,
+        },
         enabled=audit_enabled,
     )
     db.commit()
 
-    return {**panel, "result_id": result_id, "detail": panel}
+    return {
+        **panel,
+        "panel_score": panel_score,
+        "result_id": result_id,
+        "place": place_out,
+        "rules_pack_id": pack_id,
+        "detail": panel,
+    }
+
+
+def rank_heat_by_placement(
+    db: Session,
+    *,
+    event_id: int,
+    heat_id: int,
+    attempt_no: int = 1,
+) -> list[dict]:
+    """Rank athletes in a heat: judge placement overrides score (Rule 13)."""
+    sheets = list(
+        db.scalars(
+            select(JudgeScore).where(
+                JudgeScore.event_id == event_id,
+                JudgeScore.heat_id == heat_id,
+                JudgeScore.attempt_no == attempt_no,
+            )
+        ).all()
+    )
+    by_part: dict[int, list[JudgeScore]] = {}
+    for s in sheets:
+        by_part.setdefault(s.participant_id, []).append(s)
+    rows: list[dict] = []
+    for pid, group in by_part.items():
+        scores = [float(s.total) for s in group]
+        places = [s.judge_placement for s in group if s.judge_placement is not None]
+        rows.append(
+            {
+                "id": pid,
+                "score": round(sum(scores) / len(scores), 3) if scores else 0.0,
+                "placement": int(round(sum(places) / len(places))) if places else None,
+            }
+        )
+    return rank_by_placement_then_score(rows)
 
 
 def score_out(row: JudgeScore) -> dict:
@@ -515,6 +776,9 @@ def score_out(row: JudgeScore) -> dict:
         "judge_user_id": row.judge_user_id,
         "attempt_no": row.attempt_no,
         "engine": row.engine,
+        "rules_pack_id": getattr(row, "rules_pack_id", None),
+        "rules_pack_version": getattr(row, "rules_pack_version", None),
+        "judge_placement": getattr(row, "judge_placement", None),
         "criteria": criteria,
         "total": row.total,
         "notes": row.notes,

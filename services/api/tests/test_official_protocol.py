@@ -98,8 +98,14 @@ def test_official_protocol_export_json(client):
     assert body["event"]["slug"] == "export-cup"
     assert body["rules_profile"]["governing_body"] == "FVLS"
     assert body["scoring_engine"] == "WSWS_DRIVE"
-    assert body["readiness"]["official_ready"] is True
+    # CHAMP-03.1: organizer+ недостаточно — нужен главный судья
+    assert body["readiness"]["official_ready"] is False
+    assert "chief_judge_required" in body["readiness"]["blockers"]
     assert body["readiness"]["published_results_count"] == 1
+    chief = auth_header(client, "op-chief@example.com", "chief_judge")
+    ready = client.get(f"/api/v1/events/{event_id}/official-protocol", headers=chief)
+    assert ready.status_code == 200
+    assert ready.json()["readiness"]["official_ready"] is True
     assert any(r["participant_id"] == participant_id for r in body["results"])
     assert len(body["judge_scores"]) == 3
 

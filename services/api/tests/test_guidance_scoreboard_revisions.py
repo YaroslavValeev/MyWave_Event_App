@@ -94,13 +94,13 @@ def test_scoreboard_published_only_for_guest(client):
 
 def test_protocol_revision_requires_readiness_then_stores_snapshot(client):
     event_id, org = _seed_event(client, "pr1", status="registration_open")
-    # Without published results / rules — not ready
+    # Without published results / rules / chief judge — not ready
     bad = client.post(
         f"/api/v1/events/{event_id}/official-protocol/revisions",
         headers=org,
         json={"note": "early"},
     )
-    assert bad.status_code == 400
+    assert bad.status_code in {400, 403}
 
     put = client.put(
         f"/api/v1/events/{event_id}/rules-profile",
@@ -149,9 +149,17 @@ def test_protocol_revision_requires_readiness_then_stores_snapshot(client):
         json={"status": "published"},
     )
 
-    ok = client.post(
+    # CHAMP-03.1: утверждение ревизии — главный судья
+    blocked = client.post(
         f"/api/v1/events/{event_id}/official-protocol/revisions",
         headers=org,
+        json={"note": "День 1 утверждён"},
+    )
+    assert blocked.status_code == 403
+    chief = auth_header(client, "rev-chief@example.com", "chief_judge")
+    ok = client.post(
+        f"/api/v1/events/{event_id}/official-protocol/revisions",
+        headers=chief,
         json={"note": "День 1 утверждён"},
     )
     assert ok.status_code == 201, ok.text
@@ -168,7 +176,7 @@ def test_protocol_revision_requires_readiness_then_stores_snapshot(client):
     # Second approval creates revision 2 (immutable history)
     ok2 = client.post(
         f"/api/v1/events/{event_id}/official-protocol/revisions",
-        headers=org,
+        headers=chief,
         json={"note": "Корректировка после уточнения"},
     )
     assert ok2.status_code == 201

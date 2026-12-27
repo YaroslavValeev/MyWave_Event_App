@@ -75,9 +75,10 @@ def test_live_pdf_and_docx(client):
 
 def test_revision_pdf_docx(client):
     event_id, org = _seed_ready_event(client, "rev-docs")
+    chief = auth_header(client, "rev-docs-chief@example.com", "chief_judge")
     created = client.post(
         f"/api/v1/events/{event_id}/official-protocol/revisions",
-        headers=org,
+        headers=chief,
         json={"note": "День 1"},
     )
     assert created.status_code == 201, created.text
