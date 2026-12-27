@@ -46,6 +46,19 @@ RULES_PACKS: dict[str, dict[str, object]] = {
         "score_step": 0.1,
         "source": "2024 OFFICIAL WAKESURF RULES",
     },
+    # DRAFT until chief judge approval — not the event default.
+    "IWWF_WAKESURF_2026_DRAFT": {
+        "engine": "IWWF_WAKESURF_EIDV_2026",
+        "status": "DRAFT",
+        "min_score": 1,
+        "max_score": 10,
+        "score_step": 0.1,
+        "criteria": ["execution", "intensity", "difficulty", "variety"],
+        "judge_max_total": 40,
+        "placement_overrides_score": True,
+        "performance_model": "wakesurf_two_passes_one_score",
+        "source": "IWWF Wakesurf Rules 2026 Rule 13",
+    },
     "WSWS_WAKESURF_DRIVE": {
         "engine": "WSWS_DRIVE",
         "min_score": 0,

@@ -298,15 +298,15 @@ export default function JudgeWorkplacePage() {
     return out;
   }
 
-  async function onSave(event?: FormEvent) {
+  async function onSave(event?: FormEvent, opts?: { advance?: boolean }) {
     event?.preventDefault();
     const token = getStoredToken();
-    if (!token || !userId || !currentEntry || !engine || formLocked || !formIdentity) return;
+    if (!token || !userId || !currentEntry || !engine || formLocked || !formIdentity) return false;
     const identity = { ...formIdentity };
     const identityKey = scoreIdentityKey(identity);
-    if (loadedIdentityRef.current !== identityKey) return;
+    if (loadedIdentityRef.current !== identityKey) return false;
     const values = collectCriteria();
-    if (!values) return;
+    if (!values) return false;
     const working = loadWorkingSheet(userId, eventId, identity);
     const payload = {
       participant_id: identity.participant_id,
@@ -324,6 +324,8 @@ export default function JudgeWorkplacePage() {
       setScores(await listJudgeScores(token, eventId));
       clearWorkingSheet(userId, eventId, identity);
       setMessage("Оценка сохранена на сервере.");
+      if (opts?.advance && nextEntry) onNextAthlete();
+      return true;
     } catch (err) {
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
       const networkish =
@@ -339,6 +341,8 @@ export default function JudgeWorkplacePage() {
         });
         refreshDrafts();
         setMessage("Нет сети: черновик сохранён локально. Официальный результат не опубликован.");
+        if (opts?.advance && nextEntry) onNextAthlete();
+        return true;
       } else if (err instanceof ApiError && err.status === 409) {
         saveScoreDraft(userId, eventId, {
           ...payload,
@@ -352,6 +356,7 @@ export default function JudgeWorkplacePage() {
       } else {
         setError(err instanceof ApiError ? err.message : "Не удалось сохранить оценку");
       }
+      return false;
     } finally {
       setBusy(false);
     }
@@ -444,12 +449,17 @@ export default function JudgeWorkplacePage() {
       <AppHeader subtitle="Рабочее место судьи" />
       <main id="main" className={styles.page}>
         <section className={styles.hero}>
-          <p className={styles.kicker}>CHAMP-01 · судейство</p>
+          <p className={styles.kicker}>Рабочее место судьи</p>
           <h1 className={styles.title}>{detail?.title || "Соревнование"}</h1>
           <p className={styles.meta}>
             {selectedCategory?.title || "Категория не задана"}
-            {selectedHeat ? ` · ${selectedHeat.code} ${selectedHeat.title}` : ""}
-            {` · попытка ${attemptNo}`}
+            {selectedHeat
+              ? ` · Группа ${selectedHeat.heat_number}: ${selectedHeat.code}`
+              : " · Группа не выбрана"}
+            {selectedHeat?.sport_round_id
+              ? " · Круг назначен"
+              : " · Круг не задан (стартовая группа без круга)"}
+            {` · Выступление/попытка ${attemptNo}`}
           </p>
           <div className={styles.statusRow}>
             <span className={`${styles.pill} ${online ? styles.pillOk : styles.pillWarn}`}>
@@ -466,7 +476,7 @@ export default function JudgeWorkplacePage() {
         <section className={styles.panel}>
           <div className={`${styles.grid} ${styles.grid2}`}>
             <label className={styles.label}>
-              Заезд
+              Стартовая группа
               <select
                 className={styles.control}
                 value={heatId ?? ""}
@@ -481,7 +491,7 @@ export default function JudgeWorkplacePage() {
               </select>
             </label>
             <label className={styles.label}>
-              Попытка
+              Выступление / попытка
               <select
                 className={styles.control}
                 value={attemptNo}
@@ -490,7 +500,7 @@ export default function JudgeWorkplacePage() {
               >
                 {[1, 2, 3].map((n) => (
                   <option key={n} value={n}>
-                    Попытка {n}
+                    № {n}
                   </option>
                 ))}
               </select>
@@ -505,10 +515,14 @@ export default function JudgeWorkplacePage() {
               {currentEntry?.bib_number ? ` · номер ${currentEntry.bib_number}` : ""}
             </p>
             <h2 className={styles.athleteName}>
+              {currentEntry?.bib_number ? `№${currentEntry.bib_number} · ` : ""}
               {currentAthlete?.full_name || "Нет спортсмена в стартовом списке"}
             </h2>
             <p className={styles.next}>
-              Следующий: {nextAthlete?.full_name || "конец заезда"}
+              Следующий:{" "}
+              {nextAthlete
+                ? `${nextEntry?.bib_number ? `№${nextEntry.bib_number} ` : ""}${nextAthlete.full_name}`
+                : "конец группы"}
             </p>
           </div>
         </section>
@@ -517,10 +531,12 @@ export default function JudgeWorkplacePage() {
           <form
             key={formKey ?? "empty"}
             className={styles.panel}
-            onSubmit={(e) => void onSave(e)}
+            onSubmit={(e) => {
+              void onSave(e, { advance: true });
+            }}
           >
             <p className={styles.muted}>
-              {engine.rules_pack || engine.engine}
+              Шкала из набора правил события
               {engine.scale_note ? ` · ${engine.scale_note}` : ""}
             </p>
             <div className={styles.criteria}>
@@ -543,19 +559,15 @@ export default function JudgeWorkplacePage() {
                 </label>
               ))}
             </div>
-            <div className={styles.actions} style={{ marginTop: "1rem" }}>
+            <div className={`${styles.actions} ${styles.dock}`} style={{ marginTop: "1rem" }}>
               <button className={`btn btnPrimary ${styles.bigBtn}`} type="submit" disabled={formLocked}>
-                Сохранить
-              </button>
-              <button
-                className={`btn btnSecondary ${styles.bigBtn}`}
-                type="button"
-                disabled={formLocked || !nextEntry}
-                onClick={() => onNextAthlete()}
-              >
-                Следующий спортсмен
+                Сохранить и перейти дальше
               </button>
             </div>
+            <p className={styles.muted} style={{ marginTop: "0.5rem" }}>
+              Очередь: {drafts.length}. Связь: {online ? "есть" : "нет"}. Сохранение видно без прокрутки
+              на типовом телефоне при коротком листе.
+            </p>
           </form>
         ) : (
           <p className={styles.muted}>Для этого события структурированная оценка недоступна.</p>
@@ -615,9 +627,11 @@ export default function JudgeWorkplacePage() {
             {completeness.map((row) => (
               <p key={row.entry.id}>
                 {row.entry.start_order}. {row.name}: {row.count} лист(ов)
-                {row.entry.status === "dns" || row.entry.status === "dnf"
-                  ? ` · ${row.entry.status.toUpperCase()}`
-                  : ""}
+                {row.entry.status === "dns"
+                  ? " · Не стартовал"
+                  : row.entry.status === "dnf"
+                    ? " · Не финишировал"
+                    : ""}
               </p>
             ))}
             <div className={styles.actions}>

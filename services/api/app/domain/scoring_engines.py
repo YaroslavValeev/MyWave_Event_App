@@ -18,18 +18,20 @@ ENGINE_CRITERIA: dict[str, tuple[str, ...]] = {
     "IWWF_BOAT_EIC": ("execution", "intensity", "composition"),
     "MANUAL_PLACE": (),
     "IWWF_WAKESURF_SUBJECTIVE": ("overall",),
+    # DRAFT: IWWF Wakesurf 2026 Rule 13 — 4 criteria × 1–10, max 40. Not auto-selected.
+    "IWWF_WAKESURF_EIDV_2026": ("execution", "intensity", "difficulty", "variety"),
 }
 
 CRITERIA_LABELS_RU: dict[str, str] = {
-    "difficulty": "Difficulty (сложность)",
-    "risk": "Risk (риск)",
-    "intensity": "Intensity (интенсивность)",
-    "variety": "Variety (разнообразие)",
-    "execution": "Execution (исполнение)",
-    "technical_performance": "Technical (техника)",
-    "impression": "Impression (впечатление)",
-    "composition": "Composition (композиция)",
-    "overall": "Overall",
+    "difficulty": "Сложность",
+    "risk": "Риск",
+    "intensity": "Интенсивность",
+    "variety": "Разнообразие",
+    "execution": "Исполнение",
+    "technical_performance": "Техника",
+    "impression": "Впечатление",
+    "composition": "Композиция",
+    "overall": "Общая оценка",
 }
 
 
@@ -78,7 +80,11 @@ def judge_sheet_total(
     min_score: float = 0.0,
     max_score: float = 100.0,
 ) -> float:
-    """One judge sheet → mean of pack criteria. Scale comes from the event rule-pack."""
+    """One judge sheet total. Scale comes from the event rule-pack.
+
+    IWWF_WAKESURF_EIDV_2026: сумма 4 критериев (макс. 40), не среднее.
+    Остальные движки Stage 1: среднее критериев (как раньше).
+    """
     norms = normalize_criteria_scores(
         engine,
         criteria,
@@ -87,6 +93,8 @@ def judge_sheet_total(
     )
     if not norms:
         return 0.0
+    if engine == "IWWF_WAKESURF_EIDV_2026":
+        return round(sum(norms.values()), 3)
     return round(mean(norms.values()), 3)
 
 
@@ -141,12 +149,15 @@ def engine_meta(engine: str, pack: dict[str, Any] | None = None) -> dict[str, An
         "criteria_labels_ru": {c: CRITERIA_LABELS_RU.get(c, c) for c in criteria},
         "aggregation": "mean_of_judge_totals",
         "drop_extremes_if_judges_ge": 5 if engine == "WSWS_DRIVE" else None,
-        "best_of_runs": engine == "IWWF_CABLE_TI",
-        "placement_overrides_score": engine == "IWWF_BOAT_EIC",
+        "best_of_runs": engine in {"IWWF_CABLE_TI", "IWWF_CABLE_2026"},
+        "placement_overrides_score": engine
+        in {"IWWF_BOAT_EIC", "IWWF_WAKESURF_EIDV_2026"},
+        "sheet_total_mode": "sum" if engine == "IWWF_WAKESURF_EIDV_2026" else "mean",
         "min_score": min_score,
         "max_score": max_score,
         "score_step": score_step,
         "rules_pack": pack.get("id"),
+        "pack_status": pack.get("status"),
         "scale_source": pack.get("source") or "rules_catalog",
         "scale_note": (
             f"Шкала {min_score:g}–{max_score:g} из rule-pack события, "

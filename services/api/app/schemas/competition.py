@@ -215,6 +215,8 @@ class HeatOut(BaseModel):
     id: int
     event_id: int
     category_id: int | None = None
+    # CHAMP-03: null = legacy / без круга (не авто-квалификация)
+    sport_round_id: int | None = None
     code: str
     title: str
     heat_number: int
@@ -230,6 +232,7 @@ class HeatCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     heat_number: int = Field(default=1, ge=1, le=9999)
     category_id: int | None = None
+    sport_round_id: int | None = None
     scheduled_at: datetime | None = None
     notes: str | None = Field(default=None, max_length=2000)
 

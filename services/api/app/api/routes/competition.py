@@ -497,6 +497,7 @@ def post_heat(
             title=body.title,
             heat_number=body.heat_number,
             category_id=body.category_id,
+            sport_round_id=body.sport_round_id,
             scheduled_at=body.scheduled_at,
             notes=body.notes,
             audit_enabled=settings.enable_audit_log,

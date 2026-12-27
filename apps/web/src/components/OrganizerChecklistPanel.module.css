@@ -1,0 +1,117 @@
+.wrap {
+  margin-top: 1.25rem;
+}
+
+.head h2 {
+  margin: 0 0 0.35rem;
+  font-size: 1.15rem;
+}
+
+.note {
+  margin: 0 0 0.75rem;
+  font-size: 0.88rem;
+  color: #3a4d53;
+}
+
+.previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.previewBox {
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 0.8rem;
+  background: #f7f3ea;
+  padding: 0.5rem;
+  border-radius: 8px;
+}
+
+.section {
+  border: 1px solid rgba(16, 36, 42, 0.12);
+  border-radius: 10px;
+  background: #fffdf8;
+  margin-bottom: 0.5rem;
+  padding: 0.35rem 0.55rem;
+}
+
+.section summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.95rem;
+  padding: 0.35rem 0.15rem;
+}
+
+.list {
+  list-style: none;
+  margin: 0.35rem 0 0.5rem;
+  padding: 0;
+}
+
+.item {
+  border-top: 1px solid rgba(16, 36, 42, 0.08);
+  padding: 0.55rem 0.1rem;
+}
+
+.itemTitle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  margin-bottom: 0.35rem;
+}
+
+.badge,
+.badgeAuto,
+.badgeManual {
+  font-size: 0.7rem;
+  border-radius: 999px;
+  padding: 0.1rem 0.4rem;
+  font-weight: 600;
+}
+
+.badge {
+  background: #fff1d8;
+  color: #9a5b12;
+}
+
+.badgeAuto {
+  background: #e7f4ee;
+  color: #1f7a4c;
+}
+
+.badgeManual {
+  background: #eef2f4;
+  color: #3a4d53;
+}
+
+.wish {
+  font-size: 0.8rem;
+  color: #5a6a70;
+  margin-bottom: 0.3rem;
+}
+
+.statusLabel {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+  max-width: 16rem;
+}
+
+.select {
+  font-size: 0.95rem;
+  padding: 0.4rem 0.45rem;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 36, 42, 0.18);
+  background: #fff;
+}
+
+@media (max-width: 390px) {
+  .itemTitle {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

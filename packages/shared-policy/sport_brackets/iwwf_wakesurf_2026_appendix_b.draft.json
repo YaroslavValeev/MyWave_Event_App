@@ -1,0 +1,106 @@
+{
+  "pack_id": "IWWF_WAKESURF_2026_APP_B_DRAFT",
+  "status": "DRAFT",
+  "title_ru": "IWWF Wakesurf 2026 Appendix B — heat system",
+  "source": {
+    "authority": "IWWF",
+    "document": "2026 Official Wakesurf Rules",
+    "rules": ["Rule 5", "Rule 13"],
+    "appendix": "Appendix B",
+    "checked_at": "2026-12-27",
+    "checked_urls": [
+      "https://www.waterski.ch/pxomedias/pxo/2026-iwwf-wakesurf-rules.pdf"
+    ]
+  },
+  "scoring": {
+    "engine": "IWWF_WAKESURF_EIDV_2026",
+    "criteria": ["execution", "intensity", "difficulty", "variety"],
+    "min_score": 1.0,
+    "max_score": 10.0,
+    "score_step": 0.1,
+    "judge_max_total": 40,
+    "placement_overrides_score": true,
+    "performance_model": {
+      "unit": "scored_program",
+      "course_passes_per_unit": 2,
+      "score_aggregation": "combined_single_sheet",
+      "rule": "Rule 13a"
+    }
+  },
+  "invariants": {
+    "max_group_size": 6,
+    "advance_by": "place_within_group",
+    "not_by": "raw_score_across_groups",
+    "lcq_optional": true,
+    "lcq_decision_owner": "chief_judge",
+    "seeding": "IWWF Wakesurf Ranking; unranked after ranked, random among unranked"
+  },
+  "entries": {
+    "3": {
+      "qualification": { "groups": [3], "advance": null },
+      "lcq": null,
+      "quarterfinal": null,
+      "semifinal": null,
+      "final": { "groups": [3], "actual_size": 3 }
+    },
+    "6": {
+      "qualification": { "groups": [6], "advance": null },
+      "lcq": null,
+      "quarterfinal": null,
+      "semifinal": null,
+      "final": { "groups": [6], "actual_size": 6 }
+    },
+    "8": {
+      "qualification": {
+        "groups": [4, 4],
+        "advance": { "top_each": 2, "to": "final" }
+      },
+      "lcq": {
+        "groups": [4],
+        "advance": { "top_each": 2, "to": "final" }
+      },
+      "quarterfinal": null,
+      "semifinal": null,
+      "final": { "groups": [6], "actual_size": 6 }
+    },
+    "13": {
+      "qualification": {
+        "groups": [4, 4, 5],
+        "advance": { "top_each": 3, "to": "semifinal" }
+      },
+      "lcq": {
+        "groups": [4],
+        "advance": { "top_each": 1, "to": "semifinal" }
+      },
+      "quarterfinal": null,
+      "semifinal": {
+        "groups": [5, 5],
+        "advance": { "top_each": 3, "to": "final" }
+      },
+      "final": { "groups": [6], "actual_size": 6 }
+    },
+    "29": {
+      "qualification": {
+        "groups": [4, 5, 5, 5, 5, 5],
+        "advance": { "top_each": 3, "to": "quarterfinal" }
+      },
+      "lcq": {
+        "groups": [6, 5],
+        "advance": { "top_each": 1, "to": "quarterfinal" }
+      },
+      "quarterfinal": {
+        "groups": [5, 5, 5, 5],
+        "advance": { "top_each": 3, "to": "semifinal" }
+      },
+      "semifinal": {
+        "groups": [6, 6],
+        "advance": { "top_each": 3, "to": "final" }
+      },
+      "final": { "groups": [6], "actual_size": 6 }
+    }
+  },
+  "priority_note_ru": "На российских стартах приоритет имеют №808 и положение соревнования; IWWF применяется в допустимых рамках. Расхождения — к главному судье.",
+  "notes": [
+    "Пакет DRAFT. Не подменяет действующий WSWS_DRIVE / IWWF_WAKESURF_2024 без явного выбора EventRulesProfile и утверждения ГС."
+  ]
+}
