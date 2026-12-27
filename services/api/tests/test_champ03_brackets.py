@@ -121,6 +121,16 @@ def test_cable_best_of_two() -> None:
     assert model["score_aggregation"] == "best_of_runs"
 
 
+def test_bracket_pack_app_b_does_not_imply_cable_performance() -> None:
+    """№808 Приложение В — только размеры групп (катер+электротяга+ПОДА)."""
+    model = performance_model_for_pack("RU_808_APP_B_DRAFT")
+    assert model["model_id"] == "classical_attempts"
+    assert "note_ru" in model
+    boat = performance_model_for_pack("IWWF_BOAT_EIC_2025")
+    assert boat["model_id"] == "wakeboard_boat_round_run"
+    assert boat["scored_units_per_round"] == 1
+
+
 def test_iwwf_wakesurf_2026_sheet_sum_not_mean() -> None:
     total = judge_sheet_total(
         "IWWF_WAKESURF_EIDV_2026",

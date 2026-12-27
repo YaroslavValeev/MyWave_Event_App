@@ -165,9 +165,12 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
                   {canModerate ? (
                     <label className={styles.statusLabel} aria-label={`Статус: ${item.title}`}>
                       Статус
+                      {/* CHAMP-03: один select вместо 5 кнопок (#25 aria-pressed).
+                          После merge #25 → #26 оставляем select; a11y — aria-label. */}
                       <select
                         className={styles.select}
                         value={item.status}
+                        aria-label={`Статус: ${item.title}`}
                         onChange={(e) => void setStatus(item, e.target.value)}
                       >
                         {Object.entries(STATUS_LABELS).map(([status, label]) => (
