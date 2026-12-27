@@ -196,12 +196,12 @@ WSWS (5 критериев + «Риск», 0–100) **не** выдаём за �
 
 Порядок: `main` → merge #25 → merge #26.
 
-Результат (2026-12-27):
+Результат (2026-12-27, повтор после отката EventReport):
 
 1. #25 → fast-forward, без конфликтов.
-2. #26 поверх #25 → конфликты **только** в `EventReportPanel.tsx` и `OrganizerChecklistPanel.tsx` (до отката EventReport в #26).
-3. `labels.ts` и `page.tsx` слились автоматически.
-4. После отката EventReport в #26 к `main` ожидаемый конфликт при rebase/merge остаётся один: **чек-лист** → брать #26.
+2. #26 (`27f3c72`) поверх #25 → конфликт **только** в `OrganizerChecklistPanel.tsx`.
+3. `EventReportPanel.tsx`, `labels.ts`, `page.tsx` — без конфликта (EventReport больше не меняется в #26).
+4. Конфликт чек-листа разрешать в пользу **#26** (select + секции).
 
 ### 10.4. Порядок слияния в trunk
 
