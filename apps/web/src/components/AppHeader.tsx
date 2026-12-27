@@ -68,7 +68,7 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
   const roleLabel =
     user && user.role in ROLE_LABELS ? ROLE_LABELS[user.role as Role] : user?.role;
 
-  const links = (
+  const primaryLinks = (
     <>
       <NavLink href="/events" pathname={pathname}>
         События
@@ -91,9 +91,6 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
           <NavLink href="/profile" pathname={pathname}>
             Профиль
           </NavLink>
-          <button type="button" className={styles.navButton} onClick={onLogout}>
-            Выйти
-          </button>
         </>
       ) : (
         <>
@@ -111,6 +108,12 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
     </>
   );
 
+  const logoutControl = user ? (
+    <button type="button" className={styles.navButton} onClick={onLogout}>
+      Выйти
+    </button>
+  ) : null;
+
   return (
     <header className={styles.header}>
       <div className={styles.brandRow}>
@@ -127,10 +130,11 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
         ) : null}
       </div>
       <nav className={`${styles.nav} ${styles.desktopNav}`} aria-label="Основная навигация">
-        {links}
+        {primaryLinks}
+        {logoutControl}
       </nav>
       <nav className={styles.bottomNav} aria-label="Мобильная навигация">
-        {links}
+        {primaryLinks}
       </nav>
     </header>
   );

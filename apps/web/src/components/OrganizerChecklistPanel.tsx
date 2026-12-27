@@ -99,17 +99,25 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
             </div>
             {item.comment ? <div>{item.comment}</div> : null}
             {canModerate ? (
-              <div>
-                {Object.entries(STATUS_LABELS).map(([status, label]) => (
-                  <button
-                    key={status}
-                    type="button"
-                    className="btn btnSecondary btnSm"
-                    onClick={() => void setStatus(item, status)}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div
+                role="group"
+                aria-label={`Статус: ${item.title}`}
+                style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginTop: "0.4rem" }}
+              >
+                {Object.entries(STATUS_LABELS).map(([status, label]) => {
+                  const selected = item.status === status;
+                  return (
+                    <button
+                      key={status}
+                      type="button"
+                      className={`btn btnSm ${selected ? "btnPrimary" : "btnSecondary"}`}
+                      aria-pressed={selected}
+                      onClick={() => void setStatus(item, status)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             ) : null}
           </li>

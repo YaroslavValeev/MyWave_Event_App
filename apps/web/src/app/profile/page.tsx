@@ -2,10 +2,12 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
 import {
   ApiError,
   PURPOSE_GUARDIAN_SPORT,
+  clearSession,
   fetchMe,
   fetchMyConsents,
   getStoredToken,
@@ -26,6 +28,7 @@ function consentGroup(purpose: string): "required" | "optional" | "guardian" {
 }
 
 export default function ProfilePage() {
+  const router = useRouter();
   const [displayName, setDisplayName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -36,6 +39,11 @@ export default function ProfilePage() {
   const [consents, setConsents] = useState<ConsentItem[]>([]);
   const [consentBusy, setConsentBusy] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState(false);
+
+  function onLogout() {
+    clearSession();
+    router.push("/");
+  }
 
   useEffect(() => {
     const token = getStoredToken();
@@ -225,6 +233,12 @@ export default function ProfilePage() {
                 {pending ? "Сохраняем…" : "Сохранить"}
               </button>
             </form>
+
+            <p className={styles.hint} style={{ marginTop: "1rem" }}>
+              <button type="button" className="btn btnSecondary btnSm" onClick={onLogout}>
+                Выйти из аккаунта
+              </button>
+            </p>
 
             {consents.length ? (
               <section className={styles.form} aria-labelledby="consents-title">

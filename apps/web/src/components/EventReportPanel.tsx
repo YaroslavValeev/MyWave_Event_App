@@ -14,6 +14,13 @@ import {
   updateEventReport,
   voidEventReport,
 } from "@/lib/api";
+import {
+  REPORT_STATUS_LABELS,
+  ROLE_ACTION_APP_HINTS,
+  ROLE_ACTION_PHASE_LABELS,
+  ROLE_ACTION_ROLE_LABELS,
+  labelOf,
+} from "@/lib/labels";
 import styles from "@/app/events/events.module.css";
 
 type Props = {
@@ -128,7 +135,7 @@ export function EventReportPanel({
       const rep = await voidEventReport(token, eventId);
       setReport(rep);
     } catch (err) {
-      onError(err instanceof ApiError ? err.message : "Void не удался");
+      onError(err instanceof ApiError ? err.message : "Не удалось аннулировать отчёт");
     } finally {
       setBusy(false);
     }
@@ -165,6 +172,12 @@ export function EventReportPanel({
       ? String((report.facts.ai as { provider?: string }).provider || "—")
       : "—";
 
+  const statusLabel = report?.status
+    ? labelOf(REPORT_STATUS_LABELS, report.status)
+    : loaded
+      ? "черновика нет"
+      : "…";
+
   if (!canEdit) {
     return (
       <p className={styles.muted}>
@@ -178,19 +191,19 @@ export function EventReportPanel({
     <>
       <h2 className={styles.itemTitle}>Отчёт о событии</h2>
       <p className={styles.muted}>
-        AI собирает черновик из результатов, DNS/DNF и handoff ролей. Excel — выгрузка, не Source of
-        Truth. Publish только человеком.
+        ИИ собирает черновик из результатов, неявок и сходов и передач между ролями. Excel — только
+        выгрузка, основные данные хранятся в приложении. Публикует только человек.
       </p>
 
       <div className={styles.panel}>
         <p className={styles.muted}>
-          Статус: <strong>{report?.status || (loaded ? "нет" : "…")}</strong>
+          Статус: <strong>{statusLabel}</strong>
           {report ? (
             <>
               {" · "}
               источник: <strong>{report.source}</strong>
               {" · "}
-              AI: <strong>{aiProvider}</strong>
+              ИИ: <strong>{aiProvider}</strong>
             </>
           ) : null}
         </p>
@@ -235,7 +248,7 @@ export function EventReportPanel({
               disabled={busy || isArchived || !report || report.status === "void"}
               onClick={() => void onVoid()}
             >
-              Void
+              Аннулировать
             </button>
           </>
         ) : null}
@@ -301,27 +314,37 @@ export function EventReportPanel({
       )}
 
       <h3 className={styles.itemTitle}>Физика площадки → роли</h3>
-      <p className={styles.muted}>Кто что делает руками и кому передаёт в App.</p>
+      <p className={styles.muted}>Кто что делает руками и кому передаёт дальше.</p>
       <ul className={styles.list}>
         {actions.length === 0 ? (
           <li className={styles.item}>
             <span className={styles.muted}>Матрица пуста.</span>
           </li>
         ) : (
-          actions.map((a) => (
-            <li key={a.code} className={styles.item}>
-              <div className={styles.itemHead}>
-                <strong>
-                  {a.phase} · {a.role} → {a.handoff_to}
-                </strong>
-              </div>
-              <div className={styles.muted}>
-                {a.physical_ru}
-                <br />
-                App: {a.app_action}
-              </div>
-            </li>
-          ))
+          actions.map((a) => {
+            const phaseLabel = labelOf(ROLE_ACTION_PHASE_LABELS, a.phase);
+            const roleLabel = labelOf(ROLE_ACTION_ROLE_LABELS, a.role);
+            const handoffLabel = labelOf(ROLE_ACTION_ROLE_LABELS, a.handoff_to);
+            const appHint = ROLE_ACTION_APP_HINTS[a.code];
+            return (
+              <li key={a.code} className={styles.item}>
+                <div className={styles.itemHead}>
+                  <strong title={`${a.phase} · ${a.role} → ${a.handoff_to}`}>
+                    {phaseLabel} · {roleLabel} → {handoffLabel}
+                  </strong>
+                </div>
+                <div className={styles.muted}>
+                  {a.physical_ru}
+                  {appHint ? (
+                    <>
+                      <br />
+                      <span title={a.app_action}>{appHint}</span>
+                    </>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })
         )}
       </ul>
     </>

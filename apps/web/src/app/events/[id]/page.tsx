@@ -173,6 +173,7 @@ export default function EventDetailPage() {
   const [protocols, setProtocols] = useState<ProtocolCaptureOut[]>([]);
   const [protocolTitle, setProtocolTitle] = useState("");
   const [protocolKind, setProtocolKind] = useState("judge_sheet");
+  const [protocolFileName, setProtocolFileName] = useState<string | null>(null);
   const [protocolBusy, setProtocolBusy] = useState(false);
   const [protocolRevisions, setProtocolRevisions] = useState<OfficialProtocolRevision[]>([]);
   const [revisionNote, setRevisionNote] = useState("");
@@ -470,6 +471,7 @@ export default function EventDetailPage() {
         heat_id: selectedHeatId ?? undefined,
       });
       setProtocolTitle("");
+      setProtocolFileName(null);
       setProtocols(await listProtocolCaptures(token, eventId));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось загрузить протокол");
@@ -1531,7 +1533,7 @@ export default function EventDetailPage() {
                       disabled={exportBusy}
                       onClick={() => void downloadLiveProtocolDoc("pdf")}
                     >
-                      PDF (live)
+                      PDF (текущий)
                     </button>{" "}
                     <button
                       type="button"
@@ -1539,7 +1541,7 @@ export default function EventDetailPage() {
                       disabled={exportBusy}
                       onClick={() => void downloadLiveProtocolDoc("docx")}
                     >
-                      DOCX (live)
+                      DOCX (текущий)
                     </button>
                   </div>
                 ) : null}
@@ -1619,39 +1621,60 @@ export default function EventDetailPage() {
                 ) : null}
                 {canUploadProtocol ? (
                   <div className={styles.panel}>
-                    <label className={styles.muted}>
-                      Название{" "}
-                      <input
-                        value={protocolTitle}
-                        onChange={(e) => setProtocolTitle(e.target.value)}
-                        placeholder="Лист судьи 1 · Heat A"
-                        className={styles.fieldControl} style={{marginLeft: "0.5rem"}}
-                      />
-                    </label>{" "}
-                    <label className={styles.muted}>
-                      Тип{" "}
-                      <select
-                        value={protocolKind}
-                        onChange={(e) => setProtocolKind(e.target.value)}
-                        className={styles.fieldControl} style={{marginLeft: "0.35rem"}}
-                      >
-                        <option value="judge_sheet">Лист судьи</option>
-                        <option value="chief_protocol">Протокол главного судьи</option>
-                        <option value="photo_result">Фото табло</option>
-                        <option value="other">Другое</option>
-                      </select>
-                    </label>{" "}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
-                      capture="environment"
-                      disabled={protocolBusy}
-                      onChange={(e) => {
-                        const f = e.target.files?.[0] ?? null;
-                        void onUploadProtocol(f);
-                        e.target.value = "";
-                      }}
-                    />
+                    <div className={styles.fieldStack}>
+                      <label className={styles.fieldBlock} htmlFor="protocol-title">
+                        <span className={styles.fieldLabel}>Название</span>
+                        <input
+                          id="protocol-title"
+                          value={protocolTitle}
+                          onChange={(e) => setProtocolTitle(e.target.value)}
+                          placeholder="Лист судьи 1 · Heat A"
+                          className={styles.fieldControl}
+                          disabled={protocolBusy}
+                        />
+                      </label>
+                      <label className={styles.fieldBlock} htmlFor="protocol-kind">
+                        <span className={styles.fieldLabel}>Тип</span>
+                        <select
+                          id="protocol-kind"
+                          value={protocolKind}
+                          onChange={(e) => setProtocolKind(e.target.value)}
+                          className={styles.fieldControl}
+                          disabled={protocolBusy}
+                        >
+                          <option value="judge_sheet">Лист судьи</option>
+                          <option value="chief_protocol">Протокол главного судьи</option>
+                          <option value="photo_result">Фото табло</option>
+                          <option value="other">Другое</option>
+                        </select>
+                      </label>
+                      <div className={styles.filePicker}>
+                        <input
+                          id="protocol-file"
+                          className={styles.fileInputNative}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf"
+                          capture="environment"
+                          disabled={protocolBusy}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] ?? null;
+                            setProtocolFileName(f?.name ?? null);
+                            void onUploadProtocol(f);
+                            e.target.value = "";
+                          }}
+                        />
+                        <label
+                          htmlFor="protocol-file"
+                          className={`btn btnSecondary btnSm ${styles.fileInputButton}`}
+                          aria-disabled={protocolBusy || undefined}
+                        >
+                          {protocolBusy ? "Загрузка…" : "Выберите файл"}
+                        </label>
+                        <span className={styles.fileInputName} aria-live="polite">
+                          {protocolFileName ?? "Файл не выбран"}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 ) : null}
                 <ul className={styles.list}>
@@ -1863,13 +1886,13 @@ export default function EventDetailPage() {
                       const mine = user && String(s.judge_user_id) === String(user.id);
                       return (
                       <li key={s.id} className={styles.item}>
-                        <div className={styles.itemHead}>
-                          <strong>
+                        <div className={styles.scoreHead}>
+                          <strong className={styles.scoreHeadTitle}>
                             {athlete?.full_name || `Участник ${s.participant_id}`}
                             {" · "}
                             {mine ? "ваша оценка" : "оценка судьи"}
                           </strong>
-                          <span className={styles.muted}>итог {s.total}</span>
+                          <span className={styles.scoreHeadTotal}>итог {s.total}</span>
                         </div>
                         <div className={styles.muted}>
                           попытка {s.attempt_no}
