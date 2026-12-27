@@ -45,33 +45,6 @@ async function snap(page: Page, name: string) {
   await page.screenshot({ path: path.join(DOC, file), fullPage: false });
 }
 
-async function insertCategory(eventId: number, code: string, title: string, discipline: string) {
-  const { execFileSync } = await import("child_process");
-  const db = process.env.E2E_SQLITE_PATH || "/tmp/champ032.db";
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      const out = execFileSync(
-        "sqlite3",
-        [
-          db,
-          "PRAGMA busy_timeout=8000;",
-          `INSERT INTO categories (event_id, code, title, discipline) VALUES (${eventId}, '${code}', '${title}', '${discipline}');`,
-          "SELECT last_insert_rowid();",
-        ],
-        { encoding: "utf8" },
-      ).trim();
-      const id = Number(out.split("\n").pop());
-      if (!Number.isFinite(id) || id < 1) throw new Error(`category insert failed: ${out}`);
-      return id;
-    } catch (err) {
-      lastErr = err;
-      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
-    }
-  }
-  throw lastErr;
-}
-
 async function seedLiveEvent(request: APIRequestContext, stamp: number) {
   const org = await devLogin(request, `shot-org-${stamp}@example.com`, "organizer");
   const created = await request.post(`${API}/api/v1/events`, {
@@ -96,8 +69,13 @@ async function seedLiveEvent(request: APIRequestContext, stamp: number) {
     },
   });
 
-  // No public POST /categories — seed category into the live API SQLite.
-  const categoryId = await insertCategory(eventId, `ws-${stamp}`, "Открытая", "wakesurf_boat");
+  // SETUP: категория через POST API (без SQLite).
+  const catRes = await request.post(`${API}/api/v1/events/${eventId}/categories`, {
+    headers: org.headers,
+    data: { code: `ws-${stamp}`, title: "Открытая", discipline: "wakesurf_boat" },
+  });
+  expect(catRes.ok(), await catRes.text()).toBeTruthy();
+  const categoryId = (await catRes.json()).id as number;
 
   const roundRes = await request.post(`${API}/api/v1/events/${eventId}/sport-rounds`, {
     headers: org.headers,
@@ -113,26 +91,25 @@ async function seedLiveEvent(request: APIRequestContext, stamp: number) {
   expect(roundRes.ok(), await roundRes.text()).toBeTruthy();
   const sportRoundId = (await roundRes.json()).id as number;
 
-  const athlete = await devLogin(request, `shot-a-${stamp}@example.com`, "participant");
-  const app = await request.post(`${API}/api/v1/events/${eventId}/applications`, {
-    headers: athlete.headers,
-    data: { category_id: categoryId },
-  });
-  const pid = (await app.json()).id as number;
-  await request.patch(`${API}/api/v1/events/${eventId}/applications/${pid}`, {
-    headers: org.headers,
-    data: { status: "accepted" },
-  });
-  // Rename for readable judge header
-  const { execFileSync } = await import("child_process");
-  execFileSync(
-    "sqlite3",
-    [
-      process.env.E2E_SQLITE_PATH || "/tmp/champ032.db",
-      `UPDATE participants SET full_name='c32-ath' WHERE id=${pid};`,
-    ],
-    { encoding: "utf8" },
-  );
+  const names = ["Артём Волков", "Илья Орлов", "Максим Белов"];
+  const pids: number[] = [];
+  for (let i = 0; i < names.length; i++) {
+    const athlete = await devLogin(request, `shot-a-${stamp}-${i}@example.com`, "participant");
+    await request.patch(`${API}/api/v1/me`, {
+      headers: athlete.headers,
+      data: { display_name: names[i] },
+    });
+    const app = await request.post(`${API}/api/v1/events/${eventId}/applications`, {
+      headers: athlete.headers,
+      data: { category_id: categoryId },
+    });
+    const pid = (await app.json()).id as number;
+    await request.patch(`${API}/api/v1/events/${eventId}/applications/${pid}`, {
+      headers: org.headers,
+      data: { status: "accepted" },
+    });
+    pids.push(pid);
+  }
   await request.patch(`${API}/api/v1/events/${eventId}/status`, {
     headers: org.headers,
     data: { status: "live" },
@@ -150,10 +127,12 @@ async function seedLiveEvent(request: APIRequestContext, stamp: number) {
   });
   expect(heat.ok(), await heat.text()).toBeTruthy();
   const heatId = (await heat.json()).id as number;
-  await request.post(`${API}/api/v1/events/${eventId}/heats/${heatId}/start-list`, {
-    headers: org.headers,
-    data: { participant_id: pid, start_order: 1, bib_number: "12" },
-  });
+  for (let i = 0; i < pids.length; i++) {
+    await request.post(`${API}/api/v1/events/${eventId}/heats/${heatId}/start-list`, {
+      headers: org.headers,
+      data: { participant_id: pids[i], start_order: i + 1, bib_number: String(10 + i) },
+    });
+  }
 
   const judge = await devLogin(request, `shot-j-${stamp}@example.com`, "judge");
   await request.post(`${API}/api/v1/events/${eventId}/judge-assignments`, {
@@ -161,7 +140,21 @@ async function seedLiveEvent(request: APIRequestContext, stamp: number) {
     data: { judge_user_id: judge.userId, heat_id: heatId },
   });
 
-  return { org, judge, eventId, heatId };
+  // SETUP: листы судьи на всю группу, чтобы открыть рейтинг на снимке.
+  for (let i = 0; i < pids.length; i++) {
+    await request.post(`${API}/api/v1/events/${eventId}/judge-scores`, {
+      headers: judge.headers,
+      data: {
+        participant_id: pids[i],
+        heat_id: heatId,
+        attempt_no: 1,
+        criteria: { execution: 8, intensity: 7.5, difficulty: 8, variety: 7 },
+        idempotency_key: `shot-${stamp}-${i}`,
+      },
+    });
+  }
+
+  return { org, judge, eventId, heatId, athleteName: names[0] };
 }
 
 const VIEWPORTS = [
@@ -169,6 +162,8 @@ const VIEWPORTS = [
   { name: "org-390", w: 390, h: 844, role: "organizer" as const },
   { name: "judge-360", w: 360, h: 800, role: "judge" as const },
   { name: "judge-390", w: 390, h: 844, role: "judge" as const },
+  { name: "rank-360", w: 360, h: 800, role: "ranking" as const },
+  { name: "rank-390", w: 390, h: 844, role: "ranking" as const },
 ];
 
 test.describe("CHAMP-03.2 evidence screenshots", () => {
@@ -182,28 +177,34 @@ test.describe("CHAMP-03.2 evidence screenshots", () => {
     test(`capture ${vp.name}`, async ({ browser, request }) => {
       const stamp = Date.now() + Math.floor(Math.random() * 1000);
       const seeded = await seedLiveEvent(request, stamp);
-      const session = vp.role === "judge" ? seeded.judge : seeded.org;
+      const session =
+        vp.role === "organizer" ? seeded.org : seeded.judge;
       const url =
         vp.role === "judge"
           ? `${WEB}/events/${seeded.eventId}/judge`
-          : `${WEB}/events/${seeded.eventId}`;
+          : vp.role === "ranking"
+            ? `${WEB}/events/${seeded.eventId}/judge/ranking`
+            : `${WEB}/events/${seeded.eventId}`;
 
       const context = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
       const page = await context.newPage();
       await injectSession(page, session.token, session.user);
-      await page.goto(url);
+      await page.goto(url, { waitUntil: "domcontentloaded" });
       if (vp.role === "judge") {
+        await expect(page.getByText(seeded.athleteName).first()).toBeVisible({ timeout: 20_000 });
         await expect(page.getByText("Разнообразие").first()).toBeVisible({ timeout: 20_000 });
-        await expect(page.getByRole("button", { name: /Сохранить и далее/i })).toBeVisible();
+        await expect(page.locator('[title*="Разнообразие"], [aria-label*="Разнообразие"]').first()).toBeVisible();
+        await expect(page.getByRole("button", { name: /Итог .*\/40 · Сохранить и далее/i })).toBeVisible();
         const variety = page.getByText("Разнообразие").first();
         const save = page.getByRole("button", { name: /Сохранить и далее/i });
         const vb = await variety.boundingBox();
         const sb = await save.boundingBox();
         expect(vb, "Разнообразие in viewport").toBeTruthy();
         expect(sb, "save in viewport").toBeTruthy();
-        expect((vb!.y + vb!.height) <= vp.h).toBeTruthy();
-        expect((sb!.y + sb!.height) <= vp.h).toBeTruthy();
+        expect(vb!.y + vb!.height <= vp.h).toBeTruthy();
+        expect(sb!.y + sb!.height <= vp.h).toBeTruthy();
         expect(vb!.y + vb!.height).toBeLessThanOrEqual(sb!.y + 2);
+        await expect(page.locator("form .placementRow")).toHaveCount(0);
 
         // Soft-keyboard simulation: shrink viewport; save must stay reachable.
         await page.setViewportSize({ width: vp.w, height: Math.min(480, vp.h) });
@@ -212,6 +213,14 @@ test.describe("CHAMP-03.2 evidence screenshots", () => {
         expect(sb2).toBeTruthy();
         expect(sb2!.y + sb2!.height).toBeLessThanOrEqual(Math.min(480, vp.h) + 1);
         await page.setViewportSize({ width: vp.w, height: vp.h });
+      } else if (vp.role === "ranking") {
+        await expect(page.getByText(/Рейтинг стартовой группы/i)).toBeVisible({ timeout: 20_000 });
+        await expect(page.getByText("Артём Волков").first()).toBeVisible();
+        await expect(page.getByRole("button", { name: /Сохранить рейтинг группы/i })).toBeVisible();
+        const save = page.getByRole("button", { name: /Сохранить рейтинг группы/i });
+        const box = await save.boundingBox();
+        expect(box).toBeTruthy();
+        expect(box!.y + box!.height).toBeLessThanOrEqual(vp.h);
       } else {
         await expect(page.getByText(/Пульт проведения/i).first()).toBeVisible({ timeout: 20_000 });
         for (const label of ["Подготовка", "Проведение", "Итоги"]) {

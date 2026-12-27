@@ -217,62 +217,28 @@ def is_chief_judge_for_event(db: Session, *, event_id: int, actor: User) -> bool
     return False
 
 
-def form_next_round_from_approved_places(
+def _ranked_group_places(
     db: Session,
     *,
     event_id: int,
-    actor: User,
-    source_sport_round_id: int,
-    target_round_kind: str,
-    code: str,
-    title_ru: str,
-    rules_pack_id: str,
-    bracket_pack_id: str,
-    participant_count: int,
-    extra_participant_ids: list[int] | None = None,
-    audit_enabled: bool = True,
-) -> dict:
-    """Create next sport round + heats/start lists from verified places in source round."""
-    from app.domain.sport_rounds.brackets import lookup_entry, validate_group_sizes
-    from app.domain.sport_rounds.brackets import advance_by_places, BracketError
+    sport_round_id: int,
+) -> list[list[int]]:
+    """Approved places per heat of a sport round (ordered by place)."""
     from app.models.heat import Heat
     from app.models.result import Result
-    from app.services.heat_service import add_start_list_entry, create_heat
-
-    if target_round_kind not in ROUND_KINDS:
-        raise EventServiceError("invalid_round_kind", f"Unknown target round {target_round_kind}", 400)
-
-    source = get_sport_round(db, event_id=event_id, sport_round_id=source_sport_round_id, actor=actor)
-    source_kind = source.round_kind
-    entry = lookup_entry(bracket_pack_id, participant_count)
-    source_stage = entry.get(source_kind)
-    if not source_stage or not source_stage.get("advance"):
-        raise EventServiceError(
-            "advance_not_defined",
-            f"Для круга {source_kind} нет правила advance в пакете {bracket_pack_id}",
-            400,
-        )
-    adv = source_stage["advance"]
-    top_each = int(adv.get("top_each") or 0)
-    if adv.get("to") != target_round_kind:
-        raise EventServiceError(
-            "advance_target_mismatch",
-            f"Пакет ведёт в {adv.get('to')}, запрошен {target_round_kind}",
-            400,
-        )
 
     heats = list(
         db.scalars(
             select(Heat)
-            .where(Heat.event_id == event_id, Heat.sport_round_id == source_sport_round_id)
+            .where(Heat.event_id == event_id, Heat.sport_round_id == sport_round_id)
             .order_by(Heat.heat_number, Heat.id)
         ).all()
     )
     if not heats:
         raise EventServiceError("no_heats", "В исходном круге нет стартовых групп", 400)
 
-    group_places: list[list[int]] = []
     approved_statuses = frozenset({"verified", "published"})
+    group_places: list[list[int]] = []
     for heat in heats:
         rows = list(
             db.scalars(
@@ -295,16 +261,195 @@ def form_next_round_from_approved_places(
                 )
             ranked.append(res.participant_id)
         group_places.append(ranked)
+    return group_places
 
+
+def _find_qualification_round(
+    db: Session,
+    *,
+    event_id: int,
+    category_id: int,
+    bracket_pack_id: str | None,
+) -> SportRound | None:
+    rows = list(
+        db.scalars(
+            select(SportRound)
+            .where(
+                SportRound.event_id == event_id,
+                SportRound.category_id == category_id,
+                SportRound.round_kind == "qualification",
+            )
+            .order_by(SportRound.id.desc())
+        ).all()
+    )
+    if not rows:
+        return None
+    if bracket_pack_id:
+        for row in rows:
+            if (row.bracket_pack_id or "") == bracket_pack_id:
+                return row
+    return rows[0]
+
+
+def form_next_round_from_approved_places(
+    db: Session,
+    *,
+    event_id: int,
+    actor: User,
+    source_sport_round_id: int,
+    target_round_kind: str,
+    code: str,
+    title_ru: str,
+    rules_pack_id: str,
+    bracket_pack_id: str,
+    participant_count: int,
+    extra_participant_ids: list[int] | None = None,
+    audit_enabled: bool = True,
+) -> dict:
+    """Create next sport round + heats/start lists from verified places in source round.
+
+    LCQ path:
+    - qualification → lcq: пул = не прошедшие напрямую (после top_each).
+    - lcq → semifinal/final: победители LCQ + прямые из квалификации, без дублей.
+    """
+    from app.domain.sport_rounds.brackets import (
+        BracketError,
+        advance_by_places,
+        lookup_entry,
+        lcq_pool_by_places,
+        validate_group_sizes,
+    )
+    from app.models.heat import Heat
+    from app.services.heat_service import add_start_list_entry, create_heat
+
+    if target_round_kind not in ROUND_KINDS:
+        raise EventServiceError("invalid_round_kind", f"Unknown target round {target_round_kind}", 400)
+
+    source = get_sport_round(db, event_id=event_id, sport_round_id=source_sport_round_id, actor=actor)
+    source_kind = source.round_kind
     try:
-        advanced = advance_by_places(group_places, top_each=top_each)
+        entry = lookup_entry(bracket_pack_id, participant_count)
     except BracketError as exc:
         raise EventServiceError(exc.code, exc.message, 400) from exc
 
-    if extra_participant_ids:
-        for pid in extra_participant_ids:
-            if pid not in advanced:
-                advanced.append(pid)
+    group_places = _ranked_group_places(db, event_id=event_id, sport_round_id=source_sport_round_id)
+
+    # --- qualification → LCQ (non-advancers) ---
+    if target_round_kind == "lcq":
+        if source_kind != "qualification":
+            raise EventServiceError(
+                "advance_target_mismatch",
+                "Последний шанс формируется только из квалификации",
+                400,
+            )
+        lcq_stage = entry.get("lcq")
+        if not lcq_stage:
+            raise EventServiceError("target_stage_missing", "В пакете нет этапа последнего шанса", 400)
+        source_stage = entry.get("qualification") or {}
+        adv = source_stage.get("advance") or {}
+        top_each = int(adv.get("top_each") or 0)
+        if top_each < 1:
+            raise EventServiceError("advance_not_defined", "Нет top_each для квалификации", 400)
+        try:
+            advanced = lcq_pool_by_places(group_places, top_each=top_each)
+        except BracketError as exc:
+            raise EventServiceError(exc.code, exc.message, 400) from exc
+        if not advanced:
+            raise EventServiceError("lcq_pool_empty", "Пул последнего шанса пуст", 400)
+
+    # --- LCQ → next stage: merge direct advancers + LCQ winners ---
+    elif source_kind == "lcq":
+        lcq_stage = entry.get("lcq") or {}
+        adv = lcq_stage.get("advance") or {}
+        if not adv:
+            raise EventServiceError(
+                "advance_not_defined",
+                f"Для круга lcq нет правила advance в пакете {bracket_pack_id}",
+                400,
+            )
+        if adv.get("to") != target_round_kind:
+            raise EventServiceError(
+                "advance_target_mismatch",
+                f"Пакет ведёт в {adv.get('to')}, запрошен {target_round_kind}",
+                400,
+            )
+        top_each = int(adv.get("top_each") or 0)
+        try:
+            lcq_winners = advance_by_places(group_places, top_each=top_each)
+        except BracketError as exc:
+            raise EventServiceError(exc.code, exc.message, 400) from exc
+
+        qual = _find_qualification_round(
+            db,
+            event_id=event_id,
+            category_id=source.category_id,
+            bracket_pack_id=bracket_pack_id,
+        )
+        if qual is None:
+            raise EventServiceError(
+                "qualification_missing",
+                "Не найдена квалификация той же категории для слияния с LCQ",
+                400,
+            )
+        qual_stage = entry.get("qualification") or {}
+        qual_adv = qual_stage.get("advance") or {}
+        qual_top = int(qual_adv.get("top_each") or 0)
+        if qual_top < 1:
+            raise EventServiceError("advance_not_defined", "Нет top_each квалификации", 400)
+        if qual_adv.get("to") != target_round_kind:
+            raise EventServiceError(
+                "advance_target_mismatch",
+                f"Квалификация ведёт в {qual_adv.get('to')}, запрошен {target_round_kind}",
+                400,
+            )
+        qual_places = _ranked_group_places(db, event_id=event_id, sport_round_id=qual.id)
+        try:
+            direct = advance_by_places(qual_places, top_each=qual_top)
+        except BracketError as exc:
+            raise EventServiceError(exc.code, exc.message, 400) from exc
+
+        advanced = list(direct)
+        for pid in lcq_winners:
+            if pid in advanced:
+                raise EventServiceError(
+                    "lcq_duplicate",
+                    f"Участник {pid} уже прошёл напрямую и не может быть из LCQ",
+                    400,
+                )
+            advanced.append(pid)
+        if extra_participant_ids:
+            for pid in extra_participant_ids:
+                if pid not in advanced:
+                    advanced.append(pid)
+
+    # --- standard advance (qualification → semi/final without LCQ merge) ---
+    else:
+        source_stage = entry.get(source_kind)
+        if not source_stage or not source_stage.get("advance"):
+            raise EventServiceError(
+                "advance_not_defined",
+                f"Для круга {source_kind} нет правила advance в пакете {bracket_pack_id}",
+                400,
+            )
+        adv = source_stage["advance"]
+        top_each = int(adv.get("top_each") or 0)
+        if adv.get("to") != target_round_kind:
+            raise EventServiceError(
+                "advance_target_mismatch",
+                f"Пакет ведёт в {adv.get('to')}, запрошен {target_round_kind}",
+                400,
+            )
+        try:
+            advanced = advance_by_places(group_places, top_each=top_each)
+        except BracketError as exc:
+            raise EventServiceError(exc.code, exc.message, 400) from exc
+        if extra_participant_ids:
+            for pid in extra_participant_ids:
+                if pid not in advanced:
+                    advanced.append(pid)
+
+    if len(advanced) != len(set(advanced)):
+        raise EventServiceError("duplicate_seed", "В посеве есть дубли участников", 400)
 
     target = create_sport_round(
         db,
@@ -316,13 +461,17 @@ def form_next_round_from_approved_places(
         title_ru=title_ru,
         rules_pack_id=rules_pack_id,
         bracket_pack_id=bracket_pack_id,
+        lcq_enabled=True if target_round_kind == "lcq" else None,
         audit_enabled=audit_enabled,
     )
 
     target_stage = entry.get(target_round_kind)
     if not target_stage:
         raise EventServiceError("target_stage_missing", f"Нет этапа {target_round_kind} в пакете", 400)
-    group_sizes = validate_group_sizes(target_stage)
+    try:
+        group_sizes = validate_group_sizes(target_stage)
+    except BracketError as exc:
+        raise EventServiceError(exc.code, exc.message, 400) from exc
     if sum(group_sizes) < len(advanced):
         raise EventServiceError(
             "seed_overflow",

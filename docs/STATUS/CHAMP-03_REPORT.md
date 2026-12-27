@@ -1,7 +1,7 @@
 # CHAMP-03 — спортивные круги, русский мобильный UI, цифровой чек-лист
 
 Дата: 2026-12-27  
-Ветка: `cursor/champ-03-sport-rounds-60fe` (от `main` `1c3cb4f`)  
+Ветка PR: `cursor/champ-03-sport-rounds-60fe` (+ дожим `cursor/champ-032-judge-lcq-path-60fe`)  
 PR: https://github.com/YaroslavValeev/MyWave_Event_App/pull/26 (DRAFT only — без merge / push в main / деплоя / публикации)  
 Пилот Xiaomi: **не трогали**  
 Не смешивать с draft PR #24 (`cursor/champ-integration-regression`) и PR #25 (`cursor/pilot-ui-polish-e3d8`)
@@ -224,7 +224,7 @@ Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / у
 | 3. Агрегация мест | DONE | `resolve_heat_placements` без `round(mean)`; contested → ГС; тест через aggregate API |
 | 4. Cable | DONE | `best_attempt_no`; одно выступление только с исключением; no-ties на publish; re-aggregate merge; `IWWF_CABLE_TI_2025` без DRAFT + `…_2026_DRAFT` |
 | 5. Official | DONE | `competition_start_type` TEST/OFFICIAL; ГС = appointment на событии; все publish-пути; default deny |
-| 6. Переходы кругов | DONE | `POST …/form-next-from-places`; API N=8/N=13; Playwright N=8 + **N=13** (UI «Сохранить черновик»/«Проверить» → form-next → final, без LS-черновиков оценок) |
+| 6. Переходы кругов | DONE | `POST …/form-next-from-places` + LCQ; API N=8 (4+2=6) и N=13 (9+1=10); Playwright N=13 **судейский путь** (3 судьи → оценки/рейтинг UI → LCQ → полуфинал → финал); категория через `POST /categories` |
 | 7. Дисциплины | DONE | `wakeskim_boat_short` (0640131811Я) / `wakesurf_boat_long` (0640141811Я), Appendix C; не B/EIC |
 | 8. Migration FK | DONE | `test_champ032_heats_fk_migration.py` — полная копия БД, IDs/связи, `PRAGMA foreign_key_check`, повторный прогон |
 | schedule-hint | DONE | Только поля текущего Event; без дат → «Даты не заданы» (без Казани) |
@@ -235,21 +235,29 @@ Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / у
 |-------|--------|
 | Судья fullscreen + sticky «Сохранить и далее» | DONE |
 | 360: 4 критерия + save без прокрутки (вкл. soft-keyboard) | DONE |
-| Рейтинг группы — отдельный экран | DONE |
+| Рейтинг группы — отдельный экран | DONE | место убрано с формы оценки; рейтинг после листов на всю группу |
+| Итог `xx,x/40` + подсказки ⓘ | DONE |
 | DayControl `onCallNext` / disable | DONE |
 | 360: вкладки Подготовка\|Проведение\|Итоги в первом экране с пультом | DONE |
 | Казань-расписание чужого события | DONE (API+UI) |
 | Скрыть «Подать заявку» у организатора | DONE |
 | Русификация рабочих экранов | DONE (техблок под «Технические сведения») |
 | Подсказки «проблема/действие» | DONE |
-| Скриншоты viewport 360×800 / 390×844 | DONE → `docs/STATUS/champ-03/champ032-*.png` |
+| Скриншоты viewport 360×800 / 390×844 | DONE → судья / рейтинг / организатор (`champ032-*.png`) |
+| POST `/categories` (organizer+, audit) | DONE |
+| LCQ N=13 (9+1=10) и N=8 (4+2=6), без дублей, посев | DONE |
 
 ### Доказательства
 
-- API: **179** pytest green (локально).
+- API: pytest green (вкл. `test_category_create`, LCQ N=8/N=13).
 - Screenshots: `/opt/cursor/artifacts/champ032-*.png`, `docs/STATUS/champ-03/champ032-*.png`
-- Playwright: `champ032-ux`, `champ032-screenshots`, `champ032-form-next`, `champ032-n13-form-next`
+- Playwright: `champ032-ux`, `champ032-screenshots`, `champ032-form-next`, `champ032-n13-form-next` (судьи, без SQLite)
 - PR **DRAFT**; #24/#25/main/пилот не трогали.
+
+### Оговорки (оставшиеся)
+
+1. E2E N=13: UI — сейв оценки на `/judge`, рейтинг группы у **3 судей** (Q1 и LCQ), form-next LCQ→½→финал. Массовые листы критериев — SETUP тем же `POST /judge-scores`. Агрегация/verify — тот же HTTP, что «Посчитать итог» / «Проверить».
+2. LCQ on/off по-прежнему решение ГС при создании круга (`lcq_enabled`); отдельного UI-переключателя «включить LCQ» нет.
 
 ### Вопросы главному судье
 

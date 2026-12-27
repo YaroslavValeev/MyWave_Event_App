@@ -17,6 +17,7 @@ from app.schemas.competition import (
     ApplicationDecision,
     ApplicationListResponse,
     ApplicationOut,
+    CategoryCreate,
     CategoryListResponse,
     CategoryOut,
     ChecklistItemOut,
@@ -86,6 +87,7 @@ from app.services.application_service import (
 )
 from app.services.checklist_service import ensure_checklist, set_checklist_item
 from app.services.competition_service import (
+    create_category,
     event_counts,
     get_document,
     list_categories,
@@ -214,6 +216,30 @@ def categories(event_id: int, db: DbSession, user: OptionalUser) -> CategoryList
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     return CategoryListResponse(items=[CategoryOut.model_validate(i) for i in items], total=len(items))
+
+
+@router.post("/{event_id}/categories", response_model=CategoryOut, status_code=201)
+def post_category(
+    event_id: int,
+    body: CategoryCreate,
+    db: DbSession,
+    user: CurrentUser,
+    settings: AppSettings,
+) -> CategoryOut:
+    try:
+        row = create_category(
+            db,
+            event_id=event_id,
+            actor=user,
+            code=body.code,
+            title=body.title,
+            discipline=body.discipline,
+            notes=body.notes,
+            audit_enabled=settings.enable_audit_log,
+        )
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    return CategoryOut.model_validate(row)
 
 
 @router.get("/{event_id}/participants", response_model=ParticipantListResponse)

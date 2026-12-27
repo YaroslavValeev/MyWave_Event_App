@@ -999,6 +999,18 @@ export async function listCategories(token: string | null | undefined, eventId: 
   return payload.items;
 }
 
+export function createCategory(
+  token: string,
+  eventId: number | string,
+  payload: { code: string; title: string; discipline?: string | null; notes?: string | null },
+) {
+  return apiFetch<CategoryOut>(
+    `/api/v1/events/${eventId}/categories`,
+    { method: "POST", body: JSON.stringify(payload) },
+    token,
+  );
+}
+
 export async function listParticipants(token: string, eventId: number | string) {
   const payload = await apiFetch<{ items: ParticipantOut[]; total: number }>(
     `/api/v1/events/${eventId}/participants`,

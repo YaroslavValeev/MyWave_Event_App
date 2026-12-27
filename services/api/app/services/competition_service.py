@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.category import Category
@@ -12,7 +13,8 @@ from app.models.official import Official
 from app.models.participant import Participant
 from app.models.training_slot import TrainingSlot
 from app.models.user import User
-from app.services.event_service import EventServiceError, get_event
+from app.services.audit_service import append_audit
+from app.services.event_service import EventServiceError, can_write_events, get_event
 
 
 def list_categories(db: Session, *, event_id: int, actor: User | None) -> list[Category]:
@@ -22,6 +24,61 @@ def list_categories(db: Session, *, event_id: int, actor: User | None) -> list[C
             select(Category).where(Category.event_id == event_id).order_by(Category.title)
         ).all()
     )
+
+
+def create_category(
+    db: Session,
+    *,
+    event_id: int,
+    actor: User,
+    code: str,
+    title: str,
+    discipline: str | None = None,
+    notes: str | None = None,
+    audit_enabled: bool = True,
+) -> Category:
+    """Organizer+ creates a competition category; audited."""
+    if not can_write_events(actor):
+        raise EventServiceError("forbidden", "Insufficient role to manage categories", 403)
+    get_event(db, event_id=event_id, actor=actor, require_mutable=True)
+
+    clean_code = (code or "").strip()
+    clean_title = (title or "").strip()
+    if not clean_code or not clean_title:
+        raise EventServiceError("invalid_payload", "code and title are required", 400)
+
+    category = Category(
+        event_id=event_id,
+        code=clean_code[:128],
+        title=clean_title[:255],
+        discipline=(discipline.strip()[:128] if discipline and discipline.strip() else None),
+        notes=(notes.strip() if notes and notes.strip() else None),
+    )
+    db.add(category)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise EventServiceError("code_taken", "Category code already exists for event", 409) from exc
+
+    append_audit(
+        db,
+        action="category.create",
+        actor_user_id=actor.id,
+        actor_email=actor.email,
+        entity_type="category",
+        entity_id=str(category.id),
+        payload={
+            "event_id": event_id,
+            "code": category.code,
+            "title": category.title,
+            "discipline": category.discipline,
+        },
+        enabled=audit_enabled,
+    )
+    db.commit()
+    db.refresh(category)
+    return category
 
 
 def list_participants(

@@ -115,10 +115,29 @@
 }
 
 .scoreLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--ink);
   line-height: 1.2;
+}
+
+.hintBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--teal-mid) 35%, var(--border));
+  color: var(--teal-mid, #0f766e);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  flex-shrink: 0;
 }
 
 .scoreInput {
