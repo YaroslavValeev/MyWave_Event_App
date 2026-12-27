@@ -10,6 +10,7 @@ export type LocalScoreDraft = {
   heat_id: number | null;
   attempt_no: number;
   criteria: Record<string, number>;
+  judge_placement?: number | null;
   notes?: string;
   expected_version: number | null;
   idempotency_key: string;
@@ -25,6 +26,7 @@ export type WorkingScoreSheet = {
   heat_id: number | null;
   attempt_no: number;
   criteria: Record<string, string>;
+  judge_placement?: string;
   notes?: string;
   expected_version: number | null;
   idempotency_key: string;

@@ -90,3 +90,15 @@
     display: inline;
   }
 }
+
+@media (max-width: 420px) {
+  .phase {
+    padding: 0.38rem 0.5rem;
+    font-size: 0.86rem;
+    min-height: 2.25rem;
+  }
+  .subTab {
+    font-size: 0.82rem;
+    padding: 0.3rem 0.55rem;
+  }
+}

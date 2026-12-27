@@ -29,7 +29,7 @@ import {
   submitJudgeScore,
 } from "@/lib/api";
 import { loginHref } from "@/lib/format";
-import { categoryDisplayLabel } from "@/lib/labels";
+import { categoryDisplayLabel, disciplineDisplayLabel } from "@/lib/labels";
 import { isJudgeRole, isStaffRole } from "@/lib/roles";
 import {
   clearWorkingSheet,
@@ -78,6 +78,7 @@ export default function JudgeWorkplacePage() {
   const loadedIdentityRef = useRef<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [flushLog, setFlushLog] = useState<FlushLine[]>([]);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const currentEntry = startList[entryIndex] ?? null;
   const nextEntry = startList[entryIndex + 1] ?? null;
@@ -90,7 +91,7 @@ export default function JudgeWorkplacePage() {
       ? sportRounds.find((r) => r.id === selectedHeat.sport_round_id)?.title_ru
       : null;
   const maxAttemptNo = Math.max(1, engine?.max_attempt_no ?? 1);
-  const attemptUnitLabel = engine?.ui_label_ru ?? "Выступление / попытка";
+  const attemptUnitLabel = engine?.ui_label_ru ?? "Выступление";
   const attemptOptions = useMemo(
     () => Array.from({ length: maxAttemptNo }, (_, i) => i + 1),
     [maxAttemptNo],
@@ -130,6 +131,41 @@ export default function JudgeWorkplacePage() {
       (heatId == null || s.heat_id === heatId),
   );
   const formLocked = busy || switching;
+
+  const maxSheetTotal = useMemo(() => {
+    if (!engine) return 40;
+    const per = engine.max_score ?? 10;
+    return per * Math.max(1, engine.criteria.length);
+  }, [engine]);
+
+  const criteriaTotal = useMemo(() => {
+    if (!engine) return null;
+    let sum = 0;
+    let any = false;
+    for (const key of engine.criteria) {
+      const raw = criteria[key];
+      if (raw === "" || raw == null) continue;
+      const num = Number(raw);
+      if (Number.isNaN(num)) return null;
+      any = true;
+      sum += num;
+    }
+    return any ? sum : null;
+  }, [criteria, engine]);
+
+  const compactContext = useMemo(() => {
+    const discipline =
+      disciplineDisplayLabel(selectedCategory?.discipline ?? null) !== "—"
+        ? disciplineDisplayLabel(selectedCategory?.discipline ?? null)
+        : categoryDisplayLabel(selectedCategory ?? {});
+    const round =
+      sportRoundTitle ||
+      (selectedHeat?.sport_round_id
+        ? "Спортивный круг"
+        : categoryDisplayLabel(selectedCategory ?? {}));
+    const group = selectedHeat ? `Группа ${selectedHeat.heat_number}` : "Группа не выбрана";
+    return [discipline, round, group].filter((x) => x && x !== "—").join(" · ");
+  }, [selectedCategory, selectedHeat, sportRoundTitle]);
 
   const refreshDrafts = useCallback(() => {
     if (!userId) return;
@@ -174,11 +210,11 @@ export default function JudgeWorkplacePage() {
           await Promise.all([
           getEventDetail(authToken, eventId),
           listCategories(authToken, eventId).catch(() => []),
-          listParticipants(authToken, eventId),
-          listHeats(authToken, eventId),
+          listParticipants(authToken, eventId).catch(() => []),
+          listHeats(authToken, eventId).catch(() => []),
           listSportRounds(authToken, eventId).catch(() => []),
-          getScoringEngine(authToken, eventId),
-          listJudgeScores(authToken, eventId),
+          getScoringEngine(authToken, eventId).catch(() => null),
+          listJudgeScores(authToken, eventId).catch(() => []),
           listResults(authToken, eventId).catch(() => []),
         ]);
         if (cancelled) return;
@@ -193,7 +229,16 @@ export default function JudgeWorkplacePage() {
         refreshDrafts();
         if (heatItems[0]) {
           setHeatId(heatItems[0].id);
-          await loadStart(authToken, heatItems[0].id);
+          try {
+            await loadStart(authToken, heatItems[0].id);
+          } catch (err) {
+            setStartList([]);
+            setError(
+              err instanceof ApiError
+                ? err.message
+                : "Не удалось загрузить стартовый список заезда",
+            );
+          }
         } else if (user?.role === "judge") {
           setError("Судья не назначен на заезд этого события.");
         }
@@ -235,6 +280,7 @@ export default function JudgeWorkplacePage() {
     const working = loadWorkingSheet(userId, eventId, formIdentity);
     if (working) {
       setCriteria(working.criteria);
+      setJudgePlacement(working.judge_placement ?? "");
     } else if (mySheet && mySheet.heat_id === formIdentity.heat_id) {
       setCriteria(
         Object.fromEntries(engine.criteria.map((key) => [key, String(mySheet.criteria[key] ?? "")])),
@@ -267,6 +313,7 @@ export default function JudgeWorkplacePage() {
       heat_id: formIdentity.heat_id,
       attempt_no: formIdentity.attempt_no,
       criteria,
+      judge_placement: judgePlacement.trim() || undefined,
       expected_version: mySheet?.version ?? null,
       idempotency_key:
         loadWorkingSheet(userId, eventId, formIdentity)?.idempotency_key ?? crypto.randomUUID(),
@@ -282,24 +329,6 @@ export default function JudgeWorkplacePage() {
     switching,
     userId,
   ]);
-
-  const completeness = useMemo(() => {
-    if (!canModerate) return [];
-    return startList.map((entry) => {
-      const athlete = participants.find((p) => p.id === entry.participant_id);
-      const sheets = scores.filter(
-        (s) =>
-          s.participant_id === entry.participant_id &&
-          s.attempt_no === attemptNo &&
-          (heatId == null || s.heat_id === heatId),
-      );
-      return {
-        entry,
-        name: athlete?.full_name || `Участник ${entry.participant_id}`,
-        count: sheets.length,
-      };
-    });
-  }, [attemptNo, canModerate, heatId, participants, scores, startList]);
 
   function hasUnsavedCriteria(): boolean {
     return Object.values(criteria).some((v) => String(v).trim() !== "") || judgePlacement.trim() !== "";
@@ -319,6 +348,7 @@ export default function JudgeWorkplacePage() {
       heat_id: formIdentity.heat_id,
       attempt_no: formIdentity.attempt_no,
       criteria,
+      judge_placement: judgePlacement.trim() || undefined,
       expected_version: mySheet?.version ?? null,
       idempotency_key:
         loadWorkingSheet(userId, eventId, formIdentity)?.idempotency_key ?? crypto.randomUUID(),
@@ -503,6 +533,7 @@ export default function JudgeWorkplacePage() {
           heat_id: draft.heat_id,
           attempt_no: draft.attempt_no,
           criteria: draft.criteria,
+          judge_placement: draft.judge_placement ?? undefined,
           notes: draft.notes,
           expected_version: draft.expected_version,
           idempotency_key: draft.idempotency_key,
@@ -511,7 +542,7 @@ export default function JudgeWorkplacePage() {
         lines.push({
           id: draft.id,
           ok: true,
-          text: `Отправлено: участник ${draft.participant_id}, попытка ${draft.attempt_no}`,
+          text: `Отправлено: участник ${draft.participant_id}, выступление ${draft.attempt_no}`,
         });
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
@@ -564,155 +595,89 @@ export default function JudgeWorkplacePage() {
     }
   }
 
+  const saveBarLabel =
+    criteriaTotal != null
+      ? `Итог ${criteriaTotal}/${maxSheetTotal} · Сохранить и далее`
+      : mySheet
+        ? `Итог ${mySheet.total}/${maxSheetTotal} · Сохранить и далее`
+        : `Сохранить и далее`;
+
   return (
     <>
-      <AppHeader subtitle="Рабочее место судьи" />
-      <main id="main" className={styles.page}>
-        <section className={styles.hero}>
-          <p className={styles.kicker}>Рабочее место судьи</p>
-          <h1 className={styles.title}>{detail?.title || "Соревнование"}</h1>
-          <p className={styles.meta}>
-            {selectedCategory ? categoryDisplayLabel(selectedCategory) : "Категория не задана"}
-            {selectedHeat ? ` · Группа ${selectedHeat.heat_number}` : " · Группа не выбрана"}
-            {sportRoundTitle
-              ? ` · ${sportRoundTitle}`
-              : selectedHeat?.sport_round_id
-                ? " · Спортивный круг"
-                : ""}
-            {maxAttemptNo > 1 ? ` · ${attemptUnitLabel} ${attemptNo}` : ""}
+      <AppHeader subtitle="Рабочее место судьи" hideBottomNav />
+      <main id="main" className={styles.workPage}>
+        <header className={styles.compactBar}>
+          <p className={styles.compactLine}>{compactContext || detail?.title || "Соревнование"}</p>
+          <p className={styles.athleteLine}>
+            {currentEntry?.bib_number ? `№${currentEntry.bib_number} · ` : ""}
+            {currentAthlete?.full_name || "Выберите спортсмена в группе"}
           </p>
+          <div className={styles.statusInline}>
+            <span className={`${styles.pill} ${online ? styles.pillOk : styles.pillWarn}`}>
+              {online ? "Связь есть" : "Нет сети"}
+            </span>
+            {drafts.length > 0 ? <span className={styles.pill}>Очередь: {drafts.length}</span> : null}
+          </div>
           {engine?.training_scale ? (
             <p className={styles.trainingWarn} role="status">
               Учебная шкала. Не для официального протокола
             </p>
           ) : null}
-          <div className={styles.statusRow}>
-            <span className={`${styles.pill} ${online ? styles.pillOk : styles.pillWarn}`}>
-              {online ? "Связь есть" : "Нет сети"}
-            </span>
-            <span className={styles.pill}>В очереди: {drafts.length}</span>
-            {mySheet ? (
-              <>
-                <span className={styles.pill}>Итог: {mySheet.total}</span>
-                <span className={styles.pill}>Версия: {mySheet.version}</span>
-                {mySheet.judge_placement != null ? (
-                  <span className={styles.pill}>Место: {mySheet.judge_placement}</span>
-                ) : null}
-              </>
-            ) : (
-              <span className={styles.pill}>Лист не сохранён</span>
-            )}
+          <div className={styles.topActions}>
+            <button type="button" className={styles.iconBtn} onClick={() => setMenuOpen(true)}>
+              Меню и очередь
+            </button>
+            <Link className={styles.iconBtn} href={`/events/${eventId}/judge/ranking`}>
+              Рейтинг группы
+            </Link>
           </div>
           <details className={styles.techDetails}>
-            <summary>Подробнее</summary>
-            <p>
-              {engine?.engine ?? "—"}
-              {engine?.rules_pack ? ` · ${engine.rules_pack}` : ""}
-              {engine?.pack_status ? ` · ${engine.pack_status}` : ""}
-            </p>
+            <summary>Технические сведения</summary>
+            <p>Режим оценки: {engine?.engine ?? "—"}</p>
           </details>
-        </section>
+        </header>
 
-        {error ? <p className={styles.error} role="alert">{error}</p> : null}
-        {message ? <p className={styles.ok} role="status">{message}</p> : null}
-
-        <section className={styles.panel}>
-          <div className={`${styles.grid} ${styles.grid2}`}>
-            <label className={styles.label}>
-              Стартовая группа
-              <select
-                className={styles.control}
-                value={heatId ?? ""}
-                disabled={formLocked}
-                onChange={(e) => void onChangeHeat(Number(e.target.value))}
-              >
-                {heats.map((heat) => (
-                  <option key={heat.id} value={heat.id}>
-                    {heat.code} — {heat.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {maxAttemptNo > 1 ? (
-              <label className={styles.label}>
-                {attemptUnitLabel}
-                <select
-                  className={styles.control}
-                  value={attemptNo}
-                  disabled={formLocked}
-                  onChange={(e) => onChangeAttempt(Number(e.target.value))}
-                >
-                  {attemptOptions.map((n) => (
-                    <option key={n} value={n}>
-                      № {n}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
-          </div>
-        </section>
-
-        <section className={styles.panel}>
-          <div className={styles.athlete}>
-            <p className={styles.muted}>
-              Старт {currentEntry?.start_order ?? "—"}
-              {currentEntry?.bib_number ? ` · номер ${currentEntry.bib_number}` : ""}
-            </p>
-            <h2 className={styles.athleteName}>
-              {currentEntry?.bib_number ? `№${currentEntry.bib_number} · ` : ""}
-              {currentAthlete?.full_name || "Нет спортсмена в стартовом списке"}
-            </h2>
-            <p className={styles.next}>
-              Следующий:{" "}
-              {nextAthlete
-                ? `${nextEntry?.bib_number ? `№${nextEntry.bib_number} ` : ""}${nextAthlete.full_name}`
-                : "конец группы"}
-            </p>
-          </div>
-        </section>
+        {error ? (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        ) : null}
+        {message ? (
+          <p className={styles.ok} role="status">
+            {message}
+          </p>
+        ) : null}
 
         {engine && engine.engine !== "MANUAL_PLACE" && currentEntry && !switching ? (
           <form
             key={formKey ?? "empty"}
-            className={styles.panel}
+            className={styles.workForm}
             onSubmit={(e) => {
               void onSave(e, { advance: true });
             }}
           >
             {judgeWorkHint ? <p className={styles.muted}>{judgeWorkHint}</p> : null}
-            <p className={styles.muted}>
-              {engine.scale_note ? engine.scale_note : "Шкала задаётся правилами события."}
-            </p>
             {engine.placement_overrides_score ? (
-              <label className={styles.label}>
-                Место в протоколе
+              <label className={`${styles.scoreRow} ${styles.placementRow}`}>
+                <span className={styles.scoreLabel}>Место в группе</span>
                 <input
-                  className={`${styles.control} ${styles.scoreInput}`}
+                  className={styles.scoreInput}
                   type="number"
                   min={1}
                   step={1}
+                  inputMode="numeric"
                   value={judgePlacement}
                   disabled={formLocked}
                   onChange={(e) => setJudgePlacement(e.target.value)}
                 />
               </label>
             ) : null}
-            <div className={styles.criteria}>
-              {engine.criteria.map((key) => {
-                const hint =
-                  engine.criteria_hints_ru?.[key] ??
-                  `Оцените «${engine.criteria_labels_ru[key] || key}» по шкале судейства.`;
-                return (
-                <label key={key} className={styles.label}>
-                  <span className={styles.criterionHead}>
-                    {engine.criteria_labels_ru[key] || key}
-                    <span className={styles.criterionInfo} title={hint}>
-                      ⓘ
-                    </span>
-                  </span>
+            <div className={styles.scoreRows}>
+              {engine.criteria.map((key) => (
+                <label key={key} className={styles.scoreRow}>
+                  <span className={styles.scoreLabel}>{engine.criteria_labels_ru[key] || key}</span>
                   <input
-                    className={`${styles.control} ${styles.scoreInput}`}
+                    className={styles.scoreInput}
                     type="number"
                     inputMode="decimal"
                     min={engine.min_score ?? 0}
@@ -720,107 +685,128 @@ export default function JudgeWorkplacePage() {
                     step={engine.score_step ?? 0.1}
                     value={criteria[key] ?? ""}
                     disabled={formLocked}
-                    onChange={(e) =>
-                      setCriteria((prev) => ({ ...prev, [key]: e.target.value }))
-                    }
+                    onChange={(e) => setCriteria((prev) => ({ ...prev, [key]: e.target.value }))}
                   />
                 </label>
-              );
-              })}
+              ))}
             </div>
-            <div className={`${styles.actions} ${styles.dock}`} style={{ marginTop: "1rem" }}>
-              <button className={`btn btnPrimary ${styles.bigBtn}`} type="submit" disabled={formLocked}>
-                Сохранить и перейти дальше
-              </button>
-            </div>
-            <p className={styles.muted} style={{ marginTop: "0.5rem" }}>
-              Очередь: {drafts.length}. Связь: {online ? "есть" : "нет"}. Сохранение видно без прокрутки
-              на типовом телефоне при коротком листе.
-            </p>
           </form>
         ) : (
           <p className={styles.muted}>Для этого события структурированная оценка недоступна.</p>
         )}
 
-        <section className={styles.panel}>
-          <div className={styles.links}>
-            <Link href={`/events/${eventId}#scoring`}>Мой лист на событии</Link>
-            <Link href={`/events/${eventId}#heats`}>Стартовый список</Link>
-            <Link href={`/events/${eventId}#results`}>Разрешённые результаты</Link>
-            <Link href={`/events/${eventId}#scoreboard`}>Табло</Link>
-          </div>
-          {mySheet ? (
-            <p className={styles.muted} style={{ marginTop: "0.75rem" }}>
-              Сохранённый лист: итог {mySheet.total}, версия {mySheet.version}.
-            </p>
-          ) : (
-            <p className={styles.muted} style={{ marginTop: "0.75rem" }}>
-              Вашего листа по этой попытке ещё нет.
-            </p>
-          )}
-        </section>
+        {engine && currentEntry && !switching ? (
+          <footer className={styles.stickyBar}>
+            <button
+              type="button"
+              className={`btn btnPrimary ${styles.saveBtn}`}
+              disabled={formLocked}
+              onClick={() => void onSave(undefined, { advance: true })}
+            >
+              {saveBarLabel}
+            </button>
+          </footer>
+        ) : null}
 
-        <section className={styles.panel}>
-          <h2>Очередь оценок</h2>
-          <p className={styles.muted}>
-            Очередь хранится отдельно для вашего аккаунта. Автопубликации результатов нет.
-          </p>
-          <button
-            type="button"
-            className={`btn btnSecondary ${styles.bigBtn}`}
-            disabled={busy || drafts.length === 0}
-            onClick={() => void flushQueue()}
-          >
-            Отправить очередь вручную
-          </button>
-          {flushLog.map((line) => (
-            <p key={line.id} className={line.ok ? styles.ok : styles.error}>
-              {line.text}
-            </p>
-          ))}
-          {drafts.map((draft) => (
-            <div key={draft.id} className={styles.queueItem}>
-              Участник {draft.participant_id} · попытка {draft.attempt_no} · {draft.status}
-              {draft.lastError ? ` · ${draft.lastError}` : ""}
-            </div>
-          ))}
-        </section>
-
-        {canModerate ? (
-          <section className={styles.panel}>
-            <h2>Контроль полноты и ход заезда</h2>
-            <p className={styles.muted}>
-              Главный судья / организатор видит, сколько листов сдано. DNS/DNF и утверждение протокола
-              остаются на карточке события.
-            </p>
-            {completeness.map((row) => (
-              <p key={row.entry.id}>
-                {row.entry.start_order}. {row.name}: {row.count} лист(ов)
-                {row.entry.status === "dns"
-                  ? " · Не стартовал"
-                  : row.entry.status === "dnf"
-                    ? " · Не финишировал"
-                    : ""}
+        {menuOpen ? (
+          <>
+            <button
+              type="button"
+              className={styles.drawerBackdrop}
+              aria-label="Закрыть меню"
+              onClick={() => setMenuOpen(false)}
+            />
+            <aside className={styles.drawer} role="dialog" aria-label="Меню судьи">
+              <h2>Меню и очередь</h2>
+              <label className={styles.label}>
+                Стартовая группа
+                <select
+                  className={styles.control}
+                  value={heatId ?? ""}
+                  disabled={formLocked}
+                  onChange={(e) => void onChangeHeat(Number(e.target.value))}
+                >
+                  {heats.map((heat) => (
+                    <option key={heat.id} value={heat.id}>
+                      {heat.code} — {heat.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {maxAttemptNo > 1 ? (
+                <label className={styles.label} style={{ marginTop: "0.65rem" }}>
+                  {attemptUnitLabel}
+                  <select
+                    className={styles.control}
+                    value={attemptNo}
+                    disabled={formLocked}
+                    onChange={(e) => onChangeAttempt(Number(e.target.value))}
+                  >
+                    {attemptOptions.map((n) => (
+                      <option key={n} value={n}>
+                        № {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <p className={styles.muted} style={{ marginTop: "0.65rem" }}>
+                Следующий:{" "}
+                {nextAthlete
+                  ? `${nextEntry?.bib_number ? `№${nextEntry.bib_number} ` : ""}${nextAthlete.full_name}`
+                  : "конец группы"}
               </p>
-            ))}
-            <div className={styles.actions}>
+              <div className={styles.links}>
+                <Link href={`/events/${eventId}#scoring`} onClick={() => setMenuOpen(false)}>
+                  Карточка события
+                </Link>
+                <Link href={`/events/${eventId}#scoreboard`} onClick={() => setMenuOpen(false)}>
+                  Табло
+                </Link>
+              </div>
               <button
                 type="button"
-                className={`btn btnSecondary ${styles.bigBtn}`}
-                disabled={busy || !currentEntry}
-                onClick={() => void onAggregate()}
+                className="btn btnSecondary"
+                style={{ marginTop: "0.75rem", width: "100%" }}
+                disabled={busy || drafts.length === 0}
+                onClick={() => void flushQueue()}
               >
-                Посчитать итог попытки
+                Отправить очередь ({drafts.length})
               </button>
-              <Link className={`btn btnPrimary ${styles.bigBtn}`} href={`/events/${eventId}#protocol`}>
-                Протокол и экспорт
-              </Link>
-            </div>
-            <p className={styles.muted}>
-              Опубликованных результатов: {results.filter((r) => r.status === "published").length}.
-              Судья итоговый протокол не утверждает.
-            </p>
-          </section>
+              {flushLog.map((line) => (
+                <p key={line.id} className={line.ok ? styles.ok : styles.error}>
+                  {line.text}
+                </p>
+              ))}
+              {drafts.map((draft) => (
+                <div key={draft.id} className={styles.queueItem}>
+                  Участник {draft.participant_id} · выступление {draft.attempt_no} · {draft.status}
+                  {draft.judge_placement != null ? ` · место ${draft.judge_placement}` : ""}
+                  {draft.lastError ? ` · ${draft.lastError}` : ""}
+                </div>
+              ))}
+              {canModerate ? (
+                <div style={{ marginTop: "0.85rem" }}>
+                  <button
+                    type="button"
+                    className="btn btnSecondary"
+                    disabled={busy || !currentEntry}
+                    onClick={() => void onAggregate()}
+                  >
+                    Посчитать итог выступления
+                  </button>
+                </div>
+              ) : null}
+              <button
+                type="button"
+                className="btn btnPrimary"
+                style={{ marginTop: "0.75rem", width: "100%" }}
+                onClick={() => setMenuOpen(false)}
+              >
+                Закрыть
+              </button>
+            </aside>
+          </>
         ) : null}
       </main>
     </>

@@ -18,16 +18,16 @@ const CODE_TO_TAB: Record<string, string> = {
 };
 
 const CODE_HINT: Record<string, string> = {
-  documents: "Открыть документы",
-  categories: "Смотреть категории на обзоре",
-  officials: "Смотреть судейский корпус",
-  registration: "Заявки / регистрация",
-  roster: "Открыть состав",
-  medical: "Состав и медфлаги",
-  start_lists: "Заезды и стартовые списки",
-  day_starts_ready: "Контроль стартов",
-  day_medical_gate: "Медконтроль в составе",
-  day_protocol_filed: "Протоколы и ревизии",
+  documents: "Загрузить положение — открыть документы",
+  categories: "Задать категории — обзор события",
+  officials: "Назначить судейский корпус — обзор",
+  registration: "Открыть заявки",
+  roster: "Проверить состав участников",
+  medical: "Проверить допуск — открыть состав",
+  start_lists: "Сформировать стартовые списки — заезды",
+  day_starts_ready: "Проверить готовность стартов — заезды",
+  day_medical_gate: "Проверить допуск — состав",
+  day_protocol_filed: "Сдать протокол — раздел протокола",
 };
 
 type PreparationActionListProps = {
@@ -85,7 +85,12 @@ export function PreparationActionList({
                   ) : null}
                 </div>
               </div>
-              {canModerate ? <div className={styles.code}>{item.code}</div> : null}
+              {canModerate ? (
+                <details className={styles.code}>
+                  <summary>Технический код</summary>
+                  {item.code}
+                </details>
+              ) : null}
             </li>
           );
         })}

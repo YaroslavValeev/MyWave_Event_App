@@ -94,17 +94,24 @@ export function DayControlPanel({
               {linked ? "Вызвать" : disabledHint}
             </button>
           ) : linked ? (
-            <button type="button" className={styles.btn} disabled={!nextAthlete}>
-              Вызвать
+            <button
+              type="button"
+              className={styles.btn}
+              disabled
+              title="Следующий спортсмен будет доступен, когда очередь заезда подключена к API"
+            >
+              Вызвать недоступно
             </button>
-          ) : null}
+          ) : (
+            <p className={styles.hint}>{disabledHint ?? "Данные не подключены"}</p>
+          )}
         </article>
         <article className={styles.card}>
           <h3>Не допущены</h3>
           <p>{notEligibleCount} спортсмен(ов)</p>
           {medicalTotal > 0 ? (
             <p className={styles.hint}>
-              Проверить медицинский допуск — {medicalConfirmed} из {medicalTotal} подтверждены.
+              Проверить допуск — {medicalConfirmed} из {medicalTotal} подтверждены.
               Осталось {medicalLeft} спортсмена.
             </p>
           ) : (
