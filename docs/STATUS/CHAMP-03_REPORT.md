@@ -1,7 +1,8 @@
 # CHAMP-03 — спортивные круги, русский мобильный UI, цифровой чек-лист
 
 Дата: 2026-12-27  
-Ветка PR: `cursor/champ-03-sport-rounds-60fe` (+ дожим `cursor/champ-032-judge-lcq-path-60fe`)  
+SHA: `3cb8f1d`  
+Ветка PR: `cursor/champ-03-sport-rounds-60fe`  
 PR: https://github.com/YaroslavValeev/MyWave_Event_App/pull/26 (DRAFT only — без merge / push в main / деплоя / публикации)  
 Пилот Xiaomi: **не трогали**  
 Не смешивать с draft PR #24 (`cursor/champ-integration-regression`) и PR #25 (`cursor/pilot-ui-polish-e3d8`)
