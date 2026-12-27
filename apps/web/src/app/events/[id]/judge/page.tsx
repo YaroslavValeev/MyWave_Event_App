@@ -206,14 +206,15 @@ export default function JudgeWorkplacePage() {
     let cancelled = false;
     async function load() {
       try {
-        const [event, cats, parts, heatItems, rounds, scoring, judgeScores, resultItems] =
+        // Engine without heat/category can resolve a wrong default pack (e.g. WSWS).
+        // Load scoring meta only after heatId is known (see effect below).
+        const [event, cats, parts, heatItems, rounds, judgeScores, resultItems] =
           await Promise.all([
           getEventDetail(authToken, eventId),
           listCategories(authToken, eventId).catch(() => []),
           listParticipants(authToken, eventId).catch(() => []),
           listHeats(authToken, eventId).catch(() => []),
           listSportRounds(authToken, eventId).catch(() => []),
-          getScoringEngine(authToken, eventId).catch(() => null),
           listJudgeScores(authToken, eventId).catch(() => []),
           listResults(authToken, eventId).catch(() => []),
         ]);
@@ -223,7 +224,6 @@ export default function JudgeWorkplacePage() {
         setParticipants(parts);
         setHeats(heatItems);
         setSportRounds(rounds);
-        setEngine(scoring);
         setScores(judgeScores);
         setResults(resultItems);
         refreshDrafts();

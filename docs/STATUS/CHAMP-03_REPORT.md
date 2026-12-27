@@ -224,7 +224,7 @@ Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / у
 | 3. Агрегация мест | DONE | `resolve_heat_placements` без `round(mean)`; contested → ГС; тест через aggregate API |
 | 4. Cable | DONE | `best_attempt_no`; одно выступление только с исключением; no-ties на publish; re-aggregate merge; `IWWF_CABLE_TI_2025` без DRAFT + `…_2026_DRAFT` |
 | 5. Official | DONE | `competition_start_type` TEST/OFFICIAL; ГС = appointment на событии; все publish-пути; default deny |
-| 6. Переходы кругов | DONE | `POST …/form-next-from-places`; E2E N=8; убран `or True`; Playwright UX с реальными кнопками |
+| 6. Переходы кругов | DONE | `POST …/form-next-from-places`; API E2E N=8 и N=13 (qual→semi→final); UI-кнопка + Playwright клик N=8; убран `or True` в bracket HTTP |
 | 7. Дисциплины | DONE | `wakeskim_boat_short` (0640131811Я) / `wakesurf_boat_long` (0640141811Я), Appendix C; не B/EIC |
 | 8. Migration FK | DONE | `test_champ032_heats_fk_migration.py` — полная копия БД, IDs/связи, `PRAGMA foreign_key_check`, повторный прогон |
 | schedule-hint | DONE | Только поля текущего Event; без дат → «Даты не заданы» (без Казани) |
@@ -236,7 +236,7 @@ Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / у
 | Судья fullscreen + sticky «Сохранить и далее» | DONE |
 | Рейтинг группы — отдельный экран | DONE |
 | DayControl `onCallNext` / disable | DONE |
-| Вкладки не обрезаются на 360/390 | DONE |
+| Вкладки не обрезаются на 360/390 | DONE (компактный nav; на 360 под пультом — скролл) |
 | Казань-расписание чужого события | DONE (API+UI) |
 | Скрыть «Подать заявку» у организатора | DONE |
 | Русификация рабочих экранов | DONE (техблок под «Технические сведения») |
@@ -245,10 +245,16 @@ Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / у
 
 ### Доказательства
 
-- API: **178** pytest green (локально на merge).
+- API: **179** pytest green (локально).
 - Screenshots: `/opt/cursor/artifacts/champ032-*.png`, `docs/STATUS/champ-03/champ032-*.png`
-- Playwright: `e2e/tests/champ032-ux.spec.ts`, `champ032-screenshots.spec.ts`
+- Playwright: `champ032-ux`, `champ032-screenshots`, `champ032-form-next` (кнопка N=8)
 - PR **DRAFT**; #24/#25/main/пилот не трогали.
+
+### Осталось / риски для следующего ревью
+
+- Playwright N=13 «до финала» кнопками ещё нет (API N=13 закрыт; UI-кнопка проверена на N=8).
+- На 360 у судьи критерий «Разнообразие» может уходить под sticky-панель — нужен ещё один проход по плотности формы.
+- Вкладки Подготовка|Проведение|Итоги на 360 ниже пульта (не в первом экране без скролла).
 
 ### Вопросы главному судье
 

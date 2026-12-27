@@ -30,7 +30,7 @@ export default defineConfig({
     },
     {
       name: "champ032",
-      testMatch: /champ032-(ux|screenshots)\.spec\.ts/,
+      testMatch: /champ032-(ux|screenshots|form-next)\.spec\.ts/,
       use: { baseURL: WEB, browserName: "chromium" },
     },
   ],

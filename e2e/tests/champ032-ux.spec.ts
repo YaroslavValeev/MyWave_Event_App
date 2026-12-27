@@ -158,7 +158,9 @@ test.describe("CHAMP-03.2 UX", () => {
     });
     const hint = await hintRes.json();
     expect(resolveScheduleClient(detail, hint)).toBe("no_dates");
-    expect(hint.summary).toContain("Торфяная");
+    expect(hint.summary).toBe("Даты не заданы");
+    expect(hint.summary).not.toContain("Торфяная");
+    expect(hint.summary).not.toContain("Казань");
   });
 
   test("judge saves score via API (UI click when CORS allows)", async ({ request, page }) => {

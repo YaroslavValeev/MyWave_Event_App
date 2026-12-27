@@ -45,6 +45,125 @@ async function snap(page: Page, name: string) {
   await page.screenshot({ path: path.join(DOC, file), fullPage: false });
 }
 
+async function insertCategory(eventId: number, code: string, title: string, discipline: string) {
+  const { execFileSync } = await import("child_process");
+  const db = process.env.E2E_SQLITE_PATH || "/tmp/champ032.db";
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const out = execFileSync(
+        "sqlite3",
+        [
+          db,
+          "PRAGMA busy_timeout=8000;",
+          `INSERT INTO categories (event_id, code, title, discipline) VALUES (${eventId}, '${code}', '${title}', '${discipline}');`,
+          "SELECT last_insert_rowid();",
+        ],
+        { encoding: "utf8" },
+      ).trim();
+      const id = Number(out.split("\n").pop());
+      if (!Number.isFinite(id) || id < 1) throw new Error(`category insert failed: ${out}`);
+      return id;
+    } catch (err) {
+      lastErr = err;
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+async function seedLiveEvent(request: APIRequestContext, stamp: number) {
+  const org = await devLogin(request, `shot-org-${stamp}@example.com`, "organizer");
+  const created = await request.post(`${API}/api/v1/events`, {
+    headers: org.headers,
+    data: {
+      slug: `shot-${stamp}`,
+      title: "CHAMP-03.2 Live",
+      status: "registration_open",
+      city: null,
+    },
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const eventId = (await created.json()).id as number;
+
+  await request.put(`${API}/api/v1/events/${eventId}/rules-profile`, {
+    headers: org.headers,
+    data: {
+      governing_body: "FVLS",
+      sanction_body: "IWWF",
+      discipline_codes: ["wakesurf_boat"],
+      scoring_mode: "structured",
+    },
+  });
+
+  // No public POST /categories — seed category into the live API SQLite.
+  const categoryId = await insertCategory(eventId, `ws-${stamp}`, "Открытая", "wakesurf_boat");
+
+  const roundRes = await request.post(`${API}/api/v1/events/${eventId}/sport-rounds`, {
+    headers: org.headers,
+    data: {
+      category_id: categoryId,
+      round_kind: "qualification",
+      code: "q1",
+      title_ru: "Квалификация",
+      rules_pack_id: "IWWF_WAKESURF_2026_DRAFT",
+      bracket_pack_id: "RU_808_APP_C_DRAFT",
+    },
+  });
+  expect(roundRes.ok(), await roundRes.text()).toBeTruthy();
+  const sportRoundId = (await roundRes.json()).id as number;
+
+  const athlete = await devLogin(request, `shot-a-${stamp}@example.com`, "participant");
+  const app = await request.post(`${API}/api/v1/events/${eventId}/applications`, {
+    headers: athlete.headers,
+    data: { category_id: categoryId },
+  });
+  const pid = (await app.json()).id as number;
+  await request.patch(`${API}/api/v1/events/${eventId}/applications/${pid}`, {
+    headers: org.headers,
+    data: { status: "accepted" },
+  });
+  // Rename for readable judge header
+  const { execFileSync } = await import("child_process");
+  execFileSync(
+    "sqlite3",
+    [
+      process.env.E2E_SQLITE_PATH || "/tmp/champ032.db",
+      `UPDATE participants SET full_name='c32-ath' WHERE id=${pid};`,
+    ],
+    { encoding: "utf8" },
+  );
+  await request.patch(`${API}/api/v1/events/${eventId}/status`, {
+    headers: org.headers,
+    data: { status: "live" },
+  });
+
+  const heat = await request.post(`${API}/api/v1/events/${eventId}/heats`, {
+    headers: org.headers,
+    data: {
+      code: "G1",
+      title: "Группа 1",
+      heat_number: 1,
+      category_id: categoryId,
+      sport_round_id: sportRoundId,
+    },
+  });
+  expect(heat.ok(), await heat.text()).toBeTruthy();
+  const heatId = (await heat.json()).id as number;
+  await request.post(`${API}/api/v1/events/${eventId}/heats/${heatId}/start-list`, {
+    headers: org.headers,
+    data: { participant_id: pid, start_order: 1, bib_number: "12" },
+  });
+
+  const judge = await devLogin(request, `shot-j-${stamp}@example.com`, "judge");
+  await request.post(`${API}/api/v1/events/${eventId}/judge-assignments`, {
+    headers: org.headers,
+    data: { judge_user_id: judge.userId, heat_id: heatId },
+  });
+
+  return { org, judge, eventId, heatId };
+}
+
 const VIEWPORTS = [
   { name: "org-360", w: 360, h: 800, role: "organizer" as const },
   { name: "org-390", w: 390, h: 844, role: "organizer" as const },
@@ -61,43 +180,27 @@ test.describe("CHAMP-03.2 evidence screenshots", () => {
 
   for (const vp of VIEWPORTS) {
     test(`capture ${vp.name}`, async ({ browser, request }) => {
-      const stamp = Date.now();
-      const org = await devLogin(request, `shot-org-${stamp}@example.com`, "organizer");
-      const created = await request.post(`${API}/api/v1/events`, {
-        headers: org.headers,
-        data: {
-          slug: `shot-${stamp}`,
-          title: "CHAMP-03.2 Evidence",
-          status: "registration_open",
-          starts_at: "2026-09-01T09:00:00Z",
-          city: "Тестград",
-        },
-      });
-      const eventId = (await created.json()).id as number;
-
-      let session = org;
-      let url = `${WEB}/events/${eventId}`;
-      if (vp.role === "judge") {
-        const judge = await devLogin(request, `shot-j-${stamp}@example.com`, "judge");
-        const heat = await request.post(`${API}/api/v1/events/${eventId}/heats`, {
-          headers: org.headers,
-          data: { code: "G1", title: "Группа 1" },
-        });
-        const heatId = (await heat.json()).id as number;
-        await request.post(`${API}/api/v1/events/${eventId}/judge-assignments`, {
-          headers: org.headers,
-          data: { judge_user_id: judge.userId, heat_id: heatId },
-        });
-        session = judge;
-        url = `${WEB}/events/${eventId}/judge`;
-      }
+      const stamp = Date.now() + Math.floor(Math.random() * 1000);
+      const seeded = await seedLiveEvent(request, stamp);
+      const session = vp.role === "judge" ? seeded.judge : seeded.org;
+      const url =
+        vp.role === "judge"
+          ? `${WEB}/events/${seeded.eventId}/judge`
+          : `${WEB}/events/${seeded.eventId}`;
 
       const context = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
       const page = await context.newPage();
       await injectSession(page, session.token, session.user);
       await page.goto(url);
-      await page.waitForTimeout(2500);
-      await expect(page.locator("body")).toBeVisible();
+      if (vp.role === "judge") {
+        await expect(page.getByText(/Место в группе|Сохранить и далее/i).first()).toBeVisible({
+          timeout: 20_000,
+        });
+      } else {
+        await expect(page.getByText(/Пульт проведения|CHAMP-03\.2 Live/i).first()).toBeVisible({
+          timeout: 20_000,
+        });
+      }
       await snap(page, vp.name);
       await context.close();
     });
