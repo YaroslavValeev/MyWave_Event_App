@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywavewake.ru/schemas/sport/sport_round.schema.json",
+  "title": "SportRound",
+  "description": "Спортивный круг категории. DRAFT CHAMP-03. Существующие Heat без sport_round_id не получают квалификацию автоматически.",
+  "type": "object",
+  "required": [
+    "id",
+    "event_id",
+    "category_id",
+    "round_kind",
+    "code",
+    "title_ru",
+    "status",
+    "rules_pack_id"
+  ],
+  "properties": {
+    "id": { "type": "integer" },
+    "event_id": { "type": "integer" },
+    "category_id": { "type": "integer" },
+    "discipline_code": {
+      "type": ["string", "null"],
+      "description": "Код дисциплины каталога (wakeboard_boat, wakeboard_cable, wakesurf_boat, …)"
+    },
+    "round_kind": {
+      "type": "string",
+      "enum": [
+        "qualification",
+        "lcq",
+        "quarterfinal",
+        "semifinal",
+        "final"
+      ]
+    },
+    "code": { "type": "string", "maxLength": 64 },
+    "title_ru": { "type": "string", "maxLength": 255 },
+    "sort_order": { "type": "integer", "minimum": 0 },
+    "status": {
+      "type": "string",
+      "enum": ["planned", "ready", "live", "completed", "cancelled"]
+    },
+    "rules_pack_id": { "type": "string" },
+    "bracket_pack_id": { "type": ["string", "null"] },
+    "bracket_version": { "type": ["string", "null"] },
+    "lcq_enabled": {
+      "type": ["boolean", "null"],
+      "description": "null = ещё не решено; true/false после решения главного судьи"
+    },
+    "notes": { "type": ["string", "null"] }
+  }
+}

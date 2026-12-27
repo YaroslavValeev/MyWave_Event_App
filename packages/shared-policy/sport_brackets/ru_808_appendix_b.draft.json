@@ -1,0 +1,111 @@
+{
+  "pack_id": "RU_808_APP_B_DRAFT",
+  "status": "DRAFT",
+  "title_ru": "№808 Приложение В — круги вейкборд (катер / электротяга / ПОДА)",
+  "source": {
+    "authority": "Минспорт России",
+    "document": "Правила вида спорта «Воднолыжный спорт»",
+    "order": "приказ от 01.10.2025 №808",
+    "section": "п. 3.4",
+    "appendix": "Приложение В",
+    "disciplines": [
+      "вейкборд - катер",
+      "вейкборд - электротяга",
+      "ПОДА - вейкборд - электротяга"
+    ],
+    "checked_at": "2026-12-27",
+    "checked_urls": [
+      "https://bazanpa.ru/minsport-rossii-pravila-ot01102025-h6894396/",
+      "https://base.garant.ru/412843591/5da741911cf9399494368b18de80fbe8/"
+    ]
+  },
+  "invariants": {
+    "max_group_size": 6,
+    "preferred_group_sizes": [4, 5],
+    "advance_by": "place_within_group",
+    "not_by": "raw_score_across_groups",
+    "final_size_default": 6,
+    "lcq_optional": true,
+    "lcq_decision_owner": "chief_judge",
+    "withdrawals_dns_dnf_dq_reride": "handled_outside_bracket_formula"
+  },
+  "entries": {
+    "3": {
+      "qualification": { "groups": [3], "advance": null },
+      "lcq": null,
+      "quarterfinal": null,
+      "semifinal": null,
+      "final": { "groups": [3], "actual_size": 3 }
+    },
+    "6": {
+      "qualification": { "groups": [6], "advance": null },
+      "lcq": null,
+      "quarterfinal": null,
+      "semifinal": null,
+      "final": { "groups": [6], "actual_size": 6 }
+    },
+    "8": {
+      "qualification": {
+        "groups": [4, 4],
+        "advance": { "top_each": 2, "to": "final" },
+        "total": 8
+      },
+      "lcq": {
+        "groups": [4],
+        "advance": { "top_each": 2, "to": "final" },
+        "total": 4
+      },
+      "quarterfinal": null,
+      "semifinal": null,
+      "final": { "groups": [6], "actual_size": 6 }
+    },
+    "13": {
+      "qualification": {
+        "groups": [4, 4, 5],
+        "advance": { "top_each": 3, "to": "semifinal" },
+        "total": 13
+      },
+      "lcq": {
+        "groups": [4],
+        "advance": { "top_each": 1, "to": "semifinal", "label_ru": "Победитель в полуфинал" },
+        "total": 4
+      },
+      "quarterfinal": null,
+      "semifinal": {
+        "groups": [5, 5],
+        "advance": { "top_each": 3, "to": "final" },
+        "total": 10
+      },
+      "final": { "groups": [6], "actual_size": 6 }
+    },
+    "29": {
+      "qualification": {
+        "groups": [4, 5, 5, 5, 5, 5],
+        "advance": { "top_each": 3, "to": "quarterfinal" },
+        "total": 29
+      },
+      "lcq": {
+        "groups": [6, 5],
+        "advance": { "top_each": 1, "to": "quarterfinal", "label_ru": "Победитель в четвертьфинал" },
+        "total": 11
+      },
+      "quarterfinal": {
+        "groups": [5, 5, 5, 5],
+        "advance": { "top_each": 3, "to": "semifinal" },
+        "total": 20
+      },
+      "semifinal": {
+        "groups": [6, 6],
+        "advance": { "top_each": 3, "to": "final" },
+        "total": 12
+      },
+      "final": { "groups": [6], "actual_size": 6 }
+    }
+  },
+  "notes": [
+    "Для N=3 и N=6 промежуточных кругов нет: квалификация и финал совпадают по составу.",
+    "Решение о проведении последнего шанса принимает главный судья (п. 3.4).",
+    "Снятия, DNS/DNF, дисквалификации и перезаезды не меняют таблицу размеров групп; состав корректируется отдельно.",
+    "Пакет DRAFT до согласования главным судьёй."
+  ]
+}

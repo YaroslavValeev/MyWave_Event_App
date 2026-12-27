@@ -1181,6 +1181,7 @@ export type HeatOut = {
   id: number;
   event_id: number;
   category_id: number | null;
+  sport_round_id?: number | null;
   code: string;
   title: string;
   heat_number: number;

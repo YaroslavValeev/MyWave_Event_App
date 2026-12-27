@@ -52,6 +52,7 @@ def create_heat(
     title: str,
     heat_number: int = 1,
     category_id: int | None = None,
+    sport_round_id: int | None = None,
     scheduled_at: datetime | None = None,
     notes: str | None = None,
     audit_enabled: bool = True,
@@ -63,10 +64,12 @@ def create_heat(
         cat = db.get(Category, category_id)
         if cat is None or cat.event_id != event_id:
             raise EventServiceError("invalid_category", "Category not found for event", 400)
+    # sport_round_id остаётся null для legacy; авто-квалификацию не выставляем.
 
     heat = Heat(
         event_id=event_id,
         category_id=category_id,
+        sport_round_id=sport_round_id,
         code=code.strip()[:64],
         title=title.strip()[:255],
         heat_number=heat_number,

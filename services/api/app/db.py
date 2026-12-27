@@ -246,6 +246,22 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                 )
             )
 
+        # CHAMP-03: Heat.sport_round_id nullable; never backfill qualification onto legacy heats.
+        heat_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(heats)")).fetchall()
+        }
+        if heat_cols and "sport_round_id" not in heat_cols:
+            conn.execute(
+                text("ALTER TABLE heats ADD COLUMN sport_round_id INTEGER")
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_heats_sport_round_id "
+                    "ON heats (sport_round_id)"
+                )
+            )
+
 
 def get_engine():
     if _engine is None:

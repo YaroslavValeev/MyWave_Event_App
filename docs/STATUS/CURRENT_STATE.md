@@ -1,7 +1,7 @@
 # CURRENT_STATE
 
-Дата: 2026-12-26
-Версия продукта: **0.5.23** локально (CHAMP-01: heat-scoped агрегация, lock смены заезда, 409 на повтор ключа с другими оценками). Staging web по-прежнему `b393adb` / API **0.5.20**, пока нет отдельной приёмки и свободного диска VPS.
+Дата: 2026-12-27
+Версия продукта: **0.5.24-draft** локально (CHAMP-03: SportRound + DRAFT brackets №808/IWWF; UI частично). Staging web по-прежнему `b393adb` / API **0.5.20**, пока нет отдельной приёмки и свободного диска VPS. Пилот Xiaomi **не** обновлялся.
 Путь до DoD v1 (аудит): ~**80%** — остаток почти целиком **пилот на площадке**, не «дыры» ядра Stage 1.
 План дожима: [NEXT_HARDENING_PLAN.md](../OPERATIONS/NEXT_HARDENING_PLAN.md).
 Программа Champ modernization: [CHAMP_MODERNIZATION_PROGRAM.md](./CHAMP_MODERNIZATION_PROGRAM.md).
@@ -36,6 +36,7 @@
 - **CHAMP-02 Isolation Gate (локально, не production):** стенд поднимается из чистого checkout на новом временном каталоге, без реальных `.env`, с эфемерным SECRET_KEY, без SMTP/LLM/Telegram. `dev-login` только loopback. Повтор после потерянного HTTP-ответа не создаёт дубль листа. Xiaomi 14 по-прежнему NOT RUN до решения владельца.
 
 - **CHECKLIST-01 P0 (feature branch, не production):** каталог организатора, импорт с сайта, экземпляр 73 пунктов, предпросмотры official/sport/spectator. Внутренний чек-лист и official/sport preview требуют организатора; spectator показывает ФИО только с согласием публикации; ключ импорта привязан к одному событию.
+- **CHAMP-03 (ветка DRAFT, не production):** модель кругов + формулы №808 В/С / IWWF Appendix B (контрольные N); legacy heats без авто-квалификации; пакеты DRAFT до ГС; частичный RU UI (пульт, чек-лист select, судья). Полный day-console и автозакрытие 73 пунктов — pending. См. [CHAMP-03_REPORT.md](./CHAMP-03_REPORT.md).
 
 ## Частично / нет
 

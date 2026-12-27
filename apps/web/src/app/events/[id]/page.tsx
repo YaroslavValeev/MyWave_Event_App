@@ -9,6 +9,7 @@ import { EventSectionNav } from "@/components/EventSectionNav";
 import { JourneyGuidancePanel } from "@/components/JourneyGuidancePanel";
 import { EligibilityStaffPanel } from "@/components/EligibilityStaffPanel";
 import { LiveScoreboardPanel } from "@/components/LiveScoreboardPanel";
+import { DayControlPanel } from "@/components/DayControlPanel";
 import { OrganizerChecklistPanel } from "@/components/OrganizerChecklistPanel";
 import { PreparationActionList } from "@/components/PreparationActionList";
 import { PublicationFeedPanel } from "@/components/PublicationFeedPanel";
@@ -1127,18 +1128,36 @@ export default function EventDetailPage() {
 
             <JourneyGuidancePanel eventId={String(eventId)} />
 
+            <DayControlPanel
+              eventId={String(eventId)}
+              canJudge={canJudge}
+              canModerate={canModerate}
+              isTrainingEvent={detail.status === "draft" || Boolean(detail.archived)}
+              nowOnWater={
+                liveHeat
+                  ? `${liveHeat.code} · ${liveHeat.title}${liveHeat.status === "on_water" ? " — на воде" : ""}`
+                  : null
+              }
+              nextAthlete={null}
+              medicalConfirmed={participants.filter((p) => p.has_medical_cert).length}
+              medicalTotal={participants.length}
+              judgesAssigned={0}
+              judgesNeeded={3}
+              roundReadyHint="Решение о последнем шансе принимает главный судья. Переходы — по местам в группах."
+            />
+
             {liveHeat ? (
               <div className={styles.liveBar} role="status">
                 <div>
                   <strong>Сейчас: {liveHeat.title}</strong>
                   <p className={styles.muted} style={{ margin: "0.25rem 0 0" }}>
-                    Заезд {liveHeat.code}
+                    Стартовая группа {liveHeat.code}
                     {liveHeat.status === "on_water" ? " — на воде" : " — готов к старту"}
                   </p>
                 </div>
                 {allowedTabs.includes("heats") ? (
                   <button type="button" className="btn btnPrimary btnSm" onClick={() => selectTab("heats")}>
-                    К заездам
+                    К группам
                   </button>
                 ) : null}
               </div>

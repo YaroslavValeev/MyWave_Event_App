@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CHAMP-03 (DRAFT): спортивные круги `SportRound` + nullable `Heat.sport_round_id` без авто-квалификации; DRAFT bracket packs №808 В/С и IWWF Wakesurf 2026 Appendix B; тесты N=3/6/8/13/29; DRAFT scoring `IWWF_WAKESURF_EIDV_2026` (4×1–10, сумма); RU UI частично (пульт проведения, компактный чек-лист, судья «Сохранить и перейти дальше»). Staging/пилот Xiaomi не трогали.
 - CHAMP-02 Isolation Gate: изолированный HTTPS-стенд из чистого checkout, новый временный каталог, эфемерный SECRET_KEY, SMTP/LLM/Telegram выключены, `dev-login` только с loopback, повтор после потерянного ответа не двоит лист. Staging не выкладывался.
 - CHAMP-01 / 0.5.23: агрегация панели требует `heat_id` при наличии заездов; смена заезда не переносит черновик; назначения первого заезда грузятся сразу; повтор Idempotency-Key с другими оценками → 409. Staging не выкладывался.
 - CHAMP-01 / 0.5.22: назначение судьи Judge→Event→Heat; уникальность листа с Heat ID; ФИО только назначенному судье; обязательный `expected_version`; запрет подмены engine. Миграция только на копии/тестовой БД. Staging не выкладывался.

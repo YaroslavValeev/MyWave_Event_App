@@ -26,12 +26,37 @@ export const HEAT_STATUS_LABELS: Record<string, string> = {
 
 export const ENTRY_STATUS_LABELS: Record<string, string> = {
   scheduled: "В списке",
-  checked_in: "Регистрация",
+  checked_in: "Явка подтверждена",
   ready: "Готов",
   on_water: "На воде",
   completed: "Финиш",
   dns: "Не стартовал",
   dnf: "Не финишировал",
+};
+
+/** CHAMP-03: спортивные круги — UI only; API codes unchanged. */
+export const ROUND_KIND_LABELS: Record<string, string> = {
+  qualification: "Квалификация",
+  lcq: "Последний шанс",
+  quarterfinal: "Четвертьфинал",
+  semifinal: "Полуфинал",
+  final: "Финал",
+};
+
+export const ROLE_LABELS_UI: Record<string, string> = {
+  organizer: "Организатор",
+  judge: "Судья",
+  support: "Помощник",
+  participant: "Участник",
+  spectator: "Зритель",
+  admin: "Администратор",
+};
+
+export const PHASE_LABELS_UI: Record<string, string> = {
+  prep: "Подготовка",
+  day: "День соревнований",
+  wrap: "Итоги",
+  after: "Итоги",
 };
 
 export const PROTOCOL_STATUS_LABELS: Record<string, string> = {
