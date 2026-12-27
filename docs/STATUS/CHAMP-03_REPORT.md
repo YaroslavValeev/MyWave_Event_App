@@ -1,7 +1,7 @@
 # CHAMP-03 — спортивные круги, русский мобильный UI, цифровой чек-лист
 
 Дата: 2026-12-27  
-SHA: `2553c15` (rebase на main `aa3199b`)  
+SHA tip: см. HEAD ветки `cursor/champ-03-sport-rounds-60fe` (rebase на main `aa3199b`)  
 Ветка PR: `cursor/champ-03-sport-rounds-60fe`  
 PR: https://github.com/YaroslavValeev/MyWave_Event_App/pull/26 (DRAFT only — без merge / push в main / деплоя / публикации)  
 Пилот Xiaomi: **не трогали**  
