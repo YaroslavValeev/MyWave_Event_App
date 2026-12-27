@@ -91,8 +91,10 @@ import {
   ENTRY_STATUS_LABELS,
   PROTOCOL_KIND_LABELS,
   categoryDisplayLabel,
+  disciplineDisplayLabel,
   labelOf,
 } from "@/lib/labels";
+import { resolveScheduleSection } from "@/lib/schedule-hint";
 import { medicalStatus, medicalSummary } from "@/lib/medical-status";
 import { isBroadcastRole, isJudgeRole, isStaffRole } from "@/lib/roles";
 import {
@@ -526,8 +528,8 @@ export default function EventDetailPage() {
     if (!token || !canOrganize) return;
     try {
       setProtocolRevisions(await listProtocolRevisions(token, eventId));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось загрузить ревизии протокола");
+    } catch {
+      setProtocolRevisions([]);
     }
   }, [canOrganize, eventId]);
 
@@ -753,6 +755,7 @@ export default function EventDetailPage() {
             heat_id: draft.heat_id,
             attempt_no: draft.attempt_no,
             criteria: draft.criteria,
+            judge_placement: draft.judge_placement ?? undefined,
             notes: draft.notes,
             expected_version: draft.expected_version,
             idempotency_key: draft.idempotency_key,
@@ -982,6 +985,19 @@ export default function EventDetailPage() {
     }
   }
 
+  async function onCallNextAthlete() {
+    const token = getStoredToken();
+    if (!token || !canModerate || !queueStartListLinked || queueHeatId == null) return;
+    const nextId = dayControl.nextEntryId;
+    if (nextId == null) return;
+    const entry = startList.find((e) => e.id === nextId);
+    if (!entry) return;
+    if (selectedHeatId !== queueHeatId) {
+      setSelectedHeatId(queueHeatId);
+    }
+    await onEntryStatus(entry, "on_water");
+  }
+
   async function onEntryStatus(entry: StartListEntryOut, status: string) {
     const token = getStoredToken();
     if (!token || !canModerate || !selectedHeatId) return;
@@ -1041,6 +1057,7 @@ export default function EventDetailPage() {
         dataConnected: false as const,
         nowOnWater: null as string | null,
         nextAthlete: null as string | null,
+        nextEntryId: null as number | null,
         awaitingScoresCount: undefined as number | undefined,
         unassignedJudgesCount: undefined as number | undefined,
         judgesAssigned: 0,
@@ -1085,6 +1102,7 @@ export default function EventDetailPage() {
       dataConnected: true as const,
       nowOnWater,
       nextAthlete,
+      nextEntryId: nextEntry?.id ?? null,
       awaitingScoresCount,
       unassignedJudgesCount,
       judgesAssigned,
@@ -1112,7 +1130,7 @@ export default function EventDetailPage() {
         owner: "организатор",
       },
       draft_rules_pack: {
-        label: "Пакет правил DRAFT / не подтверждён на сервере",
+        label: "Пакет правил в черновике — нужно подтверждение главного судьи",
         owner: "главный судья",
       },
       no_published_results_or_protocol_captures: {
@@ -1120,7 +1138,7 @@ export default function EventDetailPage() {
         owner: "организатор / секретарь",
       },
       chief_judge_required: {
-        label: "Нужно назначение главного судьи (роль chief_judge)",
+        label: "Назначить главного судьи в составе официальных лиц",
         owner: "главный судья",
       },
     };
@@ -1160,6 +1178,11 @@ export default function EventDetailPage() {
       cancelled = true;
     };
   }, [eventId, heats, selectedHeatId]);
+
+  const scheduleSection = useMemo(
+    () => (detail ? resolveScheduleSection(detail, hint) : null),
+    [detail, hint],
+  );
 
   const tabs: { id: TabId; label: string }[] = [
     { id: "overview", label: "Обзор" },
@@ -1260,8 +1283,6 @@ export default function EventDetailPage() {
               </dl>
             </section>
 
-            <JourneyGuidancePanel eventId={String(eventId)} />
-
             <DayControlPanel
               eventId={String(eventId)}
               canJudge={Boolean(user && isJudgeRole(user.role))}
@@ -1287,9 +1308,20 @@ export default function EventDetailPage() {
                   ? "Официальный протокол готов к экспорту."
                   : "Перед публикацией проверьте результаты и вложения протокола."
               }
+              onCallNext={
+                canModerate && dayControl.dataConnected ? () => void onCallNextAthlete() : undefined
+              }
               onCheckMedical={canModerate ? () => selectTab("participants") : undefined}
               onAssignJudge={canModerate ? () => selectTab("heats") : undefined}
             />
+
+            <EventSectionNav
+              activeTab={tab}
+              tabs={tabs.filter((t) => allowedTabs.includes(t.id))}
+              onSelect={(id) => selectTab(id as TabId)}
+            />
+
+            <JourneyGuidancePanel eventId={String(eventId)} />
 
             {liveHeat ? (
               <div className={styles.liveBar} role="status">
@@ -1318,7 +1350,11 @@ export default function EventDetailPage() {
               </div>
             ) : null}
 
-            {!isGuest && !myApp && detail.status === "registration_open" && allowedTabs.includes("apps") ? (
+            {!isGuest &&
+            !canOrganize &&
+            !myApp &&
+            detail.status === "registration_open" &&
+            allowedTabs.includes("apps") ? (
               <div className={styles.nextAction}>
                 <strong>Следующий шаг: заявка</strong>
                 <p className={styles.muted}>Выберите категорию и отправьте заявку организатору.</p>
@@ -1337,20 +1373,22 @@ export default function EventDetailPage() {
               </div>
             ) : null}
 
-            <EventSectionNav
-              activeTab={tab}
-              tabs={tabs.filter((t) => allowedTabs.includes(t.id))}
-              onSelect={(id) => selectTab(id as TabId)}
-            />
-
             {tab === "overview" ? (
               <>
-                {hint ? (
+                <h2 className={styles.itemTitle}>Расписание</h2>
+                {scheduleSection?.kind === "no_dates" ? (
+                  <p className={styles.muted} role="status">
+                    Даты не заданы. Укажите период события — расписание появится после загрузки данных.
+                  </p>
+                ) : scheduleSection?.kind === "not_loaded" ? (
+                  <p className={styles.muted} role="status">
+                    Расписание для этого события ещё не загружено.
+                  </p>
+                ) : scheduleSection?.kind === "show" ? (
                   <>
-                    <h2 className={styles.itemTitle}>Расписание (кратко)</h2>
-                    <p className={styles.itemDesc}>{hint.summary}</p>
+                    <p className={styles.itemDesc}>{scheduleSection.hint.summary}</p>
                     <ul className={styles.list}>
-                      {hint.notes.map((note) => (
+                      {scheduleSection.hint.notes.map((note) => (
                         <li key={note} className={styles.item}>
                           <span className={styles.muted}>{note}</span>
                         </li>
@@ -1384,7 +1422,7 @@ export default function EventDetailPage() {
                   {categories.map((c) => (
                     <li key={c.id} className={styles.item}>
                       <strong>{categoryDisplayLabel(c)}</strong>
-                      <div className={styles.muted}>{c.discipline}</div>
+                      <div className={styles.muted}>{disciplineDisplayLabel(c.discipline)}</div>
                     </li>
                   ))}
                 </ul>
@@ -1937,7 +1975,7 @@ export default function EventDetailPage() {
                       </select>
                     </label>
                     <label className={styles.muted} style={{ marginLeft: "0.75rem" }}>
-                      Попытка{" "}
+                      Выступление{" "}
                       <select
                         value={scoreAttemptNo}
                         onChange={(e) => setScoreAttemptNo(Number(e.target.value))}
@@ -2056,7 +2094,7 @@ export default function EventDetailPage() {
                           <span className={styles.muted}>итог {s.total}</span>
                         </div>
                         <div className={styles.muted}>
-                          попытка {s.attempt_no}
+                          выступление {s.attempt_no}
                           {s.heat_id ? ` · заезд ${heats.find((h) => h.id === s.heat_id)?.code || s.heat_id}` : ""}
                         </div>
                       </li>

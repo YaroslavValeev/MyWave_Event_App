@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ApiError,
   OrganizerChecklistItemOut,
@@ -51,33 +51,12 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
   const [previewKind, setPreviewKind] = useState<string | null>(null);
   const [previewText, setPreviewText] = useState<string>("");
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({ aqua: true });
-  const autoTriedRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     if (!token || !canModerate) return;
-    autoTriedRef.current = new Set();
     listOrganizerChecklist(token, eventId)
-      .then(async (data) => {
+      .then((data) => {
         setItems(data.items);
-        // Автоподтверждение только объективных пунктов: record id + время + recheck.
-        for (const item of data.items) {
-          if (!AUTO_CLOSEABLE.has(item.item_id)) continue;
-          if (item.status === "confirmed" || item.status === "not_applicable") continue;
-          if (autoTriedRef.current.has(item.id)) continue;
-          autoTriedRef.current.add(item.id);
-          const checkedAt = new Date().toISOString();
-          const evidence = `auto:${item.item_id};record=${item.id};checked_at=${checkedAt};recheck=pending`;
-          try {
-            const updated = await updateOrganizerChecklistItem(token, eventId, item.id, {
-              status: "confirmed",
-              evidence,
-              comment: `Автоматически по данным системы · повторная проверка: ${checkedAt}`,
-            });
-            setItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
-          } catch {
-            /* best-effort */
-          }
-        }
       })
       .catch((err) =>
         setError(err instanceof ApiError ? err.message : "Не удалось загрузить чек-лист организатора"),
@@ -134,8 +113,8 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
           Чек-лист организатора · {confirmed}/{items.length || 73}
         </h2>
         <p className={styles.note}>
-          Свёрнуто по разделам. Один выбор статуса. Автозакрытие только по данным системы;
-          медицинские, юридические и судейские решения — вручную.
+          Свёрнуто по разделам. Один выбор статуса. Подтверждение пунктов — вручную или по данным
+          сервера (без автозакрытия на клиенте).
         </p>
       </div>
 
