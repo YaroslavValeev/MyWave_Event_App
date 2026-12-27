@@ -91,6 +91,9 @@ class AggregateScoresOut(BaseModel):
     judge_count: int
     judge_totals: list[float]
     result_id: int | None = None
+    place: int | None = None
+    place_contested: bool = False
+    rules_pack_id: str | None = None
     detail: dict[str, Any]
 
 

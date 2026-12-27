@@ -231,6 +231,17 @@ def update_protocol_capture(
         if status in {"verified", "published", "rejected"}:
             if not can_verify_protocol(actor):
                 raise EventServiceError("forbidden", "Insufficient role to verify protocol capture", 403)
+            if status == "published":
+                from app.services.official_protocol_service import assert_can_officially_approve
+                from app.services.sport_round_service import is_chief_judge_for_event
+
+                assert_can_officially_approve(db, event_id=event_id, actor=actor)
+                if not is_chief_judge_for_event(db, event_id=event_id, actor=actor):
+                    raise EventServiceError(
+                        "official_approve_blocked",
+                        "Публикация фото-протокола: нужно назначение главного судьи на событии",
+                        403,
+                    )
             capture.verified_by_user_id = actor.id
             capture.verified_at = datetime.now(UTC)
         elif status == "draft" and not can_verify_protocol(actor):

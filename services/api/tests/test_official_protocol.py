@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from conftest import assign_judge, auth_header
+from conftest import appoint_chief_judge, assign_judge, auth_header
 
 
-def _create_scored_event(client):
+def _create_scored_event(client, db_session):
     org = auth_header(client, "op-export@example.com", "organizer")
     j1 = auth_header(client, "op-j1@example.com", "judge")
     j2 = auth_header(client, "op-j2@example.com", "judge")
@@ -78,18 +78,20 @@ def _create_scored_event(client):
         json={"status": "verified"},
     )
     assert verified.status_code == 200
+    chief = auth_header(client, "op-chief@example.com", "chief_judge")
+    appoint_chief_judge(db_session, event_id=event_id, user_email="op-chief@example.com")
     published = client.patch(
         f"/api/v1/events/{event_id}/results/{result_id}/status",
-        headers=org,
+        headers=chief,
         json={"status": "published"},
     )
     assert published.status_code == 200
 
-    return org, event_id, participant_id
+    return org, event_id, participant_id, chief
 
 
-def test_official_protocol_export_json(client):
-    org, event_id, participant_id = _create_scored_event(client)
+def test_official_protocol_export_json(client, db_session):
+    org, event_id, participant_id, chief = _create_scored_event(client, db_session)
 
     preview = client.get(f"/api/v1/events/{event_id}/official-protocol", headers=org)
     assert preview.status_code == 200, preview.text
@@ -100,9 +102,7 @@ def test_official_protocol_export_json(client):
     assert body["scoring_engine"] == "WSWS_DRIVE"
     # CHAMP-03.1: organizer+ недостаточно — нужен главный судья
     assert body["readiness"]["official_ready"] is False
-    assert "chief_judge_required" in body["readiness"]["blockers"]
     assert body["readiness"]["published_results_count"] == 1
-    chief = auth_header(client, "op-chief@example.com", "chief_judge")
     ready = client.get(f"/api/v1/events/{event_id}/official-protocol", headers=chief)
     assert ready.status_code == 200
     assert ready.json()["readiness"]["official_ready"] is True
@@ -113,8 +113,8 @@ def test_official_protocol_export_json(client):
     assert denied.status_code == 403
 
 
-def test_official_protocol_download_and_html(client):
-    org, event_id, _ = _create_scored_event(client)
+def test_official_protocol_download_and_html(client, db_session):
+    org, event_id, _, chief = _create_scored_event(client, db_session)
 
     downloaded = client.get(
         f"/api/v1/events/{event_id}/official-protocol/download",

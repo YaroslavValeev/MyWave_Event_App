@@ -290,6 +290,13 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                         "ON events (calendar_event_id)"
                     )
                 )
+            if "competition_start_type" not in event_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE events ADD COLUMN competition_start_type VARCHAR(16) "
+                        "NOT NULL DEFAULT 'test'"
+                    )
+                )
 
         rules_cols = {
             row[1]

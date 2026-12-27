@@ -18,7 +18,8 @@ from app.domain.scoring_engines import (
 )
 from app.domain.rules_catalog import RULES_PACKS, default_rules_pack_for
 from app.domain.sport_rounds.performance import performance_model_for_pack
-from app.domain.sport_rounds.ranking import rank_by_placement_then_score
+from app.domain.sport_rounds.placement_aggregate import resolve_heat_placements
+from app.domain.sport_rounds.ranking import RankingError, rank_by_placement_then_score
 from app.models.category import Category
 from app.models.heat import Heat, StartListEntry
 from app.models.judge_score import JudgeScore
@@ -184,6 +185,9 @@ def _idempotent_replay_or_conflict(
     *,
     data: JudgeScoreSubmit,
     criteria_norm: dict[str, float],
+    rules_pack_id: str | None,
+    rules_pack_version: str | None,
+    judge_placement: int | None,
 ) -> JudgeScore:
     same_identity = (
         row.participant_id == data.participant_id
@@ -192,7 +196,12 @@ def _idempotent_replay_or_conflict(
     )
     same_scores = _criteria_equal(row.criteria_json, criteria_norm)
     same_notes = (row.notes or None) == (data.notes or None)
-    if same_identity and same_scores and same_notes:
+    same_placement = getattr(row, "judge_placement", None) == judge_placement
+    same_pack = (
+        getattr(row, "rules_pack_id", None) == rules_pack_id
+        and getattr(row, "rules_pack_version", None) == rules_pack_version
+    )
+    if same_identity and same_scores and same_notes and same_placement and same_pack:
         return row
     raise EventServiceError(
         "idempotency_conflict",
@@ -394,7 +403,12 @@ def submit_judge_score(
         )
         if by_key is not None:
             return _idempotent_replay_or_conflict(
-                by_key, data=data, criteria_norm=criteria_norm
+                by_key,
+                data=data,
+                criteria_norm=criteria_norm,
+                rules_pack_id=pack_id,
+                rules_pack_version=pack_version,
+                judge_placement=judge_placement,
             )
 
     existing = _find_sheet(
@@ -460,7 +474,12 @@ def submit_judge_score(
                 )
                 if by_key is not None:
                     return _idempotent_replay_or_conflict(
-                        by_key, data=data, criteria_norm=criteria_norm
+                        by_key,
+                        data=data,
+                        criteria_norm=criteria_norm,
+                        rules_pack_id=pack_id,
+                        rules_pack_version=pack_version,
+                        judge_placement=judge_placement,
                     )
             raise EventServiceError(
                 "sheet_conflict",
@@ -520,7 +539,12 @@ def submit_judge_score(
                 )
                 if by_key is not None:
                     return _idempotent_replay_or_conflict(
-                        by_key, data=data, criteria_norm=criteria_norm
+                        by_key,
+                        data=data,
+                        criteria_norm=criteria_norm,
+                        rules_pack_id=pack_id,
+                        rules_pack_version=pack_version,
+                        judge_placement=judge_placement,
                     )
             raced = _find_sheet(
                 db,
@@ -652,35 +676,48 @@ def aggregate_to_result(
             raise EventServiceError(exc.code, exc.message, 400) from exc
 
     if best_of:
-        run_scores: list[float] = []
-        run_panels: list[dict] = []
+        run_attempts: list[tuple[int, float]] = []
+        run_panels: dict[int, dict] = {}
         attempts = sorted({s.attempt_no for s in all_sheets})
         for att in attempts:
             panel_att = _panel_for_attempt(att)
-            run_scores.append(float(panel_att["panel_score"]))
-            run_panels.append(panel_att)
+            run_attempts.append((att, float(panel_att["panel_score"])))
+            run_panels[att] = panel_att
         try:
-            best = best_of_runs(run_scores)
+            best = best_of_runs(run_attempts)
         except ScoringError as exc:
             raise EventServiceError(exc.code, exc.message, 400) from exc
-        panel = dict(run_panels[best["best_run_index"] - 1])
+        result_attempt = int(best["best_attempt_no"])
+        panel = dict(run_panels[result_attempt])
         panel["best_of_runs"] = best
         panel_score = float(best["best_score"])
-        result_attempt = int(best["best_run_index"])
     else:
         panel = _panel_for_attempt(attempt_no)
         panel_score = float(panel["panel_score"])
         result_attempt = attempt_no
 
-    # Placement override (wakesurf Rule 13): median/mean of judge placements wins over score.
     place_out = place
-    if bool(pack.get("placement_overrides_score")) and place_out is None:
-        sheets_for_place = [
-            s for s in all_sheets if (not best_of or s.attempt_no == result_attempt)
-        ]
-        placements = [s.judge_placement for s in sheets_for_place if s.judge_placement is not None]
-        if placements:
-            place_out = int(round(sum(placements) / len(placements)))
+    contested = False
+    if bool(pack.get("placement_overrides_score")) and place_out is None and heat_id is not None:
+        try:
+            place_out, contested = _placement_in_heat(
+                db,
+                event_id=event_id,
+                heat_id=heat_id,
+                participant_id=participant_id,
+                attempt_no=result_attempt,
+                judges_min=judges_min,
+            )
+        except RankingError as exc:
+            raise EventServiceError(exc.code, exc.message, 400) from exc
+
+    note_parts = [
+        f"panel:{engine}; pack={pack_id}; judges={panel['judge_count']}",
+    ]
+    if best_of:
+        note_parts.append("best_of_runs")
+    if contested:
+        note_parts.append("place_status=contested_chief_judge")
 
     result_id = None
     if write_result_draft:
@@ -693,10 +730,8 @@ def aggregate_to_result(
             place=place_out,
             heat_id=heat_id,
             attempt_no=result_attempt,
-            notes=(
-                f"panel:{engine}; pack={pack_id}; judges={panel['judge_count']}"
-                + ("; best_of_runs" if best_of else "")
-            ),
+            notes="; ".join(note_parts),
+            merge_by_heat=best_of,
             audit_enabled=audit_enabled,
         )
         result_id = result.id
@@ -724,9 +759,68 @@ def aggregate_to_result(
         "panel_score": panel_score,
         "result_id": result_id,
         "place": place_out,
+        "place_contested": contested,
         "rules_pack_id": pack_id,
         "detail": panel,
     }
+
+
+def _placement_in_heat(
+    db: Session,
+    *,
+    event_id: int,
+    heat_id: int,
+    participant_id: int,
+    attempt_no: int,
+    judges_min: int,
+) -> tuple[int | None, bool]:
+    entries = list(
+        db.scalars(
+            select(StartListEntry).where(
+                StartListEntry.event_id == event_id,
+                StartListEntry.heat_id == heat_id,
+            )
+        ).all()
+    )
+    dns_statuses = frozenset({"dns"})
+    participant_ids = [e.participant_id for e in entries if e.status not in dns_statuses]
+    sheets = list(
+        db.scalars(
+            select(JudgeScore).where(
+                JudgeScore.event_id == event_id,
+                JudgeScore.heat_id == heat_id,
+                JudgeScore.attempt_no == attempt_no,
+            )
+        ).all()
+    )
+    scored_pids = {s.participant_id for s in sheets}
+    missing = set(participant_ids) - scored_pids
+    if missing:
+        raise RankingError(
+            "athletes_not_complete",
+            f"Не все спортсмены имеют листы судей в группе: {sorted(missing)}",
+        )
+    completed = set(participant_ids)
+
+    placements_by_participant: dict[int, list[int]] = {}
+    placements_by_judge: dict[int, dict[int, int]] = {}
+    for s in sheets:
+        if s.judge_placement is None:
+            continue
+        placements_by_participant.setdefault(s.participant_id, []).append(int(s.judge_placement))
+        placements_by_judge.setdefault(s.judge_user_id, {})[s.participant_id] = int(s.judge_placement)
+
+    resolved = resolve_heat_placements(
+        participant_ids=participant_ids,
+        placements_by_participant=placements_by_participant,
+        placements_by_judge=placements_by_judge,
+        judges_required=judges_min,
+        completed_participant_ids=completed,
+    )
+    row = resolved.get(participant_id)
+    if row is None:
+        raise RankingError("participant_not_in_heat", "Участник не в группе для расчёта места")
+    return row.get("place"), bool(row.get("contested"))
 
 
 def rank_heat_by_placement(

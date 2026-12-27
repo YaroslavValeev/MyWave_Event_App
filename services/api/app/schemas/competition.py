@@ -252,6 +252,26 @@ class SportRoundListResponse(BaseModel):
     total: int
 
 
+class FormNextRoundFromPlaces(BaseModel):
+    source_sport_round_id: int
+    target_round_kind: str = Field(
+        ...,
+        pattern=r"^(qualification|lcq|quarterfinal|semifinal|final)$",
+    )
+    code: str = Field(..., min_length=1, max_length=64)
+    title_ru: str = Field(..., min_length=1, max_length=255)
+    rules_pack_id: str = Field(..., min_length=1, max_length=64)
+    bracket_pack_id: str = Field(..., min_length=1, max_length=64)
+    participant_count: int = Field(..., ge=1, le=256)
+    extra_participant_ids: list[int] = Field(default_factory=list)
+
+
+class FormNextRoundOut(BaseModel):
+    target_sport_round_id: int
+    advanced_participant_ids: list[int]
+    heat_ids: list[int]
+
+
 class BracketPlanOut(BaseModel):
     """План кругов для N участников (DRAFT-пакеты №808 / IWWF Appendix B)."""
 

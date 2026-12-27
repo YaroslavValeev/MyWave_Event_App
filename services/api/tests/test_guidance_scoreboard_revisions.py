@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import auth_header
+from conftest import appoint_chief_judge, auth_header
 
 
 def _seed_event(client, slug: str = "guide-cup", status: str = "live"):
@@ -37,7 +37,7 @@ def test_guidance_for_organizer_and_guest(client):
     assert guest.json()["role"] == "guest"
 
 
-def test_scoreboard_published_only_for_guest(client):
+def test_scoreboard_published_only_for_guest(client, db_session):
     event_id, org = _seed_event(client, "sb1", status="registration_open")
     part = auth_header(client, "sb1-ath@example.com", "participant")
     app = client.post(
@@ -82,9 +82,11 @@ def test_scoreboard_published_only_for_guest(client):
     assert staff.status_code == 200
     assert staff.json()["total"] >= 1
 
+    chief = auth_header(client, "sb1-chief@example.com", "chief_judge")
+    appoint_chief_judge(db_session, event_id=event_id, user_email="sb1-chief@example.com")
     client.patch(
         f"/api/v1/events/{event_id}/results/{rid}/status",
-        headers=org,
+        headers=chief,
         json={"status": "published"},
     )
     guest_after = client.get(f"/api/v1/events/{event_id}/scoreboard")
@@ -92,7 +94,7 @@ def test_scoreboard_published_only_for_guest(client):
     assert guest_after.json()["revision"]
 
 
-def test_protocol_revision_requires_readiness_then_stores_snapshot(client):
+def test_protocol_revision_requires_readiness_then_stores_snapshot(client, db_session):
     event_id, org = _seed_event(client, "pr1", status="registration_open")
     # Without published results / rules / chief judge — not ready
     bad = client.post(
@@ -143,20 +145,20 @@ def test_protocol_revision_requires_readiness_then_stores_snapshot(client):
         headers=org,
         json={"status": "verified"},
     )
+    chief = auth_header(client, "rev-chief@example.com", "chief_judge")
+    appoint_chief_judge(db_session, event_id=event_id, user_email="rev-chief@example.com")
     client.patch(
         f"/api/v1/events/{event_id}/results/{rid}/status",
-        headers=org,
+        headers=chief,
         json={"status": "published"},
     )
 
-    # CHAMP-03.1: утверждение ревизии — главный судья
     blocked = client.post(
         f"/api/v1/events/{event_id}/official-protocol/revisions",
         headers=org,
         json={"note": "День 1 утверждён"},
     )
     assert blocked.status_code == 403
-    chief = auth_header(client, "rev-chief@example.com", "chief_judge")
     ok = client.post(
         f"/api/v1/events/{event_id}/official-protocol/revisions",
         headers=chief,

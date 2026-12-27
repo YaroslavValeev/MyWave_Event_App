@@ -23,13 +23,17 @@ disciplines:
     title_ru: "Вейкборд (катер)"
     group: wake
     default_rules_pack: IWWF_BOAT_EIC_2025
-  wakeboard_boat_short:
-    title_ru: "Вейкборд — короткая доска (катер)"
+  wakeskim_boat_short:
+    title_ru: "Вейкским — короткая доска (катер)"
+    minsport_code: "0640131811Я"
     group: wake
-    default_rules_pack: IWWF_BOAT_EIC_2025
+    default_bracket_pack: RU_808_APP_C_DRAFT
+    default_rules_pack: MANUAL_PLACE_v1
   wakesurf_boat_long:
     title_ru: "Вейксерф — длинная доска (катер)"
+    minsport_code: "0640141811Я"
     group: wake
+    default_bracket_pack: RU_808_APP_C_DRAFT
     default_rules_pack: IWWF_WAKESURF_2026_DRAFT
   wakeboard_cable:
     title_ru: "Вейкборд — электротяга"
@@ -75,7 +79,6 @@ rules_packs:
   IWWF_CABLE_TI_2025:
     engine: IWWF_CABLE_TI
     version: "V12-2025"
-    status: DRAFT
     judges_min: 3
     criteria: [technical_performance, impression]
     runs: 2
@@ -86,7 +89,20 @@ rules_packs:
     scorenow_alternative: true
     no_ties_in_group: true
     source: "IWWF Cable Wakeboard World Rule Book V12 2026 §§8.5–8.9, 9.5–9.9; №808 п.14.6"
-    official_calc_note_ru: "Итог судьи — среднее двух критериев 1–100; коллегия из трёх усредняется; в результат — лучшее из двух выступлений. Представление критериев и вес согласует главный судья — расчёт в приложении не объявляется официальным."
+  IWWF_CABLE_TI_2026_DRAFT:
+    engine: IWWF_CABLE_TI
+    status: DRAFT
+    version: "V12-2026-draft"
+    judges_min: 3
+    criteria: [technical_performance, impression]
+    runs: 2
+    best_of_runs: true
+    min_score: 1
+    max_score: 100
+    score_step: 0.1
+    no_ties_in_group: true
+    source: "IWWF Cable — черновик (новый id; листы IWWF_CABLE_TI_2025 не пересчитываются)"
+    official_calc_note_ru: "DRAFT до согласования ГС"
   IWWF_WAKESURF_2024:
     engine: IWWF_WAKESURF_SUBJECTIVE
     version: "2024"

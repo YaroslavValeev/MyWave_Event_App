@@ -42,6 +42,12 @@ class Event(Base):
         nullable=False,
         default=EventStatus.draft.value,
     )
+    # TEST | OFFICIAL — immutable after first set (not the same as event.status draft).
+    competition_start_type: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="test",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),
