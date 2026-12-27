@@ -193,13 +193,34 @@ test.describe("CHAMP-03.2 evidence screenshots", () => {
       await injectSession(page, session.token, session.user);
       await page.goto(url);
       if (vp.role === "judge") {
-        await expect(page.getByText(/Место в группе|Сохранить и далее/i).first()).toBeVisible({
-          timeout: 20_000,
-        });
+        await expect(page.getByText("Разнообразие").first()).toBeVisible({ timeout: 20_000 });
+        await expect(page.getByRole("button", { name: /Сохранить и далее/i })).toBeVisible();
+        const variety = page.getByText("Разнообразие").first();
+        const save = page.getByRole("button", { name: /Сохранить и далее/i });
+        const vb = await variety.boundingBox();
+        const sb = await save.boundingBox();
+        expect(vb, "Разнообразие in viewport").toBeTruthy();
+        expect(sb, "save in viewport").toBeTruthy();
+        expect((vb!.y + vb!.height) <= vp.h).toBeTruthy();
+        expect((sb!.y + sb!.height) <= vp.h).toBeTruthy();
+        expect(vb!.y + vb!.height).toBeLessThanOrEqual(sb!.y + 2);
+
+        // Soft-keyboard simulation: shrink viewport; save must stay reachable.
+        await page.setViewportSize({ width: vp.w, height: Math.min(480, vp.h) });
+        await expect(page.getByRole("button", { name: /Сохранить и далее/i })).toBeVisible();
+        const sb2 = await save.boundingBox();
+        expect(sb2).toBeTruthy();
+        expect(sb2!.y + sb2!.height).toBeLessThanOrEqual(Math.min(480, vp.h) + 1);
+        await page.setViewportSize({ width: vp.w, height: vp.h });
       } else {
-        await expect(page.getByText(/Пульт проведения|CHAMP-03\.2 Live/i).first()).toBeVisible({
-          timeout: 20_000,
-        });
+        await expect(page.getByText(/Пульт проведения/i).first()).toBeVisible({ timeout: 20_000 });
+        for (const label of ["Подготовка", "Проведение", "Итоги"]) {
+          const tab = page.getByRole("tab", { name: label });
+          await expect(tab).toBeVisible();
+          const box = await tab.boundingBox();
+          expect(box, `${label} in first viewport`).toBeTruthy();
+          expect(box!.y + box!.height).toBeLessThanOrEqual(vp.h);
+        }
       }
       await snap(page, vp.name);
       await context.close();

@@ -117,24 +117,28 @@ export function AppHeader({ subtitle, hideBottomNav = false }: AppHeaderProps) {
   ) : null;
 
   return (
-    <header className={styles.header}>
+    <header className={`${styles.header} ${hideBottomNav ? styles.headerCompact : ""}`}>
       <div className={styles.brandRow}>
         <Link href="/" className={styles.brand}>
           <WaveMark className={styles.mark} decorative />
           <span>MyWave Event</span>
         </Link>
         {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
-        {user ? (
+        {user && !hideBottomNav ? (
           <p className={styles.session}>
             {user.display_name || user.email}
             {roleLabel ? ` · ${roleLabel}` : ""}
           </p>
+        ) : user && hideBottomNav && roleLabel ? (
+          <p className={styles.session}>{roleLabel}</p>
         ) : null}
       </div>
-      <nav className={`${styles.nav} ${styles.desktopNav}`} aria-label="Основная навигация">
-        {primaryLinks}
-        {logoutControl}
-      </nav>
+      {hideBottomNav ? null : (
+        <nav className={`${styles.nav} ${styles.desktopNav}`} aria-label="Основная навигация">
+          {primaryLinks}
+          {logoutControl}
+        </nav>
+      )}
       {hideBottomNav ? null : (
         <nav className={styles.bottomNav} aria-label="Мобильная навигация">
           {primaryLinks}

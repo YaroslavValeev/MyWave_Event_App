@@ -1,3 +1,15 @@
+.headerCompact {
+  padding: 0.45rem 0 0.55rem;
+}
+
+.headerCompact .brandTitle {
+  font-size: 1rem;
+}
+
+.headerCompact .subtitle {
+  font-size: 0.78rem;
+}
+
 .header {
   display: flex;
   flex-wrap: wrap;

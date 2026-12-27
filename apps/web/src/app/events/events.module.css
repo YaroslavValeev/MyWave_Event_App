@@ -363,3 +363,27 @@
 .guestCta {
   margin: 1.25rem 0;
 }
+
+@media (max-width: 420px) {
+  .eventBanner {
+    margin: 0.2rem 0 0.35rem;
+    padding: 0.55rem 0.65rem 0.6rem;
+    border-radius: 0.85rem;
+  }
+
+  .bannerTitle {
+    font-size: 1.05rem;
+  }
+
+  .itemDesc {
+    display: none;
+  }
+
+  .meta {
+    display: none;
+  }
+
+  .liveBar {
+    display: none;
+  }
+}

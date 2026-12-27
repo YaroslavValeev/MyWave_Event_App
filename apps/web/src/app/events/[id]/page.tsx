@@ -1034,6 +1034,13 @@ export default function EventDetailPage() {
     const raw = typeof window !== "undefined" ? window.location.hash.replace("#", "") : "";
     if (raw && (allowedTabs as string[]).includes(raw)) {
       setTab(raw as TabId);
+      return;
+    }
+    // Staff land on day control + phase tabs; guests stay on overview.
+    if ((allowedTabs as string[]).includes("heats") && tab === "overview") {
+      setTab("heats");
+    } else if (!(allowedTabs as string[]).includes(tab)) {
+      setTab((allowedTabs[0] as TabId) || "overview");
     }
   }, [eventId, allowedTabs.join("|")]);
 

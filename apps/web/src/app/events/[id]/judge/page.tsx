@@ -637,76 +637,77 @@ export default function JudgeWorkplacePage() {
           </details>
         </header>
 
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : null}
-        {message ? (
-          <p className={styles.ok} role="status">
-            {message}
-          </p>
-        ) : null}
+        <div className={styles.workBody}>
+          {error ? (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          ) : null}
+          {message ? (
+            <p className={styles.ok} role="status">
+              {message}
+            </p>
+          ) : null}
 
-        {engine && engine.engine !== "MANUAL_PLACE" && currentEntry && !switching ? (
-          <form
-            key={formKey ?? "empty"}
-            className={styles.workForm}
-            onSubmit={(e) => {
-              void onSave(e, { advance: true });
-            }}
-          >
-            {judgeWorkHint ? <p className={styles.muted}>{judgeWorkHint}</p> : null}
-            {engine.placement_overrides_score ? (
-              <label className={`${styles.scoreRow} ${styles.placementRow}`}>
-                <span className={styles.scoreLabel}>Место в группе</span>
-                <input
-                  className={styles.scoreInput}
-                  type="number"
-                  min={1}
-                  step={1}
-                  inputMode="numeric"
-                  value={judgePlacement}
-                  disabled={formLocked}
-                  onChange={(e) => setJudgePlacement(e.target.value)}
-                />
-              </label>
-            ) : null}
-            <div className={styles.scoreRows}>
-              {engine.criteria.map((key) => (
-                <label key={key} className={styles.scoreRow}>
-                  <span className={styles.scoreLabel}>{engine.criteria_labels_ru[key] || key}</span>
-                  <input
-                    className={styles.scoreInput}
-                    type="number"
-                    inputMode="decimal"
-                    min={engine.min_score ?? 0}
-                    max={engine.max_score ?? 100}
-                    step={engine.score_step ?? 0.1}
-                    value={criteria[key] ?? ""}
-                    disabled={formLocked}
-                    onChange={(e) => setCriteria((prev) => ({ ...prev, [key]: e.target.value }))}
-                  />
-                </label>
-              ))}
-            </div>
-          </form>
-        ) : (
-          <p className={styles.muted}>Для этого события структурированная оценка недоступна.</p>
-        )}
-
-        {engine && currentEntry && !switching ? (
-          <footer className={styles.stickyBar}>
-            <button
-              type="button"
-              className={`btn btnPrimary ${styles.saveBtn}`}
-              disabled={formLocked}
-              onClick={() => void onSave(undefined, { advance: true })}
+          {engine && engine.engine !== "MANUAL_PLACE" && currentEntry && !switching ? (
+            <form
+              key={formKey ?? "empty"}
+              className={styles.workForm}
+              onSubmit={(e) => {
+                void onSave(e, { advance: true });
+              }}
             >
-              {saveBarLabel}
-            </button>
-          </footer>
-        ) : null}
+              <div className={styles.scoreRows}>
+                {engine.placement_overrides_score ? (
+                  <label className={`${styles.scoreRow} ${styles.placementRow}`}>
+                    <span className={styles.scoreLabel}>Место в группе</span>
+                    <input
+                      className={styles.scoreInput}
+                      type="number"
+                      min={1}
+                      step={1}
+                      inputMode="numeric"
+                      value={judgePlacement}
+                      disabled={formLocked}
+                      onChange={(e) => setJudgePlacement(e.target.value)}
+                    />
+                  </label>
+                ) : null}
+                {engine.criteria.map((key) => (
+                  <label key={key} className={styles.scoreRow}>
+                    <span className={styles.scoreLabel}>{engine.criteria_labels_ru[key] || key}</span>
+                    <input
+                      className={styles.scoreInput}
+                      type="number"
+                      inputMode="decimal"
+                      min={engine.min_score ?? 0}
+                      max={engine.max_score ?? 100}
+                      step={engine.score_step ?? 0.1}
+                      value={criteria[key] ?? ""}
+                      disabled={formLocked}
+                      onChange={(e) => setCriteria((prev) => ({ ...prev, [key]: e.target.value }))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </form>
+          ) : (
+            <p className={styles.muted}>Для этого события структурированная оценка недоступна.</p>
+          )}
+
+          {engine && currentEntry && !switching ? (
+            <footer className={styles.stickyBar}>
+              <button
+                type="button"
+                className={`btn btnPrimary ${styles.saveBtn}`}
+                disabled={formLocked}
+                onClick={() => void onSave(undefined, { advance: true })}
+              >
+                {saveBarLabel}
+              </button>
+            </footer>
+          ) : null}
+        </div>
 
         {menuOpen ? (
           <>
