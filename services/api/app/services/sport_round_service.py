@@ -163,6 +163,40 @@ def create_sport_round(
     return row
 
 
+def get_bracket_plan(*, pack_id: str, participant_count: int) -> dict:
+    """Resolve bracket entry for N or return unsupported payload for UI/API."""
+    from app.domain.sport_rounds.brackets import BracketError, load_bracket_pack, lookup_entry
+
+    pack = load_bracket_pack(pack_id)
+    invariants = pack.get("invariants") or {}
+    notes = list(pack.get("notes") or [])
+    try:
+        entry = lookup_entry(pack_id, participant_count)
+    except BracketError as exc:
+        if exc.code == "unsupported_n":
+            return {
+                "pack_id": pack_id,
+                "participant_count": participant_count,
+                "supported": False,
+                "message_ru": f"Не поддерживается: нет схемы кругов для N={participant_count}",
+                "lcq_decision_owner": invariants.get("lcq_decision_owner", "chief_judge"),
+                "lcq_optional": bool(invariants.get("lcq_optional", True)),
+                "entry": None,
+                "notes": notes,
+            }
+        raise EventServiceError(exc.code, exc.message, 400) from exc
+    return {
+        "pack_id": pack_id,
+        "participant_count": participant_count,
+        "supported": True,
+        "message_ru": "Схема кругов найдена (пакет DRAFT — решение ГС по LCQ отдельно).",
+        "lcq_decision_owner": invariants.get("lcq_decision_owner", "chief_judge"),
+        "lcq_optional": bool(invariants.get("lcq_optional", True)),
+        "entry": entry,
+        "notes": notes,
+    }
+
+
 def is_chief_judge_for_event(db: Session, *, event_id: int, actor: User) -> bool:
     """Chief judge = Role.chief_judge OR Official linked to user with chief position."""
     try:

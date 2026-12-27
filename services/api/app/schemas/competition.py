@@ -252,6 +252,19 @@ class SportRoundListResponse(BaseModel):
     total: int
 
 
+class BracketPlanOut(BaseModel):
+    """План кругов для N участников (DRAFT-пакеты №808 / IWWF Appendix B)."""
+
+    pack_id: str
+    participant_count: int
+    supported: bool
+    message_ru: str
+    lcq_decision_owner: str = "chief_judge"
+    lcq_optional: bool = True
+    entry: dict | None = None
+    notes: list[str] = []
+
+
 class HeatOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

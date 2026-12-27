@@ -23,5 +23,10 @@ export default defineConfig({
       testMatch: /ui-scenarios\.spec\.ts/,
       use: { baseURL: WEB, browserName: "chromium" },
     },
+    {
+      name: "champ031",
+      testMatch: /champ031-transitions\.spec\.ts/,
+      use: { baseURL: WEB, browserName: "chromium" },
+    },
   ],
 });

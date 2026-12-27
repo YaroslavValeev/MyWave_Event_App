@@ -226,21 +226,34 @@ Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / у
 | 5. Электротяга Cable | DONE (DRAFT) | шкала **1–100**; mean 2 критериев; best-of-2; no ties helper; `official_calc_note_ru` — не объявляем официальным |
 | 6. Boat Freeride + ids | DONE (DRAFT) | `wakeboard_boat_freeride_two_passes`; `RU_808_BOAT_EIC_10_DRAFT`; дисциплины `wakeboard_boat_short` / `wakesurf_boat_long` |
 | 7. Official limits | DONE | readiness: training/draft, DRAFT packs, `chief_judge_required`; revision/report publish gated; роль `chief_judge` |
-| 8. Переходы N=8/13 | PARTIAL | domain+тесты advance N=8/13, DNS filter, unsupported N; полный HTTP e2e seed→final и Playwright transitions — **pending** |
+| 8. Переходы N=8/13 | DONE | domain + HTTP e2e `test_http_bracket_plan_n8_n13_and_unsupported`; API `GET …/bracket-plan`; LCQ decision на sport_round; DNS filter; unsupported N → «Не поддерживается»; Playwright `e2e/tests/champ031-transitions.spec.ts` |
 
 ### UX (03.1)
 
 | Пункт | Статус |
 |-------|--------|
-| DayControl без фиктивных данных / dataConnected | DONE (`20a8da7`) |
+| DayControl без фиктивных данных / dataConnected | DONE |
 | Скрыть Open Men / DRAFT / HTTP / engine; «Учебная шкала…» | DONE |
 | Естественные подсказки + ⓘ | DONE |
-| Fix onNext/beginIdentitySwitch stale draft | DONE |
-| Вкладки Подготовка\|Проведение\|Итоги; два показателя судей | DONE |
-| Чек-лист select+секции | DONE (ранее); автоподтверждение с ссылкой на запись — **pending** |
+| Fix onNext/beginIdentitySwitch stale draft | DONE (+ не сохранять пустую форму после Save) |
+| Вкладки Подготовка\|Проведение\|Итоги; два показателя судей | DONE; блокеры протокола с ответственными (RU) |
+| Чек-лист select+секции | DONE; автоподтверждение объективных пунктов с `evidence=auto:…;record=…;checked_at=…` |
 
-### Доказательства
+### Доказательства (live)
 
-- API: `169` pytest green (incl. `test_champ031_p0.py`).
-- Live screenshots 360/390 работающего приложения и Playwright e2e переходов — см. артефакты ниже / pending если стенд не поднят в этом прогоне.
+- Live screenshots (работающее приложение, не статичный HTML):
+  - `/opt/cursor/artifacts/champ031-live-judge-360.png`
+  - `/opt/cursor/artifacts/champ031-live-judge-390.png`
+  - `/opt/cursor/artifacts/champ031-live-org-360.png`
+  - `/opt/cursor/artifacts/champ031-live-org-390.png`
+  - копии: `docs/STATUS/champ-03/champ031-live-*.png`
+- Playwright: `e2e/tests/champ031-transitions.spec.ts` (bracket-plan, очередь судьи без stale draft, порядок вкладок) — green на локальном стенде.
 - PR остаётся **DRAFT**; #24/#25/main/пилот не трогали.
+
+### Вопросы главному судье (не утверждаем как правила)
+
+1. LCQ при N=8 и N=13 — включать по умолчанию или каждый раз явное решение в UI?
+2. Предполагаемые опечатки первоисточника №808 / IWWF Appendix B — **не** исправляем как утверждённые; нужен вердикт ГС по каждой строке матрицы.
+3. Cable TI: представление критериев и веса — согласовать (расчёт в приложении помечен как не официальный).
+4. Boat Freeride / EIC №808 из 10 — подтвердить шкалу для соревнования №808 отдельно от IWWF Boat EIC.
+5. Короткая/длинная доска: подтвердить коды дисциплин `wakeboard_boat_short` / `wakesurf_boat_long` для посева и протокола.
