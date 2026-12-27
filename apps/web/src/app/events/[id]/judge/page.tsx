@@ -12,6 +12,7 @@ import {
   ParticipantOut,
   ResultOut,
   ScoringEngineMeta,
+  SportRoundOut,
   StartListEntryOut,
   aggregateJudgeScores,
   getEventDetail,
@@ -20,6 +21,7 @@ import {
   getStoredUser,
   listCategories,
   listHeats,
+  listSportRounds,
   listJudgeScores,
   listParticipants,
   listResults,
@@ -27,6 +29,7 @@ import {
   submitJudgeScore,
 } from "@/lib/api";
 import { loginHref } from "@/lib/format";
+import { categoryDisplayLabel } from "@/lib/labels";
 import { isJudgeRole, isStaffRole } from "@/lib/roles";
 import {
   clearWorkingSheet,
@@ -62,6 +65,8 @@ export default function JudgeWorkplacePage() {
   const [attemptNo, setAttemptNo] = useState(1);
   const [entryIndex, setEntryIndex] = useState(0);
   const [engine, setEngine] = useState<ScoringEngineMeta | null>(null);
+  const [sportRounds, setSportRounds] = useState<SportRoundOut[]>([]);
+  const [judgePlacement, setJudgePlacement] = useState("");
   const [scores, setScores] = useState<Awaited<ReturnType<typeof listJudgeScores>>>([]);
   const [results, setResults] = useState<ResultOut[]>([]);
   const [criteria, setCriteria] = useState<Record<string, string>>({});
@@ -80,6 +85,32 @@ export default function JudgeWorkplacePage() {
   const nextAthlete = participants.find((p) => p.id === nextEntry?.participant_id);
   const selectedHeat = heats.find((h) => h.id === heatId) ?? null;
   const selectedCategory = categories.find((c) => c.id === selectedHeat?.category_id);
+  const sportRoundTitle =
+    selectedHeat?.sport_round_id != null
+      ? sportRounds.find((r) => r.id === selectedHeat.sport_round_id)?.title_ru
+      : null;
+  const maxAttemptNo = Math.max(1, engine?.max_attempt_no ?? 1);
+  const attemptUnitLabel = engine?.ui_label_ru ?? "Выступление / попытка";
+  const attemptOptions = useMemo(
+    () => Array.from({ length: maxAttemptNo }, (_, i) => i + 1),
+    [maxAttemptNo],
+  );
+  const athletesRemaining = Math.max(0, startList.length - entryIndex - 1);
+  const judgeWorkHint = useMemo(() => {
+    if (!engine) return "";
+    const passes = engine.course_passes_per_unit ?? 1;
+    const units = engine.scored_units_per_round ?? 1;
+    let line =
+      passes > 1 || units > 1
+        ? `Оцените программу из ${Math.max(passes, units)} прохождений.`
+        : maxAttemptNo > 1
+          ? `Оцените ${attemptUnitLabel.toLowerCase()} ${attemptNo}.`
+          : "Оцените выступление спортсмена.";
+    if (athletesRemaining > 0) {
+      line += ` Осталось ${athletesRemaining} спортсмена.`;
+    }
+    return line;
+  }, [athletesRemaining, attemptNo, attemptUnitLabel, engine, maxAttemptNo]);
   const formIdentity = useMemo(() => {
     if (!userId || !currentEntry) return null;
     return {
@@ -139,11 +170,13 @@ export default function JudgeWorkplacePage() {
     let cancelled = false;
     async function load() {
       try {
-        const [event, cats, parts, heatItems, scoring, judgeScores, resultItems] = await Promise.all([
+        const [event, cats, parts, heatItems, rounds, scoring, judgeScores, resultItems] =
+          await Promise.all([
           getEventDetail(authToken, eventId),
           listCategories(authToken, eventId).catch(() => []),
           listParticipants(authToken, eventId),
           listHeats(authToken, eventId),
+          listSportRounds(authToken, eventId).catch(() => []),
           getScoringEngine(authToken, eventId),
           listJudgeScores(authToken, eventId),
           listResults(authToken, eventId).catch(() => []),
@@ -153,6 +186,7 @@ export default function JudgeWorkplacePage() {
         setCategories(cats);
         setParticipants(parts);
         setHeats(heatItems);
+        setSportRounds(rounds);
         setEngine(scoring);
         setScores(judgeScores);
         setResults(resultItems);
@@ -176,6 +210,26 @@ export default function JudgeWorkplacePage() {
   }, [canJudge, eventId, loadStart, refreshDrafts, router, user]);
 
   useEffect(() => {
+    const token = getStoredToken();
+    if (!token || heatId == null) return;
+    const heat = heats.find((h) => h.id === heatId);
+    let cancelled = false;
+    getScoringEngine(token, eventId, {
+      category_id: heat?.category_id ?? null,
+      heat_id: heatId,
+    })
+      .then((meta) => {
+        if (!cancelled) setEngine(meta);
+      })
+      .catch(() => {
+        if (!cancelled) setEngine(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, heatId, heats]);
+
+  useEffect(() => {
     if (!userId || !formIdentity || !engine || switching) return;
     const identityKey = scoreIdentityKey(formIdentity);
     const working = loadWorkingSheet(userId, eventId, formIdentity);
@@ -185,8 +239,12 @@ export default function JudgeWorkplacePage() {
       setCriteria(
         Object.fromEntries(engine.criteria.map((key) => [key, String(mySheet.criteria[key] ?? "")])),
       );
+      setJudgePlacement(
+        mySheet.judge_placement != null ? String(mySheet.judge_placement) : "",
+      );
     } else {
       setCriteria(Object.fromEntries(engine.criteria.map((key) => [key, ""])));
+      setJudgePlacement("");
     }
     loadedIdentityRef.current = identityKey;
     // Reload only when the immutable Judge/Event/Heat/Athlete/Attempt key changes.
@@ -245,7 +303,12 @@ export default function JudgeWorkplacePage() {
     persistCurrentWorkingSheet();
     loadedIdentityRef.current = null;
     setCriteria({});
+    setJudgePlacement("");
   }
+
+  useEffect(() => {
+    if (attemptNo > maxAttemptNo) setAttemptNo(maxAttemptNo);
+  }, [attemptNo, maxAttemptNo]);
 
   async function onChangeHeat(nextHeatId: number) {
     const token = getStoredToken();
@@ -275,9 +338,18 @@ export default function JudgeWorkplacePage() {
     setAttemptNo(nextAttempt);
   }
 
+  function advanceAfterSave() {
+    if (!nextEntry) return;
+    loadedIdentityRef.current = null;
+    setCriteria({});
+    setJudgePlacement("");
+    setEntryIndex((idx) => Math.min(idx + 1, startList.length - 1));
+  }
+
   function onNextAthlete() {
     if (formLocked || !nextEntry) return;
     beginIdentitySwitch();
+    setJudgePlacement("");
     setEntryIndex((idx) => Math.min(idx + 1, startList.length - 1));
   }
 
@@ -295,6 +367,14 @@ export default function JudgeWorkplacePage() {
       }
       out[key] = num;
     }
+    if (engine.placement_overrides_score) {
+      const placeRaw = judgePlacement.trim();
+      const placeNum = Number(placeRaw);
+      if (placeRaw === "" || Number.isNaN(placeNum) || placeNum < 1) {
+        setError("Укажите место спортсмена (целое число от 1).");
+        return null;
+      }
+    }
     return out;
   }
 
@@ -308,11 +388,16 @@ export default function JudgeWorkplacePage() {
     const values = collectCriteria();
     if (!values) return false;
     const working = loadWorkingSheet(userId, eventId, identity);
+    const placementValue =
+      engine.placement_overrides_score && judgePlacement.trim() !== ""
+        ? Number(judgePlacement)
+        : undefined;
     const payload = {
       participant_id: identity.participant_id,
       heat_id: identity.heat_id,
       attempt_no: identity.attempt_no,
       criteria: values,
+      judge_placement: placementValue,
       expected_version: mySheet?.version ?? working?.expected_version ?? null,
       idempotency_key: working?.idempotency_key ?? crypto.randomUUID(),
     };
@@ -323,8 +408,12 @@ export default function JudgeWorkplacePage() {
       await submitJudgeScore(token, eventId, payload);
       setScores(await listJudgeScores(token, eventId));
       clearWorkingSheet(userId, eventId, identity);
-      setMessage("Оценка сохранена на сервере.");
-      if (opts?.advance && nextEntry) onNextAthlete();
+      setMessage(
+        mySheet || payload.judge_placement != null
+          ? `Оценка сохранена на сервере${payload.judge_placement != null ? ` · место ${payload.judge_placement}` : ""}.`
+          : "Оценка сохранена на сервере.",
+      );
+      if (opts?.advance && nextEntry) advanceAfterSave();
       return true;
     } catch (err) {
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
@@ -341,7 +430,7 @@ export default function JudgeWorkplacePage() {
         });
         refreshDrafts();
         setMessage("Нет сети: черновик сохранён локально. Официальный результат не опубликован.");
-        if (opts?.advance && nextEntry) onNextAthlete();
+        if (opts?.advance && nextEntry) advanceAfterSave();
         return true;
       } else if (err instanceof ApiError && err.status === 409) {
         saveScoreDraft(userId, eventId, {
@@ -452,22 +541,45 @@ export default function JudgeWorkplacePage() {
           <p className={styles.kicker}>Рабочее место судьи</p>
           <h1 className={styles.title}>{detail?.title || "Соревнование"}</h1>
           <p className={styles.meta}>
-            {selectedCategory?.title || "Категория не задана"}
-            {selectedHeat
-              ? ` · Группа ${selectedHeat.heat_number}: ${selectedHeat.code}`
-              : " · Группа не выбрана"}
-            {selectedHeat?.sport_round_id
-              ? " · Круг назначен"
-              : " · Круг не задан (стартовая группа без круга)"}
-            {` · Выступление/попытка ${attemptNo}`}
+            {selectedCategory ? categoryDisplayLabel(selectedCategory) : "Категория не задана"}
+            {selectedHeat ? ` · Группа ${selectedHeat.heat_number}` : " · Группа не выбрана"}
+            {sportRoundTitle
+              ? ` · ${sportRoundTitle}`
+              : selectedHeat?.sport_round_id
+                ? " · Спортивный круг"
+                : ""}
+            {maxAttemptNo > 1 ? ` · ${attemptUnitLabel} ${attemptNo}` : ""}
           </p>
+          {engine?.training_scale ? (
+            <p className={styles.trainingWarn} role="status">
+              Учебная шкала. Не для официального протокола
+            </p>
+          ) : null}
           <div className={styles.statusRow}>
             <span className={`${styles.pill} ${online ? styles.pillOk : styles.pillWarn}`}>
               {online ? "Связь есть" : "Нет сети"}
             </span>
             <span className={styles.pill}>В очереди: {drafts.length}</span>
-            {mySheet ? <span className={styles.pill}>Версия листа: {mySheet.version}</span> : null}
+            {mySheet ? (
+              <>
+                <span className={styles.pill}>Итог: {mySheet.total}</span>
+                <span className={styles.pill}>Версия: {mySheet.version}</span>
+                {mySheet.judge_placement != null ? (
+                  <span className={styles.pill}>Место: {mySheet.judge_placement}</span>
+                ) : null}
+              </>
+            ) : (
+              <span className={styles.pill}>Лист не сохранён</span>
+            )}
           </div>
+          <details className={styles.techDetails}>
+            <summary>Подробнее</summary>
+            <p>
+              {engine?.engine ?? "—"}
+              {engine?.rules_pack ? ` · ${engine.rules_pack}` : ""}
+              {engine?.pack_status ? ` · ${engine.pack_status}` : ""}
+            </p>
+          </details>
         </section>
 
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
@@ -490,21 +602,23 @@ export default function JudgeWorkplacePage() {
                 ))}
               </select>
             </label>
-            <label className={styles.label}>
-              Выступление / попытка
-              <select
-                className={styles.control}
-                value={attemptNo}
-                disabled={formLocked}
-                onChange={(e) => onChangeAttempt(Number(e.target.value))}
-              >
-                {[1, 2, 3].map((n) => (
-                  <option key={n} value={n}>
-                    № {n}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {maxAttemptNo > 1 ? (
+              <label className={styles.label}>
+                {attemptUnitLabel}
+                <select
+                  className={styles.control}
+                  value={attemptNo}
+                  disabled={formLocked}
+                  onChange={(e) => onChangeAttempt(Number(e.target.value))}
+                >
+                  {attemptOptions.map((n) => (
+                    <option key={n} value={n}>
+                      № {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
           </div>
         </section>
 
@@ -535,14 +649,37 @@ export default function JudgeWorkplacePage() {
               void onSave(e, { advance: true });
             }}
           >
+            {judgeWorkHint ? <p className={styles.muted}>{judgeWorkHint}</p> : null}
             <p className={styles.muted}>
-              Шкала из набора правил события
-              {engine.scale_note ? ` · ${engine.scale_note}` : ""}
+              {engine.scale_note ? engine.scale_note : "Шкала задаётся правилами события."}
             </p>
+            {engine.placement_overrides_score ? (
+              <label className={styles.label}>
+                Место в протоколе
+                <input
+                  className={`${styles.control} ${styles.scoreInput}`}
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={judgePlacement}
+                  disabled={formLocked}
+                  onChange={(e) => setJudgePlacement(e.target.value)}
+                />
+              </label>
+            ) : null}
             <div className={styles.criteria}>
-              {engine.criteria.map((key) => (
+              {engine.criteria.map((key) => {
+                const hint =
+                  engine.criteria_hints_ru?.[key] ??
+                  `Оцените «${engine.criteria_labels_ru[key] || key}» по шкале судейства.`;
+                return (
                 <label key={key} className={styles.label}>
-                  {engine.criteria_labels_ru[key] || key}
+                  <span className={styles.criterionHead}>
+                    {engine.criteria_labels_ru[key] || key}
+                    <span className={styles.criterionInfo} title={hint}>
+                      ⓘ
+                    </span>
+                  </span>
                   <input
                     className={`${styles.control} ${styles.scoreInput}`}
                     type="number"
@@ -557,7 +694,8 @@ export default function JudgeWorkplacePage() {
                     }
                   />
                 </label>
-              ))}
+              );
+              })}
             </div>
             <div className={`${styles.actions} ${styles.dock}`} style={{ marginTop: "1rem" }}>
               <button className={`btn btnPrimary ${styles.bigBtn}`} type="submit" disabled={formLocked}>

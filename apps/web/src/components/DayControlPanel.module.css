@@ -85,3 +85,11 @@
 .judgeLink a {
   font-weight: 700;
 }
+
+.blockerList {
+  margin: 0.2rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: #5a3d1a;
+}

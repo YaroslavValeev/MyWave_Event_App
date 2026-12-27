@@ -4,6 +4,7 @@ export const ROLES = [
   "participant",
   "organizer",
   "judge",
+  "chief_judge",
   "commentator",
   "media",
   "support",
@@ -18,6 +19,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   participant: "Участник",
   organizer: "Организатор",
   judge: "Судья",
+  chief_judge: "Главный судья",
   commentator: "Комментатор",
   media: "Медиа",
   support: "Поддержка",
@@ -63,8 +65,12 @@ export function isStaffRole(value: string): boolean {
   );
 }
 
+export function isChiefJudgeRole(value: string | undefined | null): boolean {
+  return value === "chief_judge";
+}
+
 export function isJudgeRole(value: string | undefined | null): boolean {
-  return value === "judge" || isStaffRole(value ?? "");
+  return value === "judge" || isChiefJudgeRole(value) || isStaffRole(value ?? "");
 }
 
 export function isBroadcastRole(value: string | undefined | null): boolean {

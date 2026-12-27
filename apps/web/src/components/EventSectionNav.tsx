@@ -24,8 +24,8 @@ const PHASES: ReadonlyArray<{
   },
   {
     id: "day",
-    label: "День соревнований",
-    short: "День",
+    label: "Проведение",
+    short: "Проведение",
     tabs: ["heats", "scoring", "scoreboard"],
   },
   {
