@@ -260,7 +260,8 @@ test.describe("CHAMP-03.1 transitions + judge queue", () => {
     expect(draftKeys.drafts[0].idempotency_key).toBe("idem-1");
 
     await page.reload();
-    await expect(page.locator("body")).toContainText(/В очереди:\s*1/);
+    await page.getByRole("button", { name: /Меню и очередь/i }).click();
+    await expect(page.locator("body")).toContainText(/Очередь:\s*1|Отправить очередь \(1\)/);
   });
 
   test("organizer day control tabs order and no fake queue text when disconnected", async ({
@@ -276,7 +277,7 @@ test.describe("CHAMP-03.1 transitions + judge queue", () => {
     const eventId = (await created.json()).id as number;
     await injectSession(page, org.token, org.user);
     await page.goto(`${WEB}/events/${eventId}`);
-    await page.waitForTimeout(2000);
+    await expect(page.getByRole("tab", { name: /Подготовка/i })).toBeVisible({ timeout: 20_000 });
     const navText = await page.locator("body").innerText();
     const prep = navText.indexOf("Подготовка");
     const day = navText.indexOf("Проведение");

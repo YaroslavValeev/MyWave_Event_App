@@ -11,6 +11,8 @@ import styles from "./AppHeader.module.css";
 
 type AppHeaderProps = {
   subtitle?: string;
+  /** Скрыть нижнюю навигацию (рабочее место судьи и т.п.). */
+  hideBottomNav?: boolean;
 };
 
 function NavLink({
@@ -34,7 +36,7 @@ function NavLink({
   );
 }
 
-export function AppHeader({ subtitle }: AppHeaderProps) {
+export function AppHeader({ subtitle, hideBottomNav = false }: AppHeaderProps) {
   const router = useRouter();
   const pathname = usePathname() || "/";
   const [user, setUser] = useState<UserOut | null>(null);
@@ -133,9 +135,11 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
         {primaryLinks}
         {logoutControl}
       </nav>
-      <nav className={styles.bottomNav} aria-label="Мобильная навигация">
-        {primaryLinks}
-      </nav>
+      {hideBottomNav ? null : (
+        <nav className={styles.bottomNav} aria-label="Мобильная навигация">
+          {primaryLinks}
+        </nav>
+      )}
     </header>
   );
 }

@@ -143,6 +143,19 @@ const OPEN_CATEGORY_LABELS: Record<string, string> = {
 };
 
 /** Человекочитаемое название категории без технических кодов API. */
+export const DISCIPLINE_LABELS: Record<string, string> = {
+  wakesurf_boat: "Вейксерф",
+  wakeboard_boat: "Вейкборд",
+  wakeskate: "Вейкскейт",
+  cable: "Канат",
+};
+
+export function disciplineDisplayLabel(code: string | null | undefined): string {
+  if (!code) return "—";
+  const key = code.toLowerCase().replace(/[\s-]+/g, "_");
+  return DISCIPLINE_LABELS[key] ?? code.replace(/_/g, " ");
+}
+
 export function categoryDisplayLabel(category: {
   code?: string | null;
   title?: string | null;
