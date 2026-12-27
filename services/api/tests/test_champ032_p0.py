@@ -290,6 +290,131 @@ def test_form_next_round_n8_e2e_from_scores(client, db_session):
     assert advanced == [pids[0], pids[1], pids[4], pids[5]]
 
 
+def test_form_next_round_n13_qual_to_semi_to_final(client, db_session):
+    """N=13: квалификация → полуфинал → финал через form-next-from-places."""
+    org = auth_header(client, "n13e2e@example.com", "organizer")
+    event_id = _open_event(client, org, "n13-e2e")
+    cat = Category(event_id=event_id, code="m13", title="M13", discipline="wakeboard_boat")
+    db_session.add(cat)
+    db_session.commit()
+    pids = []
+    for i in range(13):
+        p = Participant(event_id=event_id, category_id=cat.id, full_name=f"N{i}", status="accepted")
+        db_session.add(p)
+        db_session.flush()
+        pids.append(p.id)
+    db_session.commit()
+
+    packs = {
+        "rules_pack_id": "IWWF_BOAT_EIC_2025",
+        "bracket_pack_id": "RU_808_APP_B_DRAFT",
+    }
+    qual = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds",
+        headers=org,
+        json={
+            "category_id": cat.id,
+            "round_kind": "qualification",
+            "code": "q13",
+            "title_ru": "Квалификация",
+            **packs,
+        },
+    )
+    qual_id = qual.json()["id"]
+    chunks = (pids[:4], pids[4:8], pids[8:])
+    for gi, chunk in enumerate(chunks, start=1):
+        h = client.post(
+            f"/api/v1/events/{event_id}/heats",
+            headers=org,
+            json={
+                "code": f"Q{gi}",
+                "title": f"G{gi}",
+                "category_id": cat.id,
+                "sport_round_id": qual_id,
+                "heat_number": gi,
+            },
+        )
+        heat_id = h.json()["id"]
+        for order, pid in enumerate(chunk, start=1):
+            client.post(
+                f"/api/v1/events/{event_id}/heats/{heat_id}/start-list",
+                headers=org,
+                json={"participant_id": pid, "start_order": order},
+            )
+        for place, pid in enumerate(chunk, start=1):
+            db_session.add(
+                Result(
+                    event_id=event_id,
+                    participant_id=pid,
+                    heat_id=heat_id,
+                    category_id=cat.id,
+                    status="verified",
+                    place=place,
+                    score=float(100 - place),
+                    attempt_no=1,
+                )
+            )
+    db_session.commit()
+
+    semi = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds/form-next-from-places",
+        headers=org,
+        json={
+            "source_sport_round_id": qual_id,
+            "target_round_kind": "semifinal",
+            "code": "sf13",
+            "title_ru": "Полуфинал",
+            "participant_count": 13,
+            **packs,
+        },
+    )
+    assert semi.status_code == 201, semi.text
+    # top-3 from each of [4,4,5] → 9; LCQ winner not included yet
+    assert len(semi.json()["advanced_participant_ids"]) == 9
+    semi_id = semi.json()["target_sport_round_id"]
+    semi_heats = [
+        h
+        for h in client.get(f"/api/v1/events/{event_id}/heats", headers=org).json()["items"]
+        if h.get("sport_round_id") == semi_id
+    ]
+    assert len(semi_heats) == 2
+
+    for heat in semi_heats:
+        entries = client.get(
+            f"/api/v1/events/{event_id}/heats/{heat['id']}/start-list",
+            headers=org,
+        ).json()["items"]
+        for place, entry in enumerate(entries, start=1):
+            db_session.add(
+                Result(
+                    event_id=event_id,
+                    participant_id=entry["participant_id"],
+                    heat_id=heat["id"],
+                    category_id=cat.id,
+                    status="verified",
+                    place=place,
+                    score=float(50 - place),
+                    attempt_no=1,
+                )
+            )
+    db_session.commit()
+
+    final = client.post(
+        f"/api/v1/events/{event_id}/sport-rounds/form-next-from-places",
+        headers=org,
+        json={
+            "source_sport_round_id": semi_id,
+            "target_round_kind": "final",
+            "code": "f13",
+            "title_ru": "Финал",
+            "participant_count": 13,
+            **packs,
+        },
+    )
+    assert final.status_code == 201, final.text
+    assert len(final.json()["advanced_participant_ids"]) == 6
+
+
 def test_discipline_codes_appendix_c(client):
     from app.domain.rules_catalog import DISCIPLINES
 

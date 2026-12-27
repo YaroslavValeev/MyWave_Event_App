@@ -10,6 +10,7 @@ import { JourneyGuidancePanel } from "@/components/JourneyGuidancePanel";
 import { EligibilityStaffPanel } from "@/components/EligibilityStaffPanel";
 import { LiveScoreboardPanel } from "@/components/LiveScoreboardPanel";
 import { DayControlPanel } from "@/components/DayControlPanel";
+import { FormNextRoundPanel } from "@/components/FormNextRoundPanel";
 import { OrganizerChecklistPanel } from "@/components/OrganizerChecklistPanel";
 import { PreparationActionList } from "@/components/PreparationActionList";
 import { PublicationFeedPanel } from "@/components/PublicationFeedPanel";
@@ -2112,6 +2113,16 @@ export default function EventDetailPage() {
                   День старта: заезд — это не тренировочный слот. Статусы: регистрация → готов → на
                   воде → финиш / не стартовал / не финишировал.
                 </p>
+                <FormNextRoundPanel
+                  eventId={eventId}
+                  canModerate={canModerate}
+                  participantCount={participants.length}
+                  onDone={() => {
+                    const token = getStoredToken();
+                    if (!token) return;
+                    void listHeats(token, eventId).then(setHeats).catch(() => undefined);
+                  }}
+                />
                 {canModerate ? (
                   <div className={styles.panel}>
                     <input

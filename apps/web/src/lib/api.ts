@@ -1210,6 +1210,33 @@ export async function listSportRounds(token: string | null, eventId: number | st
   return payload.items;
 }
 
+export type FormNextRoundOut = {
+  target_sport_round_id: number;
+  advanced_participant_ids: number[];
+  heat_ids: number[];
+};
+
+export function formNextRoundFromPlaces(
+  token: string,
+  eventId: number | string,
+  payload: {
+    source_sport_round_id: number;
+    target_round_kind: string;
+    code: string;
+    title_ru: string;
+    rules_pack_id: string;
+    bracket_pack_id: string;
+    participant_count: number;
+    extra_participant_ids?: number[];
+  },
+) {
+  return apiFetch<FormNextRoundOut>(
+    `/api/v1/events/${eventId}/sport-rounds/form-next-from-places`,
+    { method: "POST", body: JSON.stringify(payload) },
+    token,
+  );
+}
+
 export type HeatOut = {
   id: number;
   event_id: number;
