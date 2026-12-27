@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import {
   ApiError,
+  PURPOSE_GUARDIAN_SPORT,
   ParticipantOut,
   activateGuardianLink,
   createGuardianLink,
@@ -11,7 +12,13 @@ import {
   type EligibilityDecisionOut,
   type GuardianLinkOut,
 } from "@/lib/api";
+import { CONSENT_PURPOSE_LABELS, labelOf } from "@/lib/labels";
 import styles from "../app/events/events.module.css";
+
+const GUARDIAN_SPORT_LABEL = labelOf(
+  CONSENT_PURPOSE_LABELS,
+  PURPOSE_GUARDIAN_SPORT,
+);
 
 type EligibilityStaffPanelProps = {
   eventId: string;
@@ -91,7 +98,9 @@ export function EligibilityStaffPanel({
     try {
       const updated = await activateGuardianLink(token, eventId, link.id);
       setLink(updated);
-      setMessage(`Связь активирована (статус=${updated.status}). Представитель должен иметь согласие guardian_sport_participation.`);
+      setMessage(
+        `Связь активирована (статус=${updated.status}). Представитель должен иметь ${GUARDIAN_SPORT_LABEL}.`,
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось активировать связь.");
     } finally {
@@ -114,8 +123,8 @@ export function EligibilityStaffPanel({
       </h3>
       <p className={styles.muted}>
         Медиа-согласия не блокируют спорт. Для несовершеннолетних нужны активная связь
-        представителя и согласие <code>guardian_sport_participation</code> в профиле
-        представителя (не в публичном каталоге).
+        представителя и {GUARDIAN_SPORT_LABEL} в профиле представителя (не в публичном
+        каталоге).
       </p>
 
       <div className={styles.fieldRow}>

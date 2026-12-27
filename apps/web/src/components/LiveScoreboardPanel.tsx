@@ -93,6 +93,25 @@ export function LiveScoreboardPanel({
     });
   }, [scoreboard, hideDnsDnf]);
 
+  const latestUpdatedAt = useMemo(() => {
+    if (!scoreboard?.entries.length) return null;
+    let latest: string | null = null;
+    for (const entry of scoreboard.entries) {
+      if (!entry.updated_at) continue;
+      if (!latest || entry.updated_at > latest) latest = entry.updated_at;
+    }
+    return latest;
+  }, [scoreboard]);
+
+  const revisionHint = scoreboard?.revision
+    ? latestUpdatedAt
+      ? `обновлено ${new Date(latestUpdatedAt).toLocaleTimeString("ru-RU", {
+          hour: "2-digit",
+          minute: "2-digit",
+        })}`
+      : "актуально"
+    : null;
+
   return (
     <section className={styles.panel} aria-labelledby="scoreboard-title">
       <div className={styles.heading}>
@@ -105,8 +124,10 @@ export function LiveScoreboardPanel({
               : ""}
           </p>
         </div>
-        {scoreboard?.revision ? (
-          <code title={scoreboard.revision}>ревизия {scoreboard.revision.slice(0, 8)}</code>
+        {revisionHint ? (
+          <span className={styles.revisionMeta} title={`Ревизия ${scoreboard?.revision}`}>
+            {revisionHint}
+          </span>
         ) : null}
       </div>
 

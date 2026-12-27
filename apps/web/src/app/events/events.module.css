@@ -257,6 +257,27 @@
   margin: 0.5rem 0;
 }
 
+.fieldStack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0.35rem 0;
+}
+
+.fieldBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.fieldLabel {
+  color: var(--mist);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
 .fieldControl {
   min-height: var(--touch);
   padding: 0.45rem 0.7rem;
@@ -265,6 +286,46 @@
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-sm);
+}
+
+.fieldBlock .fieldControl {
+  width: 100%;
+  margin: 0;
+}
+
+.filePicker {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.75rem;
+}
+
+.fileInputNative {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.filePicker:focus-within .fileInputButton {
+  outline: 2px solid var(--teal-mid);
+  outline-offset: 2px;
+}
+
+.fileInputButton {
+  cursor: pointer;
+}
+
+.fileInputName {
+  color: var(--mist);
+  font-size: 0.9rem;
+  word-break: break-word;
 }
 
 .medOk {

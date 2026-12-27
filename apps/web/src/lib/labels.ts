@@ -57,6 +57,11 @@ export const DOCUMENT_KIND_LABELS: Record<string, string> = {
   other: "Другое",
 };
 
+/** UI-only; purpose-коды API не показываем. Не добавлять в публичный legal catalog. */
+export const CONSENT_PURPOSE_LABELS: Record<string, string> = {
+  guardian_sport_participation: "согласие представителя на участие в спорте",
+};
+
 export function labelOf(map: Record<string, string>, value: string | null | undefined): string {
   if (!value) return "—";
   return map[value] ?? value;

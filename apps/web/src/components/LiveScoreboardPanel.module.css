@@ -26,11 +26,13 @@
   color: var(--mist);
 }
 
-.heading code {
+.revisionMeta {
   padding: 0.25rem 0.5rem;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--teal-mid) 10%, white);
   color: var(--teal-deep);
+  font-size: 0.85rem;
+  white-space: nowrap;
 }
 
 .tableWrap {
