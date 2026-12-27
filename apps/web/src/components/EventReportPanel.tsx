@@ -178,7 +178,7 @@ export function EventReportPanel({
     <>
       <h2 className={styles.itemTitle}>Отчёт о событии</h2>
       <p className={styles.muted}>
-        AI собирает черновик из результатов, статусов «Не стартовал»/«Не финишировал» и передачи задач между ролями. Excel — выгрузка, не данные соревнования
+        AI собирает черновик из результатов, DNS/DNF и handoff ролей. Excel — выгрузка, не Source of
         Truth. Publish только человеком.
       </p>
 
