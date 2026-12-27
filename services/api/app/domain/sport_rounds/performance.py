@@ -41,22 +41,23 @@ PERFORMANCE_MODELS: dict[str, dict[str, Any]] = {
             "IWWF Cable Wakeboard World Rule Book V12 2026 §§8.5, 9.5",
         ],
     },
-    "wakeboard_boat_round_run": {
-        "unit": "run",
-        "course_passes_per_unit": 1,
+    "wakeboard_boat_freeride_two_passes": {
+        "unit": "scored_program",
+        "course_passes_per_unit": 2,
         "scored_units_per_round": 1,
-        "score_aggregation": "single_run_sheet",
-        "ui_label_ru": "Выступление в круге",
-        "attempt_no_meaning": "номер выступления в круге (обычно 1; перезаезд — отдельно)",
+        "score_aggregation": "combined_single_sheet",
+        "ui_label_ru": "Программа Freeride (2 прохождения)",
+        "attempt_no_meaning": "номер оцениваемой программы в круге",
         "sources": [
-            "IWWF Wakeboard Boat Rules §2.13 (heats / runs)",
-            "№808 Приложение В — размеры групп; модель выступления — из scoring pack дисциплины",
+            "IWWF Wakeboard Boat 2026 §§2.11.1–2.11.7, 2.12 (Freeride: two passes → one score)",
+            "№808 Приложение В — размеры групп; шкала EIC 1–10 — pack RU_808_BOAT_EIC_10_DRAFT",
         ],
-        "note_ru": "DRAFT: число выступлений в круге уточняет главный судья по положению",
+        "note_ru": "Стандартный формат Freeride: два прохождения = одна оценка",
     },
     "classical_attempts": {
         "unit": "attempt",
         "course_passes_per_unit": 1,
+        "scored_units_per_round": 1,
         "score_aggregation": "discipline_specific",
         "ui_label_ru": "Попытка",
         "attempt_no_meaning": "номер попытки по правилам дисциплины",
@@ -76,7 +77,8 @@ PACK_PERFORMANCE: dict[str, str] = {
     "WSWS_WAKESURF_DRIVE": "wakesurf_two_passes_one_score",
     "IWWF_CABLE_TI_2025": "wakeboard_cable_best_of_two",
     "IWWF_CABLE_2026_DRAFT": "wakeboard_cable_best_of_two",
-    "IWWF_BOAT_EIC_2025": "wakeboard_boat_round_run",
+    "IWWF_BOAT_EIC_2025": "wakeboard_boat_freeride_two_passes",
+    "RU_808_BOAT_EIC_10_DRAFT": "wakeboard_boat_freeride_two_passes",
 }
 
 

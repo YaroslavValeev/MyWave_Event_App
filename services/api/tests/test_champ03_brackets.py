@@ -127,7 +127,8 @@ def test_bracket_pack_app_b_does_not_imply_cable_performance() -> None:
     assert model["model_id"] == "classical_attempts"
     assert "note_ru" in model
     boat = performance_model_for_pack("IWWF_BOAT_EIC_2025")
-    assert boat["model_id"] == "wakeboard_boat_round_run"
+    assert boat["model_id"] == "wakeboard_boat_freeride_two_passes"
+    assert boat["course_passes_per_unit"] == 2
     assert boat["scored_units_per_round"] == 1
 
 
@@ -144,4 +145,5 @@ def test_iwwf_wakesurf_2026_sheet_sum_not_mean() -> None:
 def test_lookup_unknown_n_is_explicit() -> None:
     with pytest.raises(BracketError) as exc:
         lookup_entry("RU_808_APP_B_DRAFT", 99)
-    assert exc.value.code == "entry_not_in_draft_slice"
+    assert exc.value.code == "unsupported_n"
+    assert "Не поддерживается" in exc.value.message

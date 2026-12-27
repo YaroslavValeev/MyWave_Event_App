@@ -149,7 +149,10 @@ WSWS (5 критериев + «Риск», 0–100) **не** выдаём за �
 4. Когда включать `IWWF_WAKESURF_2026_DRAFT` вместо WSWS_DRIVE на учебных/офипускных стартах?
 5. Приложение С: в веб-публикации для N=12 «Всего 10» и для N=23 LCQ «Всего 89» — опечатки источника; подтверждаем размеры **групп**, игнорируя битые «Всего»?
 6. Перезаезд / снятие после публикации стартового списка следующего круга — создавать ревизию списка или блокировать переход?
-7. Нужна ли отдельная роль `chief_judge` в AuthZ (сейчас organizer+)?
+7. ~~Нужна ли отдельная роль `chief_judge` в AuthZ (сейчас organizer+)?~~ → **сделано в CHAMP-03.1**: роль `chief_judge` + назначение Official; organizer+ недостаточно для официального утверждения.
+8. Cable TI: утверждаем представление критериев Техника/Впечатление и равный вес среднего, или иное взвешивание (официальный calc note — DRAFT)?
+9. Boat Freeride vs №808 EIC 1–10: на каком старте какой pack (`IWWF_BOAT_EIC_2025` vs `RU_808_BOAT_EIC_10_DRAFT`)?
+10. Для N вне среза 3/6/8/13/29 UI показывает «Не поддерживается» — расширять ли таблицу до полного №808 до сезона?
 
 ## 7. Риски
 
@@ -211,3 +214,33 @@ WSWS (5 критериев + «Риск», 0–100) **не** выдаём за �
 4. Не переносить в #26 правки протокола/табло/header/guardian/отчёта из #25.
 
 Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / удаление); на `main` и пилот не влияло.
+
+## 11. CHAMP-03.1 — закрытие P0 (ревью HOLD)
+
+| P0 | Статус | Что сделано |
+|----|--------|-------------|
+| 1. Целостность круга | DONE | `assert_sport_round_belongs` в `create_heat`; API GET/POST `/sport-rounds`; audit `sport_round.create`; SQLite rebuild heats с FK; тесты чужое событие/категория → 400 |
+| 2. Экран судьи | DONE (web+api) | attempt cap из pack (`runs`/`best_of`); engine meta: `max_attempt_no`, `ui_label_ru`; web убрал [1,2,3], показывает `title_ru` круга |
+| 3. Pack по дисциплине | DONE | `resolve_pack_for_event(category_id/heat_id/sport_round)`; ambiguous multi-discipline → 400; `rules_pack_id`+version на листе; тест |
+| 4. Вейксерф Rule 13 | DONE | 4×1–10 sum≤40; `judge_placement`; placement overrides score; step 0.1; полная коллегия для EIDV; тест места выше при меньшем балле |
+| 5. Электротяга Cable | DONE (DRAFT) | шкала **1–100**; mean 2 критериев; best-of-2; no ties helper; `official_calc_note_ru` — не объявляем официальным |
+| 6. Boat Freeride + ids | DONE (DRAFT) | `wakeboard_boat_freeride_two_passes`; `RU_808_BOAT_EIC_10_DRAFT`; дисциплины `wakeboard_boat_short` / `wakesurf_boat_long` |
+| 7. Official limits | DONE | readiness: training/draft, DRAFT packs, `chief_judge_required`; revision/report publish gated; роль `chief_judge` |
+| 8. Переходы N=8/13 | PARTIAL | domain+тесты advance N=8/13, DNS filter, unsupported N; полный HTTP e2e seed→final и Playwright transitions — **pending** |
+
+### UX (03.1)
+
+| Пункт | Статус |
+|-------|--------|
+| DayControl без фиктивных данных / dataConnected | DONE (`20a8da7`) |
+| Скрыть Open Men / DRAFT / HTTP / engine; «Учебная шкала…» | DONE |
+| Естественные подсказки + ⓘ | DONE |
+| Fix onNext/beginIdentitySwitch stale draft | DONE |
+| Вкладки Подготовка\|Проведение\|Итоги; два показателя судей | DONE |
+| Чек-лист select+секции | DONE (ранее); автоподтверждение с ссылкой на запись — **pending** |
+
+### Доказательства
+
+- API: `169` pytest green (incl. `test_champ031_p0.py`).
+- Live screenshots 360/390 работающего приложения и Playwright e2e переходов — см. артефакты ниже / pending если стенд не поднят в этом прогоне.
+- PR остаётся **DRAFT**; #24/#25/main/пилот не трогали.

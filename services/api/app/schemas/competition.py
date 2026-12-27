@@ -209,6 +209,49 @@ class ChecklistUpdate(BaseModel):
     is_done: bool
 
 
+class SportRoundOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    category_id: int
+    discipline_code: str | None = None
+    round_kind: str
+    code: str
+    title_ru: str
+    sort_order: int
+    status: str
+    rules_pack_id: str
+    bracket_pack_id: str | None = None
+    bracket_version: str | None = None
+    lcq_enabled: bool | None = None
+    notes: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SportRoundCreate(BaseModel):
+    category_id: int
+    round_kind: str = Field(
+        ...,
+        pattern=r"^(qualification|lcq|quarterfinal|semifinal|final)$",
+    )
+    code: str = Field(..., min_length=1, max_length=64)
+    title_ru: str = Field(..., min_length=1, max_length=255)
+    rules_pack_id: str = Field(..., min_length=1, max_length=64)
+    discipline_code: str | None = Field(default=None, max_length=64)
+    sort_order: int = Field(default=0, ge=0, le=9999)
+    bracket_pack_id: str | None = Field(default=None, max_length=64)
+    bracket_version: str | None = Field(default=None, max_length=32)
+    lcq_enabled: bool | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class SportRoundListResponse(BaseModel):
+    items: list[SportRoundOut]
+    total: int
+
+
 class HeatOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

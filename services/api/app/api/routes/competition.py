@@ -29,6 +29,9 @@ from app.schemas.competition import (
     HeatListResponse,
     HeatOut,
     HeatStatusUpdate,
+    SportRoundCreate,
+    SportRoundListResponse,
+    SportRoundOut,
     OfficialListResponse,
     OfficialOut,
     ParticipantListResponse,
@@ -98,6 +101,11 @@ from app.services.heat_service import (
     list_start_list,
     update_heat_status,
     update_start_list_status,
+)
+from app.services.sport_round_service import (
+    create_sport_round,
+    get_sport_round,
+    list_sport_rounds,
 )
 from app.services.result_service import (
     list_result_history,
@@ -469,6 +477,72 @@ def patch_checklist(
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     return ChecklistItemOut.model_validate(item)
+
+
+@router.get("/{event_id}/sport-rounds", response_model=SportRoundListResponse)
+def sport_rounds(
+    event_id: int,
+    db: DbSession,
+    user: OptionalUser,
+    category_id: int | None = Query(default=None),
+) -> SportRoundListResponse:
+    try:
+        items = list_sport_rounds(
+            db, event_id=event_id, actor=user, category_id=category_id
+        )
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    return SportRoundListResponse(
+        items=[SportRoundOut.model_validate(i) for i in items],
+        total=len(items),
+    )
+
+
+@router.get("/{event_id}/sport-rounds/{sport_round_id}", response_model=SportRoundOut)
+def sport_round_one(
+    event_id: int,
+    sport_round_id: int,
+    db: DbSession,
+    user: OptionalUser,
+) -> SportRoundOut:
+    try:
+        row = get_sport_round(
+            db, event_id=event_id, sport_round_id=sport_round_id, actor=user
+        )
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    return SportRoundOut.model_validate(row)
+
+
+@router.post("/{event_id}/sport-rounds", response_model=SportRoundOut, status_code=201)
+def post_sport_round(
+    event_id: int,
+    body: SportRoundCreate,
+    db: DbSession,
+    user: CurrentUser,
+    settings: AppSettings,
+) -> SportRoundOut:
+    try:
+        row = create_sport_round(
+            db,
+            event_id=event_id,
+            actor=user,
+            category_id=body.category_id,
+            round_kind=body.round_kind,
+            code=body.code,
+            title_ru=body.title_ru,
+            rules_pack_id=body.rules_pack_id,
+            discipline_code=body.discipline_code,
+            sort_order=body.sort_order,
+            bracket_pack_id=body.bracket_pack_id,
+            bracket_version=body.bracket_version,
+            lcq_enabled=body.lcq_enabled,
+            notes=body.notes,
+            audit_enabled=settings.enable_audit_log,
+        )
+    except EventServiceError as exc:
+        raise_api_error(exc.status_code, exc.code, exc.message)
+    return SportRoundOut.model_validate(row)
 
 
 @router.get("/{event_id}/heats", response_model=HeatListResponse)
@@ -858,11 +932,23 @@ def protocol_capture_file(
 
 
 @router.get("/{event_id}/scoring/engine", response_model=ScoringEngineMetaOut)
-def scoring_engine_meta(event_id: int, db: DbSession, user: CurrentUser) -> ScoringEngineMetaOut:
+def scoring_engine_meta(
+    event_id: int,
+    db: DbSession,
+    user: CurrentUser,
+    category_id: int | None = Query(default=None),
+    heat_id: int | None = Query(default=None),
+) -> ScoringEngineMetaOut:
     try:
         if Role(user.role) == Role.judge:
             assert_judge_event_access(db, event_id=event_id, actor=user)
-        _pack_id, pack = resolve_pack_for_event(db, event_id=event_id, actor=user)
+        _pack_id, pack = resolve_pack_for_event(
+            db,
+            event_id=event_id,
+            actor=user,
+            category_id=category_id,
+            heat_id=heat_id,
+        )
         engine = str(pack.get("engine") or "MANUAL_PLACE")
         meta = engine_meta(engine, pack)
     except EventServiceError as exc:

@@ -187,7 +187,12 @@ def test_event_report_ai_assemble_publish_void(client):
     assert "Призёры" in template.json()["body_markdown"]
 
     client.post(f"/api/v1/events/{event_id}/event-report/assemble", headers=org, json={})
-    published = client.post(f"/api/v1/events/{event_id}/event-report/publish", headers=org)
+    # CHAMP-03.1: официальная публикация отчёта — только главный судья / platform_admin
+    blocked = client.post(f"/api/v1/events/{event_id}/event-report/publish", headers=org)
+    assert blocked.status_code == 403
+    assert blocked.json()["error"]["code"] == "official_approve_blocked"
+    chief = auth_header(client, "ai-cup-chief@example.com", "chief_judge")
+    published = client.post(f"/api/v1/events/{event_id}/event-report/publish", headers=chief)
     assert published.status_code == 200
     assert published.json()["status"] == "published"
 

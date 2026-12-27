@@ -35,6 +35,11 @@ class JudgeScoreSubmit(BaseModel):
     heat_id: int | None = None
     attempt_no: int = Field(default=1, ge=1, le=10)
     criteria: dict[str, float]
+    judge_placement: int | None = Field(
+        default=None,
+        ge=1,
+        description="Место судьи в группе (IWWF Wakesurf Rule 13 — важнее баллов)",
+    )
     notes: str | None = Field(default=None, max_length=2000)
     engine: str | None = Field(default=None, max_length=64)
     expected_version: int | None = Field(
@@ -55,6 +60,9 @@ class JudgeScoreOut(BaseModel):
     judge_user_id: int
     attempt_no: int
     engine: str
+    rules_pack_id: str | None = None
+    rules_pack_version: str | None = None
+    judge_placement: int | None = None
     criteria: dict[str, float]
     total: float
     notes: str | None = None
@@ -90,6 +98,7 @@ class ScoringEngineMetaOut(BaseModel):
     engine: str
     criteria: list[str]
     criteria_labels_ru: dict[str, str]
+    criteria_hints_ru: dict[str, str] = {}
     aggregation: str
     drop_extremes_if_judges_ge: int | None = None
     best_of_runs: bool = False
@@ -97,6 +106,17 @@ class ScoringEngineMetaOut(BaseModel):
     min_score: float = 0
     max_score: float = 100
     score_step: float = 0.1
+    judges_min: int = 3
     rules_pack: str | None = None
+    pack_status: str | None = None
+    rules_pack_version: str | None = None
     scale_source: str | None = None
     scale_note: str | None = None
+    performance_model_id: str | None = None
+    ui_label_ru: str | None = None
+    scored_units_per_round: int = 1
+    course_passes_per_unit: int = 1
+    max_attempt_no: int = 1
+    training_scale: bool = False
+    official_calc_note_ru: str | None = None
+    sheet_total_mode: str | None = None

@@ -85,8 +85,8 @@ def lookup_entry(pack_id: str, participant_count: int) -> dict[str, Any]:
     key = str(int(participant_count))
     if key not in entries:
         raise BracketError(
-            "entry_not_in_draft_slice",
-            f"Pack {pack_id} DRAFT slice has no entry for N={participant_count}",
+            "unsupported_n",
+            f"Не поддерживается: pack {pack_id} не содержит схему кругов для N={participant_count}",
         )
     return entries[key]
 

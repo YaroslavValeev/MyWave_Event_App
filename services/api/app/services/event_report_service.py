@@ -23,8 +23,8 @@ from app.services.event_report_ai import compose_ai_body
 from app.services.event_service import EventServiceError, get_event
 from app.services.notification_service import notify_event_staff
 
-REPORT_EDIT_ROLES = EVENT_WRITE_ROLES | frozenset({Role.commentator})
-REPORT_PUBLISH_ROLES = EVENT_WRITE_ROLES
+REPORT_EDIT_ROLES = EVENT_WRITE_ROLES | frozenset({Role.commentator, Role.chief_judge})
+REPORT_PUBLISH_ROLES = EVENT_WRITE_ROLES | frozenset({Role.chief_judge})
 
 
 def _role_of(user: User) -> Role:
@@ -361,6 +361,9 @@ def publish_event_report(
     if not can_publish_event_report(actor):
         raise EventServiceError("forbidden", "Публиковать отчёт может organizer+", 403)
     event = get_event(db, event_id=event_id, actor=actor, require_mutable=True)
+    from app.services.official_protocol_service import assert_can_officially_approve
+
+    assert_can_officially_approve(db, event_id=event_id, actor=actor)
     row = db.scalar(select(EventReport).where(EventReport.event_id == event_id))
     if row is None:
         raise EventServiceError("not_found", "Отчёт не найден — сначала assemble", 404)

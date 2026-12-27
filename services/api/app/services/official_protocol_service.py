@@ -16,12 +16,16 @@ from app.models.protocol_capture import ProtocolCapture
 from app.models.result import Result
 from app.models.user import User
 from app.schemas.official_protocol import OfficialProtocolBundle, OfficialProtocolReadiness
+from app.domain.roles import OFFICIAL_APPROVE_ROLES, Role
+from app.domain.rules_catalog import RULES_PACKS, pack_is_draft
+from app.models.event import EventStatus
 from app.services.audit_service import append_audit
 from app.services.competition_service import list_categories, list_officials, list_participants
 from app.services.event_service import EventServiceError, can_write_events, get_event
 from app.services.heat_service import list_heats, list_start_list
 from app.services.rules_profile_service import get_rules_profile, profile_to_out
 from app.services.scoring_service import resolve_engine_for_event, score_out
+from app.services.sport_round_service import is_chief_judge_for_event, list_sport_rounds
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -32,20 +36,34 @@ def _iso(value: datetime | None) -> str | None:
 
 def _assess_readiness(
     *,
+    event_status: str | None,
     rules_profile: dict[str, Any] | None,
     published_results: int,
     published_captures: int,
+    draft_pack_ids: list[str] | None = None,
+    actor_is_chief_judge: bool = False,
 ) -> OfficialProtocolReadiness:
     warnings: list[str] = []
     blockers: list[str] = []
+
+    # Учебный / черновик события — официальное утверждение запрещено.
+    if event_status in {EventStatus.draft.value, "training"}:
+        blockers.append("training_or_draft_event")
 
     if rules_profile is None:
         blockers.append("rules_profile_missing")
     elif rules_profile.get("governing_body") == "FVLS" and rules_profile.get("sanction_body") != "IWWF":
         warnings.append("fvls_requires_iwwf_sanction_for_official_protocol")
 
+    if draft_pack_ids:
+        blockers.append("draft_rules_pack")
+        warnings.append(f"draft_packs:{','.join(draft_pack_ids)}")
+
     if published_results == 0 and published_captures == 0:
         blockers.append("no_published_results_or_protocol_captures")
+
+    if not actor_is_chief_judge:
+        blockers.append("chief_judge_required")
 
     official_ready = len(blockers) == 0
     return OfficialProtocolReadiness(
@@ -57,13 +75,72 @@ def _assess_readiness(
     )
 
 
+def assert_can_officially_approve(db: Session, *, event_id: int, actor: User) -> None:
+    """Block direct API approve/publish for training events, DRAFT packs, non-chief-judge."""
+    event = get_event(db, event_id=event_id, actor=actor)
+    profile_row = get_rules_profile(db, event_id=event_id, actor=actor)
+    rules_profile = profile_to_out(profile_row).model_dump(mode="json") if profile_row else None
+
+    draft_packs: list[str] = []
+    if rules_profile:
+        packs = rules_profile.get("rules_packs") or {}
+        if isinstance(packs, dict):
+            for _disc, pid in packs.items():
+                meta = RULES_PACKS.get(str(pid)) or {}
+                if pack_is_draft(meta) or pack_is_draft({"status": "DRAFT"} if str(pid).endswith("_DRAFT") else {}):
+                    draft_packs.append(str(pid))
+                elif str(pid) in RULES_PACKS and pack_is_draft(RULES_PACKS[str(pid)]):
+                    draft_packs.append(str(pid))
+    for sr in list_sport_rounds(db, event_id=event_id, actor=actor):
+        meta = RULES_PACKS.get(sr.rules_pack_id) or {}
+        if pack_is_draft(meta) or sr.rules_pack_id.endswith("_DRAFT"):
+            if sr.rules_pack_id not in draft_packs:
+                draft_packs.append(sr.rules_pack_id)
+
+    chief = is_chief_judge_for_event(db, event_id=event_id, actor=actor)
+    try:
+        if Role(actor.role) in OFFICIAL_APPROVE_ROLES:
+            chief = True
+    except ValueError:
+        pass
+
+    readiness = _assess_readiness(
+        event_status=event.status,
+        rules_profile=rules_profile,
+        published_results=1,  # readiness for approve path focuses on policy blockers
+        published_captures=1,
+        draft_pack_ids=draft_packs,
+        actor_is_chief_judge=chief,
+    )
+    policy_blockers = [
+        b
+        for b in readiness.blockers
+        if b
+        in {
+            "training_or_draft_event",
+            "draft_rules_pack",
+            "chief_judge_required",
+        }
+    ]
+    if policy_blockers:
+        raise EventServiceError(
+            "official_approve_blocked",
+            "Официальное утверждение недоступно: " + ", ".join(policy_blockers),
+            403,
+        )
+
+
 def build_official_protocol_bundle(
     db: Session,
     *,
     event_id: int,
     actor: User,
 ) -> OfficialProtocolBundle:
-    if not can_write_events(actor):
+    try:
+        role_ok = can_write_events(actor) or Role(actor.role) in OFFICIAL_APPROVE_ROLES
+    except ValueError:
+        role_ok = can_write_events(actor)
+    if not role_ok:
         raise EventServiceError(
             "forbidden",
             "Insufficient role to export official protocol",
@@ -210,10 +287,34 @@ def build_official_protocol_bundle(
         item["created_at"] = _iso(item.get("created_at"))
         item["updated_at"] = _iso(item.get("updated_at"))
 
+    draft_packs: list[str] = []
+    if rules_profile:
+        packs = rules_profile.get("rules_packs") or {}
+        if isinstance(packs, dict):
+            for _disc, pid in packs.items():
+                meta = RULES_PACKS.get(str(pid)) or {}
+                if pack_is_draft(meta) or str(pid).endswith("_DRAFT"):
+                    draft_packs.append(str(pid))
+    for sr in list_sport_rounds(db, event_id=event_id, actor=actor):
+        meta = RULES_PACKS.get(sr.rules_pack_id) or {}
+        if pack_is_draft(meta) or sr.rules_pack_id.endswith("_DRAFT"):
+            if sr.rules_pack_id not in draft_packs:
+                draft_packs.append(sr.rules_pack_id)
+
+    chief = is_chief_judge_for_event(db, event_id=event_id, actor=actor)
+    try:
+        if Role(actor.role) in OFFICIAL_APPROVE_ROLES:
+            chief = True
+    except ValueError:
+        pass
+
     readiness = _assess_readiness(
+        event_status=event.status,
         rules_profile=rules_profile,
         published_results=len(published_results),
         published_captures=len(published_captures),
+        draft_pack_ids=draft_packs,
+        actor_is_chief_judge=chief,
     )
 
     return OfficialProtocolBundle(
