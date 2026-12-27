@@ -18,7 +18,7 @@ from app.domain.scoring_engines import (
 )
 from app.domain.rules_catalog import RULES_PACKS, default_rules_pack_for
 from app.domain.sport_rounds.performance import performance_model_for_pack
-from app.domain.sport_rounds.ranking import RankingError, assert_no_panel_ties, rank_by_placement_then_score
+from app.domain.sport_rounds.ranking import rank_by_placement_then_score
 from app.models.category import Category
 from app.models.heat import Heat, StartListEntry
 from app.models.judge_score import JudgeScore
