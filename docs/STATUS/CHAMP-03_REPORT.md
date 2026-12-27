@@ -2,7 +2,7 @@
 
 Дата: 2026-12-27  
 Ветка: `cursor/champ-03-sport-rounds-60fe` (от `main` `1c3cb4f`)  
-PR: DRAFT only — без merge / push в main / деплоя / публикации  
+PR: https://github.com/YaroslavValeev/MyWave_Event_App/pull/26 (DRAFT only — без merge / push в main / деплоя / публикации)  
 Пилот Xiaomi: **не трогали**  
 Не смешивать с draft PR #24 (`cursor/champ-integration-regression`) и PR #25 (`cursor/pilot-ui-polish-e3d8`)
 
