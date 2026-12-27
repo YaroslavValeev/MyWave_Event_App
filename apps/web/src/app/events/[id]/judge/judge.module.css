@@ -167,3 +167,27 @@
 .muted {
   color: var(--mist);
 }
+
+.trainingWarn {
+  margin: 0.5rem 0 0;
+  font-weight: 700;
+  color: #fecaca;
+}
+
+.techDetails {
+  margin-top: 0.65rem;
+  font-size: 0.8rem;
+  color: color-mix(in srgb, #f4fffd 72%, #99f6e4);
+}
+
+.criterionHead {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.criterionInfo {
+  cursor: help;
+  font-size: 0.85rem;
+  opacity: 0.85;
+}

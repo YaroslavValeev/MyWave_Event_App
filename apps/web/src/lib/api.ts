@@ -1177,6 +1177,34 @@ export function getEventPreview(eventId: number | string, kind: string, token?: 
   );
 }
 
+export type SportRoundOut = {
+  id: number;
+  event_id: number;
+  category_id: number;
+  discipline_code?: string | null;
+  round_kind: string;
+  code: string;
+  title_ru: string;
+  sort_order: number;
+  status: string;
+  rules_pack_id: string;
+  bracket_pack_id?: string | null;
+  bracket_version?: string | null;
+  lcq_enabled?: boolean | null;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listSportRounds(token: string | null, eventId: number | string) {
+  const payload = await apiFetch<{ items: SportRoundOut[]; total: number }>(
+    `/api/v1/events/${eventId}/sport-rounds`,
+    { method: "GET" },
+    token,
+  );
+  return payload.items;
+}
+
 export type HeatOut = {
   id: number;
   event_id: number;
@@ -1363,6 +1391,14 @@ export type ScoringEngineMeta = {
   rules_pack?: string | null;
   scale_source?: string | null;
   scale_note?: string | null;
+  max_attempt_no?: number;
+  scored_units_per_round?: number;
+  course_passes_per_unit?: number;
+  performance_model_id?: string | null;
+  ui_label_ru?: string | null;
+  criteria_hints_ru?: Record<string, string>;
+  pack_status?: string | null;
+  training_scale?: boolean;
 };
 
 export type JudgeScoreOut = {
@@ -1378,6 +1414,8 @@ export type JudgeScoreOut = {
   notes: string | null;
   version: number;
   idempotency_key?: string | null;
+  rules_pack_id?: string | null;
+  judge_placement?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -1412,9 +1450,17 @@ export function assignJudgeToHeat(
   );
 }
 
-export function getScoringEngine(token: string, eventId: number | string) {
+export function getScoringEngine(
+  token: string,
+  eventId: number | string,
+  opts?: { category_id?: number | null; heat_id?: number | null },
+) {
+  const q = new URLSearchParams();
+  if (opts?.category_id != null) q.set("category_id", String(opts.category_id));
+  if (opts?.heat_id != null) q.set("heat_id", String(opts.heat_id));
+  const qs = q.toString() ? `?${q.toString()}` : "";
   return apiFetch<ScoringEngineMeta>(
-    `/api/v1/events/${eventId}/scoring/engine`,
+    `/api/v1/events/${eventId}/scoring/engine${qs}`,
     { method: "GET" },
     token,
   );
@@ -1442,6 +1488,7 @@ export function submitJudgeScore(
     heat_id?: number | null;
     attempt_no?: number;
     criteria: Record<string, number>;
+    judge_placement?: number | null;
     notes?: string;
     expected_version?: number | null;
     idempotency_key?: string;

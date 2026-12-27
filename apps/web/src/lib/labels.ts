@@ -54,7 +54,7 @@ export const ROLE_LABELS_UI: Record<string, string> = {
 
 export const PHASE_LABELS_UI: Record<string, string> = {
   prep: "Подготовка",
-  day: "День соревнований",
+  day: "Проведение",
   wrap: "Итоги",
   after: "Итоги",
 };
@@ -85,4 +85,29 @@ export const DOCUMENT_KIND_LABELS: Record<string, string> = {
 export function labelOf(map: Record<string, string>, value: string | null | undefined): string {
   if (!value) return "—";
   return map[value] ?? value;
+}
+
+const OPEN_CATEGORY_LABELS: Record<string, string> = {
+  open_men: "Мужчины, открытая категория",
+  open_women: "Женщины, открытая категория",
+  open: "Открытая категория",
+};
+
+/** Человекочитаемое название категории без технических кодов API. */
+export function categoryDisplayLabel(category: {
+  code?: string | null;
+  title?: string | null;
+  discipline?: string | null;
+}): string {
+  const code = (category.code ?? "").toLowerCase().replace(/\s+/g, "_");
+  if (OPEN_CATEGORY_LABELS[code]) return OPEN_CATEGORY_LABELS[code];
+  if (/^open[\s_-]?men$/i.test(category.title ?? "") || /^open men$/i.test(category.title ?? "")) {
+    return OPEN_CATEGORY_LABELS.open_men;
+  }
+  if (/^open[\s_-]?women$/i.test(category.title ?? "") || /^open women$/i.test(category.title ?? "")) {
+    return OPEN_CATEGORY_LABELS.open_women;
+  }
+  const title = category.title?.trim();
+  if (title) return title;
+  return "—";
 }
