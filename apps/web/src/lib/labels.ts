@@ -62,6 +62,50 @@ export const CONSENT_PURPOSE_LABELS: Record<string, string> = {
   guardian_sport_participation: "согласие представителя на участие в спорте",
 };
 
+export const ROLE_ACTION_PHASE_LABELS: Record<string, string> = {
+  prep: "Подготовка",
+  day: "День старта",
+  after: "После",
+};
+
+/** Роли матрицы площадки (+ registrar, не в Stage-1 auth enum). */
+export const ROLE_ACTION_ROLE_LABELS: Record<string, string> = {
+  participant: "Участник",
+  organizer: "Организатор",
+  judge: "Судья",
+  registrar: "Регистратор",
+  commentator: "Комментатор",
+  media: "Медиа",
+  support: "Поддержка",
+  federation_manager: "Менеджер федерации",
+  event_admin: "Админ события",
+  platform_admin: "Администратор платформы",
+};
+
+/** Человекочитаемые подсказки «где в приложении» по коду действия матрицы. */
+export const ROLE_ACTION_APP_HINTS: Record<string, string> = {
+  docs_desk: "В приложении: вкладка «Документы» и чек-лист подготовки",
+  medical_gate: "В приложении: чек-лист, меддопуск дня",
+  role_badge: "В приложении: раздел «Доступы» (одобрение роли)",
+  checkin_desk: "В приложении: стартовый список → статус «Регистрация»",
+  call_to_dock: "В приложении: стартовый список → статус «Готов»",
+  launch_on_water: "В приложении: стартовый список / заезд → «На воде»",
+  dns_mark: "В приложении: стартовый список → «Не стартовал»",
+  dnf_mark: "В приложении: стартовый список / заезд → «Не финишировал»",
+  score_sheet: "В приложении: судейские оценки или загрузка фото протокола",
+  verify_publish: "В приложении: результаты → проверить и опубликовать",
+  field_moment: "В приложении: заметка/момент дня (когда слой медиа подключён)",
+  protocol_pack: "В приложении: вкладка «Протокол» (экспорт) и чек-лист",
+  event_report: "В приложении: вкладка «Отчёт» (черновик, публикация, Excel)",
+  archive_lock: "В приложении: статус события → «Завершено» (архив)",
+};
+
+export const REPORT_STATUS_LABELS: Record<string, string> = {
+  draft: "черновик",
+  published: "опубликован",
+  void: "аннулирован",
+};
+
 export function labelOf(map: Record<string, string>, value: string | null | undefined): string {
   if (!value) return "—";
   return map[value] ?? value;

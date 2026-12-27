@@ -1533,7 +1533,7 @@ export default function EventDetailPage() {
                       disabled={exportBusy}
                       onClick={() => void downloadLiveProtocolDoc("pdf")}
                     >
-                      PDF (live)
+                      PDF (текущий)
                     </button>{" "}
                     <button
                       type="button"
@@ -1541,7 +1541,7 @@ export default function EventDetailPage() {
                       disabled={exportBusy}
                       onClick={() => void downloadLiveProtocolDoc("docx")}
                     >
-                      DOCX (live)
+                      DOCX (текущий)
                     </button>
                   </div>
                 ) : null}
@@ -1886,13 +1886,13 @@ export default function EventDetailPage() {
                       const mine = user && String(s.judge_user_id) === String(user.id);
                       return (
                       <li key={s.id} className={styles.item}>
-                        <div className={styles.itemHead}>
-                          <strong>
+                        <div className={styles.scoreHead}>
+                          <strong className={styles.scoreHeadTitle}>
                             {athlete?.full_name || `Участник ${s.participant_id}`}
                             {" · "}
                             {mine ? "ваша оценка" : "оценка судьи"}
                           </strong>
-                          <span className={styles.muted}>итог {s.total}</span>
+                          <span className={styles.scoreHeadTotal}>итог {s.total}</span>
                         </div>
                         <div className={styles.muted}>
                           попытка {s.attempt_no}

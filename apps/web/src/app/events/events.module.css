@@ -142,6 +142,28 @@
   margin-bottom: 0.35rem;
 }
 
+.scoreHead {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.scoreHeadTitle {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.scoreHeadTotal {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--mist);
+}
+
 .itemTitle {
   margin: 0;
   font-size: 1.1rem;
