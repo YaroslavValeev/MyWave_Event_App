@@ -3,7 +3,8 @@
 Safety:
 - Targets exactly one isolated local stand (loopback/private LAN, or --allow-host).
 - Does not follow HTTP redirects (blocks open-redirect / host switching).
-- Requires a synthetic/test SQLite copy (path marker or INTEGRATION_SYNTHETIC file).
+- Requires INTEGRATION_SYNTHETIC marker with stand_id (directory name alone is not enough).
+- Before the first POST, proves API and --db share the same stand_id.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ CRITERIA_H2 = {**CRITERIA, "execution": 40, "difficulty": 40}
 DEFAULT_ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1"}
 MARKER_NAME = "INTEGRATION_SYNTHETIC"
 MARKER_CONTENTS = "mywave-integration-synthetic"
+STAND_ID_PREFIX = "stand_id="
+STAND_META_TABLE = "integration_stand_meta"
 STAND_PATH_TOKENS = (
     "integration",
     "stand",
@@ -88,15 +91,49 @@ def require_local_api(api: str, extra_hosts: list[str] | None = None) -> str:
     return api.rstrip("/")
 
 
-def has_synthetic_marker(db_path: Path) -> bool:
+def parse_stand_id_from_marker_text(text: str) -> str | None:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(STAND_ID_PREFIX):
+            value = stripped[len(STAND_ID_PREFIX) :].strip()
+            if value:
+                return value
+    return None
+
+
+def read_stand_id_from_marker(db_path: Path) -> str | None:
     marker = db_path.parent / MARKER_NAME
     if not marker.is_file():
-        return False
+        return None
     try:
         text = marker.read_text(encoding="utf-8")
     except OSError:
-        return False
-    return MARKER_CONTENTS in text
+        return None
+    if MARKER_CONTENTS not in text:
+        return None
+    return parse_stand_id_from_marker_text(text)
+
+
+def has_synthetic_marker(db_path: Path) -> bool:
+    return read_stand_id_from_marker(db_path) is not None
+
+
+def read_stand_id_from_db(db_path: Path) -> str | None:
+    conn = sqlite3.connect(db_path)
+    try:
+        try:
+            row = conn.execute(
+                f"SELECT stand_id FROM {STAND_META_TABLE} "
+                "WHERE stand_id IS NOT NULL AND trim(stand_id) != '' LIMIT 1"
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        if not row:
+            return None
+        value = str(row[0]).strip()
+        return value or None
+    finally:
+        conn.close()
 
 
 def _segment_looks_synthetic(part: str) -> bool:
@@ -143,16 +180,44 @@ def is_forbidden_production_db(path: Path) -> bool:
 
 
 def require_synthetic_db(db_path: Path) -> Path:
+    """Require a marker with stand_id — directory name alone is not enough."""
     resolved = db_path.expanduser().resolve()
     if is_forbidden_production_db(resolved):
         raise SystemExit(f"refusing production/repo data DB: {resolved}")
-    if has_synthetic_marker(resolved) or path_looks_synthetic(resolved):
-        return resolved
-    raise SystemExit(
-        "refusing DB that is not verifiably synthetic/test. "
-        f"Use a path under .tmp/ or *integration*/*stand*/*copy*/*champ*, or place "
-        f"{MARKER_NAME} next to the DB: {resolved}"
-    )
+    stand_id = read_stand_id_from_marker(resolved)
+    if not stand_id:
+        raise SystemExit(
+            f"refusing DB without {MARKER_NAME} stand_id "
+            f"(directory name alone is not enough): {resolved}"
+        )
+    return resolved
+
+
+def require_stand_identity(client: "Client", db_path: Path) -> str:
+    """Prove API and local DB copy belong to the same isolated stand before POSTs."""
+    marker_id = read_stand_id_from_marker(db_path)
+    if not marker_id:
+        raise SystemExit(f"refusing: missing stand_id in {MARKER_NAME}")
+    db_id = read_stand_id_from_db(db_path)
+    if not db_id:
+        raise SystemExit(f"refusing: missing stand_id in DB table {STAND_META_TABLE}")
+    if marker_id != db_id:
+        raise SystemExit(
+            f"refusing: marker/DB stand_id mismatch: marker={marker_id} db={db_id}"
+        )
+
+    status, health = client.req("GET", "/health")
+    if status != 200:
+        raise SystemExit(f"health -> {status}: {health}")
+    api_id = health.get("integration_stand_id")
+    if not api_id or not str(api_id).strip():
+        raise SystemExit("refusing: API /health missing integration_stand_id")
+    api_id = str(api_id).strip()
+    if api_id != marker_id:
+        raise SystemExit(
+            f"refusing: API/DB stand_id mismatch: api={api_id} stand={marker_id}"
+        )
+    return marker_id
 
 
 class RejectRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -282,9 +347,13 @@ def main() -> int:
     client = Client(api, args.ca)
     stamp = str(int(time.time()))
 
-    health_status, health = client.req("GET", "/health")
-    expect(health_status, health, 200, "health")
-    print(f"health version={health.get('version')}")
+    try:
+        stand_id = require_stand_identity(client, db_path)
+    except SystemExit as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(f"stand_id={stand_id}")
+    print("stand_identity=ok")
 
     created = expect(
         *client.req(

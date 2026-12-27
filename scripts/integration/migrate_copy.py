@@ -22,7 +22,9 @@ API_DIR = REPO_DIR / "services" / "api"
 REPO_DATA_PATH = (REPO_DIR / "data").resolve()
 DEFAULT_DB_NAME = "mywave_event.db"
 MARKER_NAME = "INTEGRATION_SYNTHETIC"
-MARKER_CONTENTS = "mywave-integration-synthetic\n"
+MARKER_CONTENTS = "mywave-integration-synthetic"
+STAND_ID_PREFIX = "stand_id="
+STAND_META_TABLE = "integration_stand_meta"
 
 # Env keys that must never come from a real checkout .env / shell for this script.
 SENSITIVE_ENV_KEYS = (
@@ -85,21 +87,81 @@ def marker_path_for(db_path: Path) -> Path:
     return db_path.parent / MARKER_NAME
 
 
-def has_synthetic_marker(db_path: Path) -> bool:
+def generate_stand_id() -> str:
+    return "mwstand_" + secrets.token_hex(16)
+
+
+def parse_stand_id_from_marker_text(text: str) -> str | None:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(STAND_ID_PREFIX):
+            value = stripped[len(STAND_ID_PREFIX) :].strip()
+            if value:
+                return value
+    return None
+
+
+def read_stand_id_from_marker(db_path: Path) -> str | None:
     marker = marker_path_for(db_path)
     if not marker.is_file():
-        return False
+        return None
     try:
         text = marker.read_text(encoding="utf-8")
     except OSError:
-        return False
-    return MARKER_CONTENTS.strip() in text
+        return None
+    if MARKER_CONTENTS not in text:
+        return None
+    return parse_stand_id_from_marker_text(text)
 
 
-def write_synthetic_marker(db_path: Path) -> Path:
+def has_synthetic_marker(db_path: Path) -> bool:
+    return read_stand_id_from_marker(db_path) is not None
+
+
+def write_synthetic_marker(db_path: Path, stand_id: str) -> Path:
     marker = marker_path_for(db_path)
-    marker.write_text(MARKER_CONTENTS, encoding="utf-8")
+    marker.write_text(
+        f"{MARKER_CONTENTS}\n{STAND_ID_PREFIX}{stand_id}\n",
+        encoding="utf-8",
+    )
     return marker
+
+
+def write_stand_id_to_db(db_path: Path, stand_id: str) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            f"CREATE TABLE IF NOT EXISTS {STAND_META_TABLE} ("
+            "stand_id TEXT PRIMARY KEY NOT NULL, "
+            "kind TEXT NOT NULL DEFAULT 'synthetic', "
+            "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+        )
+        conn.execute(f"DELETE FROM {STAND_META_TABLE}")
+        conn.execute(
+            f"INSERT INTO {STAND_META_TABLE} (stand_id, kind) VALUES (?, 'synthetic')",
+            (stand_id,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def read_stand_id_from_db(db_path: Path) -> str | None:
+    conn = sqlite3.connect(db_path)
+    try:
+        try:
+            row = conn.execute(
+                f"SELECT stand_id FROM {STAND_META_TABLE} "
+                "WHERE stand_id IS NOT NULL AND trim(stand_id) != '' LIMIT 1"
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        if not row:
+            return None
+        value = str(row[0]).strip()
+        return value or None
+    finally:
+        conn.close()
 
 
 def _segment_looks_synthetic(part: str) -> bool:
@@ -256,7 +318,8 @@ def main() -> int:
     dst.parent.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
-    write_synthetic_marker(dst)
+    stand_id = generate_stand_id()
+    write_synthetic_marker(dst, stand_id)
 
     secret_key = generate_test_secret()
     apply_ephemeral_test_env(
@@ -282,6 +345,11 @@ def main() -> int:
         return 1
 
     init_db(settings)
+    write_stand_id_to_db(dst, stand_id)
+    db_stand_id = read_stand_id_from_db(dst)
+    if db_stand_id != stand_id:
+        print("refusing: failed to persist stand_id into DB copy", file=sys.stderr)
+        return 1
 
     conn = sqlite3.connect(dst)
     try:
@@ -295,6 +363,7 @@ def main() -> int:
             "checklist_import_sessions",
             "judge_heat_assignments",
             "judge_scores",
+            STAND_META_TABLE,
         }
         missing = sorted(needed - tables)
         unique_sql = conn.execute(
@@ -304,6 +373,7 @@ def main() -> int:
         print(f"copy={dst}")
         print(f"data_dir={data_dir}")
         print(f"marker={marker_path_for(dst)}")
+        print(f"stand_id={stand_id}")
         print("secret=ephemeral-random-not-printed")
         print(f"missing_tables={missing}")
         print(f"judge_scores_count={score_count}")

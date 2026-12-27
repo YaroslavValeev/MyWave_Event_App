@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from app import __version__
 from app.api.errors import error_payload
 from app.config import get_settings
-from app.db import check_db
+from app.db import check_db, read_integration_stand_id
 from app.schemas.health import HealthResponse, ReadyResponse
 
 router = APIRouter(tags=["health"])
@@ -27,6 +27,7 @@ def health() -> HealthResponse:
         time=datetime.now(timezone.utc).isoformat(),
         db_ok=db_ok,
         version=__version__,
+        integration_stand_id=read_integration_stand_id(),
     )
 
 

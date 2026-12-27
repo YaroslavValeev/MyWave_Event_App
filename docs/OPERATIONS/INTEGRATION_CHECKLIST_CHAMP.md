@@ -26,6 +26,8 @@ C:\tmp\mw_event_api_venv\Scripts\python.exe -m pytest -q tests/test_integration_
 - внешние API-хосты отклоняются;
 - HTTP-редиректы не следуются;
 - несинтетическая / production-like БД отклоняется;
+- имя каталога само по себе недостаточно — нужен маркер `INTEGRATION_SYNTHETIC` со `stand_id`;
+- `route_http` отказывает при отсутствии / несовпадении stand_id (marker ↔ DB ↔ `/health`);
 - `migrate_copy.py` не перезаписывает `--dst` без `--overwrite` и не наследует секреты из shell/.env.
 
 ## Копия БД и HTTP-маршрут
@@ -38,16 +40,19 @@ C:\tmp\mw_event_api_venv\Scripts\python.exe -m pytest -q tests/test_integration_
 ### `migrate_copy.py`
 
 - Не перезаписывает существующий `--dst`, пока оператор явно не передаст `--overwrite`.
-- Источник и назначение — только синтетический/тестовый стенд: каталог `.tmp/`, либо путь/имя с `integration` / `stand` / `copy` / `synthetic` / `champ01` / `champ02`, либо файл-маркер `INTEGRATION_SYNTHETIC` рядом с БД. Одного системного `/tmp` недостаточно.
-- Отказывает для `data/mywave_event.db` и путей под `repo/data`, `staging`, `production`.
+- Источник и назначение — вне `repo/data` / staging / production; путь с `.tmp/` или `integration` / `stand` / `copy` / `champ*`, либо уже существующий маркер.
+- Одного системного `/tmp` недостаточно.
 - Перед `init_db` сбрасывает чувствительные env и ставит **новый случайный** `SECRET_KEY` (не из `.env`).
-- `DATA_DIR` по умолчанию — `<dst-dir>/data` (не `repo/data`). После копирования пишет маркер `INTEGRATION_SYNTHETIC`.
+- `DATA_DIR` по умолчанию — `<dst-dir>/data` (не `repo/data`).
+- Создаёт **Stand ID** (`mwstand_…`): пишет в маркер `INTEGRATION_SYNTHETIC` (`stand_id=…`) и в таблицу SQLite `integration_stand_meta`.
 
 ### `route_http.py`
 
 - `--api` только loopback, частные LAN-адреса или хост из `--allow-host`.
 - HTTP-редиректы **не следуются** (редирект → отказ).
-- `--db` должен быть синтетическим (те же правила пути/маркера, что у migrate).
+- `--db` обязан иметь маркер `INTEGRATION_SYNTHETIC` со `stand_id` (имя каталога не считается доказательством).
+- **До первого POST** сверяет stand_id: маркер ↔ таблица `integration_stand_meta` ↔ поле `integration_stand_id` в `GET /health`. При отсутствии или mismatch — отказ.
+- API должен быть поднят на **этой** копии БД (иначе `/health` вернёт другой / пустой stand_id).
 - `dev-login` допустим только с loopback при `APP_ENV=development` на самом API.
 
 Пример (пути задаёт оператор, production не указывать):

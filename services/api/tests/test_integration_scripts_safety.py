@@ -60,8 +60,16 @@ def test_require_local_api_allows_loopback_and_private_and_allow_host():
 def test_require_synthetic_db_rejects_unsafe_targets(tmp_path: Path):
     unsafe = tmp_path / "prod_like.db"
     unsafe.write_bytes(b"")
-    with pytest.raises(SystemExit, match="not verifiably synthetic"):
+    with pytest.raises(SystemExit, match="without .* stand_id|directory name alone"):
         route_http.require_synthetic_db(unsafe)
+
+    # Path tokens alone are not enough for route_http.
+    stand = tmp_path / "integration_stand"
+    stand.mkdir()
+    path_only = stand / "stand.copy.db"
+    path_only.write_bytes(b"")
+    with pytest.raises(SystemExit, match="directory name alone"):
+        route_http.require_synthetic_db(path_only)
 
     repo_data = REPO_DIR / "data"
     repo_data.mkdir(parents=True, exist_ok=True)
@@ -78,17 +86,22 @@ def test_require_synthetic_db_rejects_unsafe_targets(tmp_path: Path):
             canonical.unlink(missing_ok=True)
 
 
-def test_require_synthetic_db_accepts_marked_or_path(tmp_path: Path):
+def test_require_synthetic_db_requires_stand_id_marker(tmp_path: Path):
     stand = tmp_path / "integration_stand"
     stand.mkdir()
     db = stand / "stand.copy.db"
     db.write_bytes(b"")
-    assert route_http.require_synthetic_db(db) == db.resolve()
+    # Marker without stand_id is refused.
+    (stand / route_http.MARKER_NAME).write_text(route_http.MARKER_CONTENTS + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="stand_id"):
+        route_http.require_synthetic_db(db)
 
-    other = tmp_path / "odd_name.db"
-    other.write_bytes(b"")
-    (tmp_path / route_http.MARKER_NAME).write_text(route_http.MARKER_CONTENTS + "\n", encoding="utf-8")
-    assert route_http.require_synthetic_db(other) == other.resolve()
+    stand_id = "mwstand_test_accept_001"
+    (stand / route_http.MARKER_NAME).write_text(
+        f"{route_http.MARKER_CONTENTS}\n{route_http.STAND_ID_PREFIX}{stand_id}\n",
+        encoding="utf-8",
+    )
+    assert route_http.require_synthetic_db(db) == db.resolve()
 
 
 class _RedirectHandler(BaseHTTPRequestHandler):
@@ -242,3 +255,125 @@ def test_is_local_api_host_matrix():
     assert route_http.is_local_api_host("192.168.1.10")
     assert not route_http.is_local_api_host("1.1.1.1")
     assert not route_http.is_local_api_host("example.com")
+
+
+class _FakeClient:
+    def __init__(self, health_payload: dict, status: int = 200) -> None:
+        self.health_payload = health_payload
+        self.status = status
+
+    def req(self, method: str, path: str, **_kwargs):
+        assert method == "GET"
+        assert path == "/health"
+        return self.status, self.health_payload
+
+
+def _write_stand_db(db_path: Path, *, marker_id: str | None, db_id: str | None) -> None:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        if db_id is not None:
+            conn.execute(
+                f"CREATE TABLE {route_http.STAND_META_TABLE} ("
+                "stand_id TEXT PRIMARY KEY NOT NULL, "
+                "kind TEXT NOT NULL DEFAULT 'synthetic', "
+                "created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+            )
+            conn.execute(
+                f"INSERT INTO {route_http.STAND_META_TABLE} (stand_id, kind) VALUES (?, 'synthetic')",
+                (db_id,),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+    if marker_id is not None:
+        (db_path.parent / route_http.MARKER_NAME).write_text(
+            f"{route_http.MARKER_CONTENTS}\n{route_http.STAND_ID_PREFIX}{marker_id}\n",
+            encoding="utf-8",
+        )
+
+
+def test_require_stand_identity_ok(tmp_path: Path):
+    stand_id = "mwstand_match_ok_001"
+    db = tmp_path / "integration_stand" / "stand.copy.db"
+    _write_stand_db(db, marker_id=stand_id, db_id=stand_id)
+    client = _FakeClient({"integration_stand_id": stand_id, "version": "0.0"})
+    assert route_http.require_stand_identity(client, db) == stand_id
+
+
+def test_require_stand_identity_missing_marker_id(tmp_path: Path):
+    db = tmp_path / "integration_stand" / "stand.copy.db"
+    _write_stand_db(db, marker_id=None, db_id="mwstand_only_db")
+    # Marker file absent on purpose
+    client = _FakeClient({"integration_stand_id": "mwstand_only_db"})
+    with pytest.raises(SystemExit, match="missing stand_id in INTEGRATION_SYNTHETIC"):
+        route_http.require_stand_identity(client, db)
+
+
+def test_require_stand_identity_missing_db_id(tmp_path: Path):
+    stand_id = "mwstand_marker_only"
+    db = tmp_path / "integration_stand" / "stand.copy.db"
+    _write_stand_db(db, marker_id=stand_id, db_id=None)
+    client = _FakeClient({"integration_stand_id": stand_id})
+    with pytest.raises(SystemExit, match="missing stand_id in DB"):
+        route_http.require_stand_identity(client, db)
+
+
+def test_require_stand_identity_marker_db_mismatch(tmp_path: Path):
+    db = tmp_path / "integration_stand" / "stand.copy.db"
+    _write_stand_db(db, marker_id="mwstand_marker_a", db_id="mwstand_db_b")
+    client = _FakeClient({"integration_stand_id": "mwstand_marker_a"})
+    with pytest.raises(SystemExit, match="marker/DB stand_id mismatch"):
+        route_http.require_stand_identity(client, db)
+
+
+def test_require_stand_identity_api_mismatch(tmp_path: Path):
+    stand_id = "mwstand_local_001"
+    db = tmp_path / "integration_stand" / "stand.copy.db"
+    _write_stand_db(db, marker_id=stand_id, db_id=stand_id)
+    client = _FakeClient({"integration_stand_id": "mwstand_other_api"})
+    with pytest.raises(SystemExit, match="API/DB stand_id mismatch"):
+        route_http.require_stand_identity(client, db)
+
+
+def test_require_stand_identity_api_missing_id(tmp_path: Path):
+    stand_id = "mwstand_local_002"
+    db = tmp_path / "integration_stand" / "stand.copy.db"
+    _write_stand_db(db, marker_id=stand_id, db_id=stand_id)
+    client = _FakeClient({"integration_stand_id": None, "version": "0.0"})
+    with pytest.raises(SystemExit, match="missing integration_stand_id"):
+        route_http.require_stand_identity(client, db)
+
+
+def test_migrate_copy_writes_stand_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    stand = tmp_path / ".tmp" / "integration_stand"
+    stand.mkdir(parents=True)
+    src = stand / "src.db"
+    dst = stand / "dst.copy.db"
+    conn = sqlite3.connect(src)
+    conn.execute("CREATE TABLE t(x INTEGER)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "migrate_copy.py",
+            "--src",
+            str(src),
+            "--dst",
+            str(dst),
+            "--data-dir",
+            str(stand / "data"),
+        ],
+    )
+    code = migrate_copy.main()
+    out = capsys.readouterr().out
+    assert code in {0, 1}
+    assert "stand_id=mwstand_" in out
+    marker_id = migrate_copy.read_stand_id_from_marker(dst)
+    db_id = migrate_copy.read_stand_id_from_db(dst)
+    assert marker_id and marker_id.startswith("mwstand_")
+    assert db_id == marker_id
