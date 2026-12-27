@@ -1,11 +1,11 @@
 # CHAMP-03 — спортивные круги, русский мобильный UI, цифровой чек-лист
 
 Дата: 2026-12-27  
-SHA: `3cb8f1d`  
+SHA: `2553c15` (rebase на main `aa3199b`)  
 Ветка PR: `cursor/champ-03-sport-rounds-60fe`  
 PR: https://github.com/YaroslavValeev/MyWave_Event_App/pull/26 (DRAFT only — без merge / push в main / деплоя / публикации)  
 Пилот Xiaomi: **не трогали**  
-Не смешивать с draft PR #24 (`cursor/champ-integration-regression`) и PR #25 (`cursor/pilot-ui-polish-e3d8`)
+Не смешивать с draft PR #24 (`cursor/champ-integration-regression`). PR #25 смержен в `main` (`aa3199b`).
 
 ## 1. Что обнаружено (аудит)
 
@@ -209,12 +209,22 @@ WSWS (5 критериев + «Риск», 0–100) **не** выдаём за �
 
 ### 10.4. Порядок слияния в trunk
 
-1. Сначала **PR #25** (узкий UI polish).
-2. Затем **rebase / merge PR #26** на обновлённый base.
+1. ~~Сначала **PR #25**~~ — **сделано**: squash в `main` = `aa3199b`.
+2. Затем **rebase PR #26** на обновлённый `main` (см. §10.5).
 3. При конфликте чек-листа: взять #26 (select + секции), не возвращать 5 кнопок #25.
-4. Не переносить в #26 правки протокола/табло/header/guardian/отчёта из #25.
+4. Правки протокола/табло/guardian/отчёта из #25 уже в `main` — сохраняем при rebase.
 
-Rollback point пробного merge: worktree `/tmp/merge-pr25-26` (abort / удаление); на `main` и пилот не влияло.
+### 10.5. Rebase на `main` `aa3199b` (факт)
+
+Команда: `git rebase origin/main` на ветке `cursor/champ-03-sport-rounds-60fe`.
+
+| Конфликт | Решение |
+|----------|---------|
+| `EventReportPanel.tsx` (×2: e3fd7d4, 27f3c72) | Взять **#25 / main**: полный RU-текст («ИИ собирает…»). Отбросить частичный CHAMP-03 абзац с `Truth` / DNS EN. |
+| `OrganizerChecklistPanel.tsx` (e3fd7d4) | Взять **CHAMP-03**: секции + один `<select>`; с #25 перенесён `aria-label={`Статус: …`}`. Не возвращать 5 кнопок + `aria-pressed`. |
+| `AppHeader.tsx` (8e4eb6f, 60e432b) | **Оба**: #25 — `primaryLinks` + logout только в desktop nav, мобильное дно без «Выйти»; CHAMP-03 — `hideBottomNav` / `headerCompact` / скрытие desktop+bottom на экране судьи. |
+
+Авто-merge без конфликта: `labels.ts`, `page.tsx` (протокол #25 + DayControl CHAMP-03), CSS табло/guardian и пр.
 
 ## 11. CHAMP-03.2 — P0 (HOLD → закрытие дефектов)
 
