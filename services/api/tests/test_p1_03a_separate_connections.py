@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
+import time
 import uuid
 
 import pytest
@@ -206,13 +207,14 @@ def test_threaded_race_without_python_lock_stays_consistent(env, revoke, denied,
         local = factory()
         try:
             barrier.wait(timeout=5)
-            for _ in range(500):
+            give_up_at = time.monotonic() + 20
+            while time.monotonic() < give_up_at:
                 try:
                     operation(local)
                     outcomes[label] = "committed"
                     return
                 except OperationalError:
-                    continue
+                    time.sleep(0.001)
                 except GateDeniedError as exc:
                     outcomes[label] = type(exc).__name__
                     return
