@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03a-approval-gate/decision-command.json",
+  "title": "P1-03a Synthetic DecisionCommand",
+  "description": "Client decide command. Actor is never accepted from the client. expected_fingerprint binds the live approval record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "approval_id",
+    "decision",
+    "decision_mode",
+    "reason_code",
+    "expected_fingerprint"
+  ],
+  "properties": {
+    "approval_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["APPROVED", "REWORK", "REJECTED", "EXPIRED"]
+    },
+    "decision_mode": {
+      "type": "string",
+      "enum": ["SIMULATED"]
+    },
+    "reason_code": {
+      "type": "string",
+      "enum": [
+        "SYNTHETIC_OWNER_APPROVE",
+        "SYNTHETIC_OWNER_REWORK",
+        "SYNTHETIC_OWNER_REJECT",
+        "SYNTHETIC_EXPIRED",
+        "SYNTHETIC_EXECUTE_OK",
+        "SYNTHETIC_TEST_REVOKE"
+      ]
+    },
+    "expected_fingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}

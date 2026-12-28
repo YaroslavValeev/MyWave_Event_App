@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03a-approval-gate/decision.json",
+  "title": "P1-03a Synthetic Decision",
+  "description": "Server-derived Owner decision. Automated actions use decision_mode=SIMULATED.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "approval_id",
+    "decision",
+    "decision_actor_id",
+    "decided_at",
+    "expires_at",
+    "decision_fingerprint",
+    "decision_mode",
+    "reason_code",
+    "synthetic_marker",
+    "is_synthetic"
+  ],
+  "properties": {
+    "approval_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["APPROVED", "REWORK", "REJECTED", "EXPIRED"]
+    },
+    "decision_actor_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "decided_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "decision_fingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "decision_mode": {
+      "type": "string",
+      "enum": ["SIMULATED"]
+    },
+    "reason_code": {
+      "type": "string",
+      "enum": [
+        "SYNTHETIC_OWNER_APPROVE",
+        "SYNTHETIC_OWNER_REWORK",
+        "SYNTHETIC_OWNER_REJECT",
+        "SYNTHETIC_EXPIRED",
+        "SYNTHETIC_EXECUTE_OK",
+        "SYNTHETIC_TEST_REVOKE"
+      ]
+    },
+    "synthetic_marker": { "const": "SYNTHETIC" },
+    "is_synthetic": { "const": true }
+  }
+}

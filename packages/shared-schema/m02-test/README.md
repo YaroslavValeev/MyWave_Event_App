@@ -1,26 +1,19 @@
-# M02-TEST Shared Schemas (P1-01)
+# M02-TEST Shared Schemas (P1-01 / P1-02)
 
 Изолированный синтетический контур идентичности для FVLS-ECO-ADR-001 v0.2.3.
 
-**Не** часть production SoT Champ App. Только контракты для негативных/позитивных тестов
-коллизий `local_id`, TypedRef и tenant-scoped mapping.
+**Не** часть production SoT Champ App.
 
-## Файлы
+## Canonical TypedRef (P1-02)
 
-| Файл | Назначение |
-|------|------------|
-| `entity-ids.schema.json` | Различие типов ID (`person_id` … `document_id`) |
-| `typed-ref.schema.json` | `TypedRef`: `{ issuer, entity_type, local_id, tenant_id }` |
-| `id-mapping.schema.json` | Таблица маппинга + статусы линка |
-| `organization-tenant.schema.json` | Org ≠ Tenant + link table |
-| `access-control.schema.json` | `membership`, `event_role`, `authority` |
+`local_id` — **только строка** (1..128, без whitespace).  
+Отклоняются: `bool`, `int`, `float` (в т.ч. `7.0`), whitespace-only, длина > 128.
 
-## Event ID контура
-
-`m02-test-evt-0001` (синтетический).
+Коллизия Org A/B: оба используют `local_id = "7"` при разных `issuer`/`tenant_id`.
 
 ## Запреты
 
-- Bare ID (`user_id = 7` без `issuer`/`tenant_id`) — невалиден.
-- `person_id` не выдаётся без `link_status = confirmed`.
-- Mapping всегда tenant-scoped.
+- Bare ID без `issuer`/`tenant_id` — невалиден.
+- `person_id` без confirmed + evidence + active target — не выдаётся.
+- Mapping всегда tenant-scoped (source **и** target).
+- TypedRef — идентификатор, не credential; `/auth/session` требует отдельный synthetic credential.

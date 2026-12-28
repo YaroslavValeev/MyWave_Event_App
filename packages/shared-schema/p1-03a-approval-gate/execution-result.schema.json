@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03a-approval-gate/execution-result.json",
+  "title": "P1-03a Synthetic ExecutionResult",
+  "description": "Allowlisted synthetic execute/replay result. No free-text or PII fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifact_id",
+    "approval_id",
+    "idempotency_key",
+    "decision_fingerprint",
+    "artifact_sha256",
+    "payload_sha256",
+    "replayed",
+    "synthetic_marker",
+    "is_synthetic"
+  ],
+  "properties": {
+    "artifact_id": {
+      "type": "string",
+      "pattern": "^p1-03a-artifact-p1-03a-approval-[ab]-001$"
+    },
+    "approval_id": {
+      "type": "string",
+      "enum": ["p1-03a-approval-a-001", "p1-03a-approval-b-001"]
+    },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^p1-03a-idem-[a-z0-9-]{1,96}$"
+    },
+    "decision_fingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "artifact_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "payload_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "replayed": { "type": "boolean" },
+    "synthetic_marker": { "const": "SYNTHETIC" },
+    "is_synthetic": { "const": true }
+  }
+}

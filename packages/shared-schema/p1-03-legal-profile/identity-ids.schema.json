@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03-legal-profile/identity-ids.json",
+  "title": "P1-03 Synthetic Identity IDs",
+  "description": "Four never-conflated identity fields. String-only, non-empty, max 128, no whitespace-only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "legal_entity_id",
+    "organization_id",
+    "tenant_id",
+    "pd_operator_id"
+  ],
+  "properties": {
+    "legal_entity_id": { "$ref": "#/definitions/StrictId" },
+    "organization_id": { "$ref": "#/definitions/StrictId" },
+    "tenant_id": { "$ref": "#/definitions/StrictId" },
+    "pd_operator_id": { "$ref": "#/definitions/StrictId" }
+  },
+  "definitions": {
+    "StrictId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "SyntheticMarker": {
+      "type": "string",
+      "const": "SYNTHETIC"
+    }
+  }
+}

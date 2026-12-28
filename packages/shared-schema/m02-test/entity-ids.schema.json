@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mywave.local/schemas/m02-test/entity-ids.json",
   "title": "M02-TEST Entity ID Types",
-  "description": "Canonical entity_type values for the isolated M02-TEST contour. Each type is distinct; do not conflate person_id with user_id or organization_id with tenant_id.",
+  "description": "Canonical entity_type values for M02-TEST. local_id is a string only (1..128, no whitespace). bool/int/float are invalid.",
   "definitions": {
     "EntityType": {
       "type": "string",
@@ -23,30 +23,32 @@
       ]
     },
     "LocalId": {
-      "description": "Issuer-local opaque identifier. Never globally unique by itself.",
-      "oneOf": [
-        { "type": "string", "minLength": 1, "maxLength": 128 },
-        { "type": "integer" }
-      ]
+      "description": "Canonical local_id: non-empty string, max 128, no whitespace. Reject bool, int, float (including 7.0), whitespace-only.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
     },
     "Issuer": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "description": "Namespace that minted the local_id (e.g. m02-test-issuer-a)."
+      "pattern": "^[^\\s]+$",
+      "description": "Namespace that minted the local_id. No whitespace."
     },
     "TenantId": {
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
-      "description": "Tenant scope. Distinct from organization_id."
+      "pattern": "^[^\\s]+$",
+      "description": "Tenant scope. Distinct from organization_id. No whitespace."
     },
     "BareIdRejected": {
-      "description": "Illustrative invalid shape: a bare numeric/string ID without issuer+tenant. Must never be accepted for resolution or access.",
+      "description": "Illustrative invalid shape: a bare ID without issuer+tenant.",
       "type": "object",
       "required": ["user_id"],
       "properties": {
-        "user_id": { "type": "integer" }
+        "user_id": { "type": "string" }
       },
       "additionalProperties": false
     }
