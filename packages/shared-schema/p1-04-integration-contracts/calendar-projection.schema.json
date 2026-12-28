@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-04-integration-contracts/calendar-projection.json",
+  "title": "P1-04 Calendar Read-only Projection",
+  "description": "What a Calendar consumer reads for M02-TEST. Dates are always provisional/test, never officially published.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "projection_id",
+    "event_local_id",
+    "tenant_id",
+    "issuer",
+    "organization_local_id",
+    "revision_id",
+    "revision_seq",
+    "version",
+    "schedule_status",
+    "revocation_status",
+    "starts_at",
+    "ends_at",
+    "registration_deadline",
+    "date_status",
+    "is_official_published",
+    "published_date_owner",
+    "event_level",
+    "discipline",
+    "region",
+    "event_type",
+    "knowledge_template_id",
+    "knowledge_version_sha",
+    "knowledge_verification_status",
+    "payload_sha256",
+    "last_envelope_id"
+  ],
+  "properties": {
+    "projection_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "event_local_id": {
+      "const": "m02-test-evt-0001"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "issuer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "organization_local_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "revision_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "revision_seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "schedule_status": {
+      "enum": [
+        "SCHEDULED",
+        "RESCHEDULED",
+        "REVOKED",
+        "CANCELLED"
+      ]
+    },
+    "revocation_status": {
+      "enum": [
+        "NONE",
+        "REVOKED",
+        "SOURCE_REVOKED"
+      ]
+    },
+    "starts_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ends_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "registration_deadline": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "date_status": {
+      "const": "PROVISIONAL_TEST",
+      "description": "Preparatory test dates only"
+    },
+    "is_official_published": {
+      "const": false
+    },
+    "published_date_owner": {
+      "const": "official_website",
+      "description": "The website, not this projection, owns published dates"
+    },
+    "event_level": {
+      "enum": [
+        "local",
+        "regional",
+        "national"
+      ]
+    },
+    "discipline": {
+      "enum": [
+        "wakeboard_boat",
+        "wakesurf_boat",
+        "wakeskim"
+      ]
+    },
+    "region": {
+      "enum": [
+        "moscow",
+        "kazan"
+      ]
+    },
+    "event_type": {
+      "enum": [
+        "championship",
+        "cup",
+        "training"
+      ]
+    },
+    "knowledge_template_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "knowledge_version_sha": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "knowledge_verification_status": {
+      "enum": [
+        "VERIFIED",
+        "UNKNOWN",
+        "DEPRECATED",
+        null
+      ]
+    },
+    "payload_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "last_envelope_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    }
+  }
+}

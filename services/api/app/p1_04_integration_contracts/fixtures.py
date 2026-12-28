@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.p1_04_integration_contracts.constants import (
+    CONSUMER_CALENDAR,
+    CONTRACT_ID,
+    CONTRACT_VERSION,
     DEFAULT_DISCIPLINE,
     DEFAULT_EVENT_LEVEL,
     DEFAULT_EVENT_TYPE,
     DEFAULT_REGION,
     ISSUER_A,
+    KNOWLEDGE_SOURCE_ID_A,
     ORG_A_LOCAL_ID,
+    PRODUCER_EVENT_APP,
     SCHEDULE_SCHEDULED,
     SYNTHETIC_EVENT_ID,
     SYNTHETIC_MARKER,
@@ -31,6 +36,7 @@ from app.p1_04_integration_contracts.schemas import (
     KnowledgeTemplateRef,
     TypedRef,
 )
+from app.p1_04_integration_contracts.store import seed_contract_registry
 
 
 def event_ref(*, tenant_id: str = TENANT_A, issuer: str = ISSUER_A) -> TypedRef:
@@ -51,18 +57,34 @@ def org_ref(*, tenant_id: str = TENANT_A, issuer: str = ISSUER_A) -> TypedRef:
     )
 
 
+def source_ref(*, local_id: str = KNOWLEDGE_SOURCE_ID_A) -> TypedRef:
+    return TypedRef(
+        issuer=ISSUER_A,
+        entity_type="knowledge_source_id",
+        local_id=local_id,
+        tenant_id=TENANT_A,
+    )
+
+
+def template_typed_ref(
+    *, local_id: str = TEMPLATE_ID_A, tenant_id: str = TENANT_A, issuer: str = ISSUER_A
+) -> TypedRef:
+    return TypedRef(
+        issuer=issuer, entity_type="template_id", local_id=local_id, tenant_id=tenant_id
+    )
+
+
 def template_ref(
     *,
+    tenant_id: str = TENANT_A,
+    issuer: str = ISSUER_A,
     version_sha: str = TEMPLATE_SHA_A,
     verification_status: str = VERIFICATION_VERIFIED,
     template_id: str = TEMPLATE_ID_A,
 ) -> KnowledgeTemplateRef:
     return KnowledgeTemplateRef(
-        template_ref=TypedRef(
-            issuer=ISSUER_A,
-            entity_type="template_id",
-            local_id=template_id,
-            tenant_id=TENANT_A,
+        template_ref=template_typed_ref(
+            local_id=template_id, tenant_id=tenant_id, issuer=issuer
         ),
         version_sha=version_sha,
         verification_status=verification_status,  # type: ignore[arg-type]
@@ -110,14 +132,23 @@ def make_envelope(
     tenant_id: str = TENANT_A,
     issuer: str = ISSUER_A,
     payload: AllowedPayload | None = None,
+    contract_version: str = CONTRACT_VERSION,
+    consumer: str = CONSUMER_CALENDAR,
+    deadline: datetime | None = None,
 ) -> IntegrationEnvelope:
-    payload = payload or make_payload()
+    payload = payload or make_payload(
+        knowledge=template_ref(tenant_id=tenant_id, issuer=issuer)
+    )
+    if deadline is None:
+        deadline = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=7)
     payload_dict = payload.model_dump(mode="json")
     sha = sha256_canonical(payload_dict)
     return IntegrationEnvelope(
         envelope_id=envelope_id,
-        contract_id="p1-04-event-app-calendar-knowledge",
-        contract_version="1.0.0",
+        contract_id=CONTRACT_ID,
+        contract_version=contract_version,
+        producer=PRODUCER_EVENT_APP,
+        consumer=consumer,  # type: ignore[arg-type]
         tenant_id=tenant_id,
         issuer=issuer,
         event_ref=event_ref(tenant_id=tenant_id, issuer=issuer),
@@ -131,12 +162,13 @@ def make_envelope(
         payload=payload,
         synthetic_marker=SYNTHETIC_MARKER,  # type: ignore[arg-type]
         is_synthetic=True,
-        deadline=datetime(2027, 6, 1, tzinfo=timezone.utc),
+        deadline=deadline,
     )
 
 
 def prepare_session(session: Session) -> None:
     seed_knowledge_store(session)
+    seed_contract_registry(session)
 
 
 def open_prepared_session(engine):

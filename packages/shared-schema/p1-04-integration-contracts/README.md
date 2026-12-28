@@ -10,13 +10,23 @@
 |------|------------|
 | `typed-ref.schema.json` | TypedRef (`issuer`, `entity_type`, `local_id`, `tenant_id`) |
 | `contract-passport.schema.json` | Passport: producer/consumer, allowed/forbidden, ordering/retry/conflict/revocation/authz |
-| `envelope.schema.json` | Outbox/inbox envelope + payload allowlist |
+| `envelope.schema.json` | Outbox/inbox envelope: маршрут, `deadline`, payload и `enum` синтетических кодов |
+| `calendar-projection.schema.json` | Read-only проекция Calendar: только `PROVISIONAL_TEST` даты |
 | `knowledge-template.schema.json` | Knowledge template ref + `version_sha` + `verification_status` |
 | `ownership-matrix.schema.json` | Ownership boundaries (Event App / site / Calendar / Knowledge) |
 | `passport.fixture.json` | Канонический синтетический passport instance |
 
+## Версия контракта
+
+Активна `2.0.0`. От `1.0.0` она отличается несовместимо: `producer`, `consumer` и
+`deadline` в envelope обязательны. `1.0.0` имеет статус `RETIRED` и не принимается.
+
 ## Инварианты
 
+- Каждый `TypedRef` обязан совпасть с контуром сервера по `tenant_id`, `issuer`, `entity_type`, `local_id`.
+- `discipline`, `region`, `event_level`, `event_type` — только значения из `enum`.
+- `version_sha` — SHA-256 канонического JSON содержимого; пересчитывается при каждом использовании.
+- Даты в проекции: `date_status=PROVISIONAL_TEST`, `is_official_published=false`, владелец опубликованных дат — `official_website`.
 - `UNKNOWN` verification status **никогда** не повышается до `VERIFIED`.
 - Calendar projection — **read-only**.
 - Forbidden: roster/contacts/medical/identity documents (top-level и nested).

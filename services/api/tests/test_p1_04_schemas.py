@@ -5,12 +5,21 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 from pydantic import ValidationError
 
+from app.p1_04_integration_contracts.constants import (
+    ALLOWED_DISCIPLINES,
+    ALLOWED_EVENT_LEVELS,
+    ALLOWED_EVENT_TYPES,
+    ALLOWED_REGIONS,
+    CONTRACT_VERSION,
+)
+from app.p1_04_integration_contracts.errors import EntityTypeDenied
 from app.p1_04_integration_contracts.fixtures import make_envelope, make_payload, template_ref
 from app.p1_04_integration_contracts.passport import (
     canonical_passport,
@@ -23,6 +32,8 @@ from app.p1_04_integration_contracts.passport import (
     validate_passport,
 )
 from app.p1_04_integration_contracts.schemas import (
+    AllowedPayload,
+    CalendarProjectionView,
     ContractPassport,
     IntegrationEnvelope,
     KnowledgeTemplateRef,
@@ -49,6 +60,7 @@ def test_schema_files_exist_and_are_draft_2020_12():
         "knowledge-template.schema.json",
         "contract-passport.schema.json",
         "envelope.schema.json",
+        "calendar-projection.schema.json",
     ):
         path = SCHEMA_DIR / name
         assert path.is_file()
@@ -134,3 +146,60 @@ def test_passport_rejects_unknown_promotion_flag_false():
 def test_make_payload_without_knowledge():
     payload = make_payload(with_knowledge=False)
     assert payload.knowledge_template_ref is None
+
+
+CODE_ALLOWLISTS = {
+    "event_level": ALLOWED_EVENT_LEVELS,
+    "discipline": ALLOWED_DISCIPLINES,
+    "region": ALLOWED_REGIONS,
+    "event_type": ALLOWED_EVENT_TYPES,
+}
+
+
+@pytest.mark.parametrize("field", sorted(CODE_ALLOWLISTS))
+def test_code_allowlists_match_in_constants_pydantic_and_json_schemas(field):
+    expected = CODE_ALLOWLISTS[field]
+    envelope = json.loads((SCHEMA_DIR / "envelope.schema.json").read_text(encoding="utf-8"))
+    projection = json.loads(
+        (SCHEMA_DIR / "calendar-projection.schema.json").read_text(encoding="utf-8")
+    )
+    assert set(envelope["$defs"]["AllowedPayload"]["properties"][field]["enum"]) == expected
+    assert set(projection["properties"][field]["enum"]) == expected
+    assert set(get_args(AllowedPayload.model_fields[field].annotation)) == expected
+    assert set(get_args(CalendarProjectionView.model_fields[field].annotation)) == expected
+
+
+@pytest.mark.parametrize("field", sorted(CODE_ALLOWLISTS))
+@pytest.mark.parametrize("value", ["not-in-allowlist", "Ivan-Ivanov", "", "MOSCOW", 7, None])
+def test_code_outside_allowlist_rejected_by_both_layers(field, value):
+    env = make_envelope().model_dump(mode="json")
+    env["payload"][field] = value
+    with pytest.raises(JsonSchemaValidationError):
+        envelope_validator().validate(env)
+    with pytest.raises(ValidationError):
+        IntegrationEnvelope.model_validate(env)
+
+
+@pytest.mark.parametrize("field", ["producer", "consumer", "deadline", "contract_version"])
+def test_lifecycle_metadata_is_required_by_both_layers(field):
+    env = make_envelope().model_dump(mode="json")
+    del env[field]
+    with pytest.raises(JsonSchemaValidationError):
+        envelope_validator().validate(env)
+    with pytest.raises(ValidationError):
+        IntegrationEnvelope.model_validate(env)
+
+
+@pytest.mark.parametrize("slot", ["event_ref", "organization_ref", "template_ref"])
+def test_wrong_entity_type_in_slot_rejected_by_both_layers(slot):
+    env = make_envelope().model_dump(mode="json")
+    holder = env["payload"]["knowledge_template_ref"] if slot == "template_ref" else env
+    holder[slot]["entity_type"] = "document_id"
+    with pytest.raises(JsonSchemaValidationError):
+        envelope_validator().validate(env)
+    with pytest.raises(EntityTypeDenied):
+        IntegrationEnvelope.model_validate(env)
+
+
+def test_passport_fixture_declares_the_active_contract_version():
+    assert load_passport_fixture()["version"] == CONTRACT_VERSION

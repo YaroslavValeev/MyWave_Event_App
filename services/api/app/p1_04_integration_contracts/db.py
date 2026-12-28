@@ -78,10 +78,8 @@ def p1_04_session(engine: Engine) -> Generator[Session, None, None]:
     try:
         yield session
         session.commit()
-    except Exception:
-        session.rollback()
-        raise
     finally:
+        # close() rolls back whatever was not committed.
         session.close()
 
 

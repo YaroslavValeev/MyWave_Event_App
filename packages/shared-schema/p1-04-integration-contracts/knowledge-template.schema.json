@@ -8,12 +8,15 @@
   "required": ["template_ref", "version_sha", "verification_status"],
   "properties": {
     "template_ref": {
-      "$ref": "typed-ref.schema.json"
+      "$ref": "typed-ref.schema.json",
+      "properties": {
+        "entity_type": { "const": "template_id" }
+      }
     },
     "version_sha": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$",
-      "description": "Immutable SHA-256 (or git SHA-256) of the template content"
+      "description": "SHA-256 of the canonical JSON template content, recomputed on every use"
     },
     "verification_status": {
       "type": "string",

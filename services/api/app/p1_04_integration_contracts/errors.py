@@ -41,8 +41,64 @@ class ForeignIssuerDenied(ValidationDenied):
     code = "foreign_issuer_denied"
 
 
+class EntityTypeDenied(ValidationDenied):
+    code = "entity_type_denied"
+
+
+class EnvelopeRejected(ValidationDenied):
+    """Envelope does not satisfy the Pydantic model / JSON Schema."""
+
+    code = "envelope_rejected"
+
+
+class EnvelopeTampered(ValidationDenied):
+    """Stored or received metadata/payload differs from what Event App issued."""
+
+    code = "envelope_tampered"
+
+
+class EnvelopeExpired(ValidationDenied):
+    code = "envelope_expired"
+
+
+class ContractVersionInactive(ValidationDenied):
+    code = "contract_version_inactive"
+
+
+class RoutingDenied(ValidationDenied):
+    code = "routing_denied"
+
+
+class RevisionRevoked(ValidationDenied):
+    code = "revision_revoked"
+
+
+class RevisionNotEligible(ValidationDenied):
+    code = "revision_not_eligible"
+
+
+class RevisionNotProcessed(RevisionNotEligible):
+    """Delivered (or merely queued) is not processed."""
+
+    code = "revision_not_processed"
+
+
+class RevisionSuperseded(RevisionNotEligible):
+    code = "revision_superseded"
+
+
+class ConfirmationDenied(ValidationDenied):
+    code = "confirmation_denied"
+
+
 class IdempotencyConflict(P104Error):
     code = "idempotency_conflict"
+
+
+class RevisionConflict(P104Error):
+    """The same revision identity was reused for a different message."""
+
+    code = "revision_conflict"
 
 
 class StaleRevisionIgnored(P104Error):
@@ -51,6 +107,18 @@ class StaleRevisionIgnored(P104Error):
 
 class KnowledgeTemplateRejected(ValidationDenied):
     code = "knowledge_template_rejected"
+
+
+class KnowledgeDigestMismatch(KnowledgeTemplateRejected):
+    code = "knowledge_digest_mismatch"
+
+
+class KnowledgeNotCurrent(KnowledgeTemplateRejected):
+    code = "knowledge_not_current"
+
+
+class KnowledgeRevoked(KnowledgeTemplateRejected):
+    code = "knowledge_revoked"
 
 
 class UnknownNotVerifiedError(ValidationDenied):
