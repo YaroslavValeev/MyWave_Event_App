@@ -3,7 +3,9 @@
 **Источник:** ADR-001, задача `P1-04a`; замечания Dot к P1-04; ограничения интеграции P1-03a  
 **Дата:** 2026-12-28  
 **Статус:** **DRAFT PR** (не merge / не deploy)  
-**Ветка:** `feature/p1-04a-integration-acceptance`
+**Ветка:** `feature/p1-04a-integration-acceptance`  
+**Dot Round 1:** `APPROVE WITH CHANGES` на `fd9e077a5c20b7034d47e4bdb2b4a5a53406da19`  
+**Round 2:** замечания закрыты поверх этого коммита, без force-push (§3.1)
 
 ## 1. Точная база
 
@@ -46,6 +48,47 @@ Allowlist БД расширен ровно на один шаблон: `sqlite:/
 
 Зависимость односторонняя: P1-04 импортирует P1-03a только в `gate_binding.py`; P1-03a о P1-04 не знает.
 
+### Что доказывает `ConfirmationRecord`
+
+`ConfirmationRecord` подтверждает **решение** владельца: `APPROVED` в `DecisionRow` относится именно к этой обработанной ревизии. Он **не доказывает исполнение**. Исполнение доказывает только артефакт P1-03a, созданный `execute_live`. Подтверждение можно записать и до исполнения, поэтому его наличие ничего не говорит об артефакте.
+
+---
+
+## 3.1. Round 2 — замечания Dot
+
+### Отмена и отзыв важнее Knowledge
+
+У проекции Calendar появилось поле `date_validity`. Даты видны в `starts_at` / `ends_at`, только пока оно равно `ACTIVE`. Иначе эти поля пусты, а прежние даты лежат в `invalidated_dates`. Потребитель, который не знает о новом поле, тоже не покажет старую дату как действующую.
+
+| Событие в Event App | `date_validity` | Когда меняется |
+|---------------------|-----------------|----------------|
+| Создана новая ревизия, ещё не обработана | `SUPERSEDED` | в транзакции создания ревизии |
+| `revoke_revision` показанной ревизии | `REVOKED` | в транзакции отзыва |
+| Обработана ревизия `CANCELLED` | `CANCELLED` | при обработке |
+| Обработана ревизия `REVOKED` / `SOURCE_REVOKED` | `REVOKED` | при обработке |
+
+- Отменяющей ревизии Knowledge не нужен: шаблон может быть отозван, устареть или отсутствовать. Поля `knowledge_*` в проекции тогда пусты.
+- Контур и `TypedRef`, целостность, срок доставки и активность версии контракта проверяются как раньше.
+- Для новых дат (`SCHEDULED`, `RESCHEDULED`) актуальный шаблон обязателен, в том числе если ссылка на него не указана.
+- История хранит ревизию, даты и `date_validity` каждого перехода; прежние записи не меняются.
+- Если отмена отклонена (например, просрочена), прежние даты всё равно остаются `SUPERSEDED`.
+
+Попутно исправлен дефект схемы: envelope без `knowledge_template_ref` или `registration_deadline` отклонялся, потому что модель передаёт `null`, а JSON Schema его не допускала.
+
+### `CONFLICT` переживает rollback, чужой отправитель его не ставит
+
+`receive_envelope` и `deliver_outbox_to_inbox` работают в собственной транзакции (`boundary.py`). `CONFLICT` фиксируется **до** того, как вызывающий получит исключение, поэтому его rollback ничего не отменяет. Если у вызывающего есть незафиксированные изменения, приём отказывает и не трогает их.
+
+Порядок проверок в `receive_envelope`; до шага 5 запись в БД невозможна:
+
+1. credential отправителя (`senders.py`, реестр на сервере);
+2. схема envelope;
+3. контур всех `TypedRef`;
+4. отправитель говорит от своего producer, tenant и issuer; payload соответствует своему SHA-256;
+5. поиск ключа. Ключ другого потока отклоняется без карантина, конфликт в своём потоке ставит `CONFLICT`.
+
+Карантин меняет только статус сообщения в inbox. Preparation и проекция Calendar не перезаписываются. Обработка сначала берёт блокировку записи, поэтому не может затереть `CONFLICT`, поставленный через другое соединение.
+
 ---
 
 ## 4. Журнал полного цикла `M02-TEST`
@@ -72,21 +115,23 @@ Allowlist БД расширен ровно на один шаблон: `sqlite:/
 
 ### 5.1. Цикл P1-04a: ранее выданный `APPROVED` теряет право
 
-Во всех строках, кроме последней, `execute_live`, `replay_live` и подтверждение отклоняются, новые артефакты не появляются.
+Во всех строках, кроме двух контрольных в конце, `execute_live`, `replay_live` и подтверждение отклоняются, новые артефакты не появляются.
 
 | Сценарий | Тест | Причина отказа |
 |----------|------|----------------|
 | Новая ревизия с другими датами | `test_date_change_in_new_revision_revokes_the_right` | `GateDeniedError` |
-| Новая ревизия создана, но не доставлена | `test_undelivered_new_revision_already_revokes_the_right` | `revision_superseded` |
+| Новая ревизия создана, но не доставлена | `test_undelivered_new_revision_already_revokes_the_right` | `revision_superseded`; Calendar: `SUPERSEDED` |
+| Knowledge отозван, затем событие отменено | `test_cancellation_reaches_calendar_after_knowledge_is_revoked` | `GateDeniedError`; Calendar: `CANCELLED`, история сохранена |
 | Отозван шаблон Knowledge | `test_revoked_knowledge_template_revokes_the_right` | `knowledge_revoked` |
 | Отозван источник Knowledge | `test_revoked_knowledge_source_revokes_the_right` | `knowledge_revoked` |
 | Источник отозван после execute | `test_revoked_knowledge_after_execution_blocks_replay_and_keeps_artifact` | `knowledge_revoked`; артефакт сохранён |
 | Вышла новая версия шаблона | `test_superseded_knowledge_revokes_the_right` | `knowledge_not_current` |
-| Отозвана ревизия | `test_revoked_revision_revokes_the_right` | `revision_revoked` |
-| Повтор сообщения с другим содержимым | `test_conflicting_replayed_message_revokes_the_right` | `CONFLICT` |
+| Отозвана ревизия | `test_revoked_revision_revokes_the_right` | `revision_revoked`; Calendar: `REVOKED` |
+| Конфликтующий повтор, вызывающий сделал rollback | `test_conflicting_replay_survives_caller_rollback_and_revokes_the_right` | `CONFLICT` виден новой сессии; данные не изменены |
 | Подменено сохранённое сообщение | `test_tampered_stored_message_revokes_the_right` | `envelope_tampered` |
 | Отозвано само согласование | `test_revoked_approval_cannot_be_executed_or_confirmed` | `ApprovalRevoked` |
 | Точный дубль сообщения (контроль) | `test_exact_duplicate_message_keeps_the_right` | право сохраняется, 1 артефакт |
+| Конфликт от чужого отправителя (контроль) | `test_unauthorized_sender_cannot_quarantine_an_active_stream` | `SenderDenied`; поток не затронут, право сохраняется |
 
 ### 5.2. Цикл P1-04a: право не возникает
 
@@ -134,7 +179,26 @@ Allowlist БД расширен ровно на один шаблон: `sqlite:/
 | Код вне allowlist | `test_code_outside_allowlist_rejected_by_both_layers` |
 | Projection объявляет дату опубликованной | `test_projection_can_never_claim_published_dates` |
 
-### 5.5. P1-03a
+### 5.5. Round 2: отмена и приём сообщений
+
+| Сценарий | Тест |
+|----------|------|
+| Отмена без пригодного Knowledge, все виды | `test_withdrawal_is_projected_without_usable_knowledge` |
+| Послабление не действует для новых дат | `test_withdrawal_exemption_does_not_leak_to_new_dates`, `test_new_dates_without_a_template_are_refused` |
+| Отмена из чужого контура или с чужим шаблоном | `test_foreign_withdrawal_is_refused`, `test_withdrawal_with_template_outside_the_contour_is_refused` |
+| Отмена просрочена, подменена или версия контракта неактивна | `test_withdrawal_still_passes_every_transport_check`, `test_unsendable_withdrawal_is_refused_at_write` |
+| Запоздавшая ревизия при ожидающей более новой | `test_late_revision_is_not_shown_as_active_while_a_newer_one_is_pending` |
+| Недействующие даты показаны как действующие | `test_schema_and_model_never_show_invalid_dates`, `test_cancelled_row_cannot_be_flipped_back_to_active` |
+| Конфликт обнаружен при доставке из outbox | `test_conflict_found_by_the_relay_is_persisted_too` |
+| Незафиксированные изменения вызывающего | `test_uncommitted_caller_work_is_refused_and_kept` |
+| Неизвестный credential | `test_unknown_credential_stores_nothing` |
+| Законный отправитель другого контура использует чужой ключ | `test_authorized_sender_of_another_contour_cannot_quarantine_by_key` |
+| Повреждённый повтор | `test_corrupted_replay_is_refused_without_quarantine` |
+| Карантин во время обработки того же сообщения | `test_quarantine_cannot_slip_in_while_the_message_is_being_applied` |
+
+Оба обязательных сценария с `CONFLICT` проверены на общем и на раздельных соединениях SQLite.
+
+### 5.6. P1-03a
 
 | Сценарий | Тест |
 |----------|------|
@@ -160,10 +224,23 @@ Allowlist БД расширен ровно на один шаблон: `sqlite:/
 | `test_m02_test_*.py` | 117 passed |
 | `test_p1_03_legal_profile_*.py` | 120 passed |
 | `test_p1_03a_*.py` | 106 passed |
-| `test_p1_04_*.py` | 212 passed |
-| `test_p1_04a_*.py` | 34 passed |
-| **Целевые, всего** | **589 passed** |
-| **Полный `python3 -m pytest -q`** | **720 passed**, 1 warning (deprecation в `fastapi.testclient`) |
+| `test_p1_04_*.py` | 250 passed |
+| `test_p1_04a_*.py` | 48 passed |
+| **Целевые, всего** | **641 passed** |
+| **Полный `python3 -m pytest -q`** | **772 passed**, 1 warning (deprecation в `fastapi.testclient`) |
+
+---
+
+### `NOT RUN`
+
+Этот PR не проверял и не доказывает:
+
+| Что | Статус | Что использовано вместо |
+|-----|--------|-------------------------|
+| Реальный транспорт между системами | **`NOT RUN`** | вызовы функций в одном процессе |
+| Подпись сообщений | **`NOT RUN`** | синтетический credential в памяти и сверка записей в одной БД |
+| Postgres | **`NOT RUN`** | in-memory SQLite |
+| Решение реального владельца | **`NOT RUN`** | `decision_mode=SIMULATED` |
 
 ---
 
@@ -171,9 +248,12 @@ Allowlist БД расширен ровно на один шаблон: `sqlite:/
 
 1. **Контракт стал `2.0.0`, версия `1.0.0` — `RETIRED`.** `producer`, `consumer` и `deadline` теперь обязательны, поэтому старые envelope несовместимы.
 2. **Подтверждение перенесено** из `store.py` в `gate_binding.py` и требует живой Bearer того владельца, который принял решение.
-3. **Конфликтующий повтор снимает право с исходного сообщения.** Это fail-closed: тот, кто может писать в inbox, может заблокировать ревизию, но не подменить её.
+3. **Конфликтующий повтор снимает право с исходного сообщения.** Это fail-closed: авторизованный отправитель может заблокировать ревизию в своём потоке, но не подменить её. Чужой отправитель не может ничего (§3.1).
 4. **Срок доставки ограничивает только транспорт.** Ревизия, применённая вовремя, после `deadline` остаётся действительной; срок согласования контролирует сам P1-03a.
-5. **Отмена события тоже требует актуального шаблона Knowledge.** Без него ревизия с отменой не дойдёт до Calendar, и там останутся прежние предварительные даты. Право на исполнение прежней ревизии при отзыве шаблона всё равно утрачено.
+5. **Закрыто в Round 2: отмена больше не зависит от Knowledge.** Раньше отмена без актуального шаблона не доходила до Calendar; теперь доходит (§3.1).
+6. **`receive_envelope` требует реестр отправителей и credential.** Сигнатура изменилась; доставка из собственного outbox credential не требует.
+7. **`CONFLICT` не меняет Calendar.** Исполнение запрещено, но даты остаются `ACTIVE`: по условию карантин не перезаписывает бизнес-данные. Чтобы снять их, нужны `revoke_revision` или новая ревизия.
+8. **`SUPERSEDED` и `REVOKED` записываются в проекцию из транзакции Event App.** Это возможно, потому что контур работает в одной БД. При реальном транспорте понадобится отдельное сообщение об отзыве.
 
 ## 8. Подтверждение отсутствия побочных эффектов
 
@@ -195,4 +275,4 @@ Allowlist БД расширен ровно на один шаблон: `sqlite:/
 
 - **Pending:** ревью Dot и решение владельца по merge. PR включает коммит `#32`, поэтому порядок слияния `#32` и этого PR нужно согласовать.
 - **Риск:** блокировки проверены на in-memory SQLite. Поведение на Postgres этим PR не доказано.
-- **Риск:** целостность опирается на сверку трёх записей в одной БД, а не на криптографическую подпись. Для реального транспорта между системами понадобится подпись сообщений.
+- **Риск:** целостность опирается на сверку трёх записей в одной БД, а не на криптографическую подпись. Для реального транспорта понадобится подпись сообщений: credential отправителя в этом PR синтетический.
