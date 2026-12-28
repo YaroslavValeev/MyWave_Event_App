@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03-legal-profile/statuses.json",
+  "title": "P1-03 Independent Legal Profile Statuses",
+  "description": "Five statuses that MUST never collapse. Default UNKNOWN or DRAFT — never assume active.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "registration_status",
+    "accreditation_status",
+    "authority_status",
+    "pd_operator_status",
+    "technical_activation_status"
+  ],
+  "properties": {
+    "registration_status": { "$ref": "#/definitions/IndependentStatus" },
+    "accreditation_status": { "$ref": "#/definitions/IndependentStatus" },
+    "authority_status": { "$ref": "#/definitions/IndependentStatus" },
+    "pd_operator_status": { "$ref": "#/definitions/IndependentStatus" },
+    "technical_activation_status": { "$ref": "#/definitions/IndependentStatus" }
+  },
+  "definitions": {
+    "IndependentStatus": {
+      "type": "string",
+      "enum": [
+        "UNKNOWN",
+        "DRAFT",
+        "SYNTHETIC_ACTIVE",
+        "REVOKED",
+        "EXPIRED",
+        "SUSPENDED"
+      ]
+    },
+    "StatusBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "registration_status",
+        "accreditation_status",
+        "authority_status",
+        "pd_operator_status",
+        "technical_activation_status"
+      ],
+      "properties": {
+        "registration_status": { "$ref": "#/definitions/IndependentStatus" },
+        "accreditation_status": { "$ref": "#/definitions/IndependentStatus" },
+        "authority_status": { "$ref": "#/definitions/IndependentStatus" },
+        "pd_operator_status": { "$ref": "#/definitions/IndependentStatus" },
+        "technical_activation_status": { "$ref": "#/definitions/IndependentStatus" }
+      }
+    }
+  }
+}

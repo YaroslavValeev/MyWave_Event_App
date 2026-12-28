@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03-legal-profile/evidence.json",
+  "title": "P1-03 Evidence References",
+  "description": "Mandatory non-empty list of synthetic evidence refs with SYNTHETIC marker and issued_at <= now.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evidence_refs"],
+  "properties": {
+    "evidence_refs": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/EvidenceRef" }
+    }
+  },
+  "definitions": {
+    "EvidenceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_id",
+        "kind",
+        "issued_at",
+        "synthetic_marker",
+        "is_synthetic"
+      ],
+      "properties": {
+        "evidence_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^\\S(.*\\S)?$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "SYNTHETIC_CHARTER",
+            "SYNTHETIC_POWER_OF_ATTORNEY",
+            "SYNTHETIC_PD_NOTICE",
+            "SYNTHETIC_ACCREDITATION",
+            "SYNTHETIC_AUDIT_LOG"
+          ]
+        },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "synthetic_marker": { "type": "string", "const": "SYNTHETIC" },
+        "is_synthetic": { "type": "boolean", "const": true }
+      }
+    }
+  }
+}
