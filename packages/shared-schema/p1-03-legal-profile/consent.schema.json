@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03-legal-profile/consent.json",
+  "title": "P1-03 Consent Version",
+  "description": "Conditional consent_version bound to tenant, organization, subject, and purpose. Synthetic only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "consent_id",
+    "consent_version",
+    "tenant_id",
+    "organization_id",
+    "subject_id",
+    "purpose",
+    "status",
+    "issued_at",
+    "synthetic_marker",
+    "is_synthetic"
+  ],
+  "properties": {
+    "consent_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "consent_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^SYNTHETIC-[A-Za-z0-9._-]+$"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "organization_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "subject_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "status": {
+      "type": "string",
+      "enum": ["ACTIVE", "REVOKED", "EXPIRED", "DRAFT"]
+    },
+    "issued_at": { "type": "string", "format": "date-time" },
+    "revoked_at": { "type": ["string", "null"], "format": "date-time" },
+    "expires_at": { "type": ["string", "null"], "format": "date-time" },
+    "synthetic_marker": { "type": "string", "const": "SYNTHETIC" },
+    "is_synthetic": { "type": "boolean", "const": true }
+  },
+  "definitions": {
+    "ConsentVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "consent_id",
+        "consent_version",
+        "tenant_id",
+        "organization_id",
+        "subject_id",
+        "purpose",
+        "status",
+        "issued_at",
+        "synthetic_marker",
+        "is_synthetic"
+      ],
+      "properties": {
+        "consent_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^\\S(.*\\S)?$"
+        },
+        "consent_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^SYNTHETIC-[A-Za-z0-9._-]+$"
+        },
+        "tenant_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^\\S(.*\\S)?$"
+        },
+        "organization_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^\\S(.*\\S)?$"
+        },
+        "subject_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^\\S(.*\\S)?$"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "REVOKED", "EXPIRED", "DRAFT"]
+        },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "revoked_at": { "type": ["string", "null"], "format": "date-time" },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "synthetic_marker": { "type": "string", "const": "SYNTHETIC" },
+        "is_synthetic": { "type": "boolean", "const": true }
+      }
+    }
+  }
+}
