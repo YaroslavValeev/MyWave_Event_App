@@ -283,7 +283,7 @@ export function P105BriefApp() {
 
   return (
     <div className={styles.p105Shell}>
-      <div className={styles.inner} id="main">
+      <div className={styles.briefWrap} id="main">
         {conflict ? (
           <div className={styles.conflictBanner} role="alert">
             <span>На сервере новее версия брифа. Перезагрузите данные.</span>
