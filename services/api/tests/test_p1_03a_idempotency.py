@@ -46,12 +46,11 @@ from app.p1_03a_approval_gate.live_auth import (
     revoke_m02_membership,
 )
 from app.p1_03a_approval_gate.store import (
-    _WRITE_LOCK,
     assert_session_txn_closed,
-    begin_controlled_transaction,
-    complete_controlled_transaction,
     count_artifacts,
     get_approval_row,
+    read_only_scope,
+    run_in_controlled_transaction,
 )
 
 
@@ -83,6 +82,15 @@ def _ready(sess, store):
     )
     decide_live(sess, store, owner, simulated_approve_command(sess))
     return agent, owner
+
+
+def _revoke_consent(sess) -> None:
+    run_in_controlled_transaction(
+        sess,
+        lambda: revoke_consent(
+            sess, CONSENT_ID_A, CONSENT_VERSION_A, scope=legal_scope_a()
+        ),
+    )
 
 
 def _exec(sess, store, agent, key: str, payload=None, artifact=None):
@@ -224,8 +232,8 @@ def test_revoke_commits_first_then_execute_refused(engine_session):
     _engine, _factory, sess, store = engine_session
     agent, owner = _ready(sess, store)
     revoke_live(sess, store, owner, APPROVAL_A_ID)
-    row = get_approval_row(sess, APPROVAL_A_ID)
-    assert row.revoked is True
+    with read_only_scope(sess):
+        assert get_approval_row(sess, APPROVAL_A_ID).revoked is True
     with pytest.raises(ApprovalRevoked):
         _exec(sess, store, agent, "p1-03a-idem-revoke-seq1")
     assert count_artifacts(sess, APPROVAL_A_ID) == 0
@@ -240,8 +248,8 @@ def test_execute_commits_first_then_revoke_keeps_artifact(engine_session):
     assert first.replayed is False
     assert count_artifacts(sess, APPROVAL_A_ID) == 1
     revoke_live(sess, store, owner, APPROVAL_A_ID)
-    row = get_approval_row(sess, APPROVAL_A_ID)
-    assert row.revoked is True
+    with read_only_scope(sess):
+        assert get_approval_row(sess, APPROVAL_A_ID).revoked is True
     assert count_artifacts(sess, APPROVAL_A_ID) == 1
     with pytest.raises(ApprovalRevoked):
         _exec(sess, store, agent, "p1-03a-idem-revoke-seq2-b")
@@ -254,19 +262,7 @@ def test_execute_commits_first_then_revoke_keeps_artifact(engine_session):
 def test_consent_revoke_commits_first_then_execute_refused(engine_session):
     _engine, _factory, sess, store = engine_session
     agent, _owner = _ready(sess, store)
-    with _WRITE_LOCK:
-        begin_controlled_transaction(sess)
-        try:
-            revoke_consent(
-                sess,
-                CONSENT_ID_A,
-                CONSENT_VERSION_A,
-                scope=legal_scope_a(),
-            )
-            complete_controlled_transaction(sess, commit=True)
-        except Exception:
-            complete_controlled_transaction(sess, commit=False)
-            raise
+    _revoke_consent(sess)
     with pytest.raises(ConsentDenied):
         _exec(sess, store, agent, "p1-03a-idem-consent-seq1")
     assert count_artifacts(sess, APPROVAL_A_ID) == 0
@@ -279,19 +275,7 @@ def test_execute_commits_first_then_consent_revoke_keeps_artifact(engine_session
     first = _exec(sess, store, agent, "p1-03a-idem-consent-seq2")
     assert first.replayed is False
     assert count_artifacts(sess, APPROVAL_A_ID) == 1
-    with _WRITE_LOCK:
-        begin_controlled_transaction(sess)
-        try:
-            revoke_consent(
-                sess,
-                CONSENT_ID_A,
-                CONSENT_VERSION_A,
-                scope=legal_scope_a(),
-            )
-            complete_controlled_transaction(sess, commit=True)
-        except Exception:
-            complete_controlled_transaction(sess, commit=False)
-            raise
+    _revoke_consent(sess)
     with pytest.raises(ConsentDenied):
         _replay(sess, store, agent, "p1-03a-idem-consent-seq2")
     assert count_artifacts(sess, APPROVAL_A_ID) == 1
@@ -406,9 +390,10 @@ def test_mid_execution_failure_rolls_back_then_retry_succeeds(engine_session):
         )
     assert_session_txn_closed(sess)
     assert count_artifacts(sess, APPROVAL_A_ID) == 0
-    row = get_approval_row(sess, APPROVAL_A_ID)
-    assert row.consumed is False
-    assert row.executed is False
+    with read_only_scope(sess):
+        row = get_approval_row(sess, APPROVAL_A_ID)
+        assert row.consumed is False
+        assert row.executed is False
 
     retry = _exec(sess, store, agent, "p1-03a-idem-fail")
     assert retry.replayed is False

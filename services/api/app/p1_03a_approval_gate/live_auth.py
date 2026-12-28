@@ -4,6 +4,8 @@ Public acceptance boundary for create / decide / execute / replay / revoke.
 Every call resolves a real M02 session, re-checks live membership / event_role /
 authority, builds ServerScope from the authoritative TypedRef link registry, and
 runs legal + state mutation inside ONE controlled ``BEGIN IMMEDIATE`` transaction.
+A session or connection that already has an open transaction is refused before any
+auth lookup: the gate never joins, commits or rolls back a caller's transaction.
 Client-supplied ServerScope and client ``replay`` flags are never accepted.
 """
 
@@ -71,14 +73,13 @@ from app.p1_03a_approval_gate.cross_contour import (
 from app.p1_03a_approval_gate.errors import LiveAuthDenied
 from app.p1_03a_approval_gate.schemas import ServerScope
 from app.p1_03a_approval_gate.store import (
-    _WRITE_LOCK,
     _create_approval_request,
     _decide,
     _execute_approved_action,
     _replay_execution_result,
     _revoke_approval,
-    begin_controlled_transaction,
-    complete_controlled_transaction,
+    read_only_scope,
+    run_in_controlled_transaction,
 )
 
 GATE_M02_ACTORS: tuple[dict[str, str], ...] = (
@@ -323,12 +324,13 @@ def issue_gate_bearer(
     tenant: str,
     role: str,
 ) -> str:
-    token, _principal = issue_principal_session(
-        session,
-        store,
-        actor_payload=actor_payload_for(tenant=tenant, role=role),
-        credential=credential_for(tenant=tenant, role=role),
-    )
+    with read_only_scope(session):
+        token, _principal = issue_principal_session(
+            session,
+            store,
+            actor_payload=actor_payload_for(tenant=tenant, role=role),
+            credential=credential_for(tenant=tenant, role=role),
+        )
     return token
 
 
@@ -402,19 +404,6 @@ def resolve_live_scope(
     return scope
 
 
-def _run_in_controlled_tx(session: Session, fn):
-    """live_auth + legal + mutation in one BEGIN IMMEDIATE; always commit/rollback."""
-    with _WRITE_LOCK:
-        begin_controlled_transaction(session)
-        try:
-            result = fn()
-            complete_controlled_transaction(session, commit=True)
-            return result
-        except Exception:
-            complete_controlled_transaction(session, commit=False)
-            raise
-
-
 def create_approval_live(
     session: Session,
     store: SessionStore,
@@ -432,7 +421,7 @@ def create_approval_live(
             session, request, scope=scope, m02_org_ref=m02_org_ref, now=now
         )
 
-    return _run_in_controlled_tx(session, _body)
+    return run_in_controlled_transaction(session, _body)
 
 
 def decide_live(
@@ -452,7 +441,7 @@ def decide_live(
             session, command, scope=scope, client_actor_id=client_actor_id, now=now
         )
 
-    return _run_in_controlled_tx(session, _body)
+    return run_in_controlled_transaction(session, _body)
 
 
 def execute_live(
@@ -488,7 +477,7 @@ def execute_live(
             now=now,
         )
 
-    return _run_in_controlled_tx(session, _body)
+    return run_in_controlled_transaction(session, _body)
 
 
 def replay_live(
@@ -522,7 +511,7 @@ def replay_live(
             now=now,
         )
 
-    return _run_in_controlled_tx(session, _body)
+    return run_in_controlled_transaction(session, _body)
 
 
 def revoke_live(
@@ -540,7 +529,7 @@ def revoke_live(
         _revoke_approval(session, approval_id, scope=scope)
         return None
 
-    _run_in_controlled_tx(session, _body)
+    run_in_controlled_transaction(session, _body)
 
 
 def revoke_m02_membership(session: Session, *, tenant: str, role: str) -> None:

@@ -11,13 +11,16 @@ import hashlib
 import json
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import select
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.p1_03_legal_profile.constants import CONSENT_REQUIRED_BASES
 from app.p1_03_legal_profile.errors import (
@@ -35,10 +38,12 @@ from app.p1_03_legal_profile.policy import (
 from app.p1_03_legal_profile.registry import assert_registry_allows_profile
 from app.p1_03_legal_profile.store import get_latest_row, get_version_row, load_consent, _row_to_profile
 from app.p1_03a_approval_gate.constants import (
+    ACTION_GENERATE,
     AUTHORITY_BASIS_A,
     AUTHORITY_BASIS_B,
     AUTHORITY_BASIS_VERSION_A,
     AUTHORITY_BASIS_VERSION_B,
+    AUTHORITY_ROLES_BY_ACTION,
     DECISION_MODE_SIMULATED,
     EVENT_A,
     EVENT_B,
@@ -80,6 +85,7 @@ from app.p1_03a_approval_gate.errors import (
     IdempotencyConflict,
     IdempotencyKeyInvalid,
     LegalProfileDenied,
+    OpenTransactionDenied,
     PayloadTampered,
     ReplayNotAvailable,
     TargetBindingDenied,
@@ -120,24 +126,30 @@ from app.p1_03a_approval_gate.schemas import (
     ExecutionResult,
     ServerScope,
 )
+from app.p1_03a_approval_gate.target_guard import GuardedTarget, assert_target_guard
 
 # Serialize writers on StaticPool memory SQLite (single shared connection).
 _WRITE_LOCK = threading.RLock()
 _IDEMPOTENCY_RE = re.compile(IDEMPOTENCY_KEY_PATTERN)
 
 ExecutionFailHook = Callable[[], None]
+_T = TypeVar("_T")
 
 __all__ = [
     "assert_idempotency_key",
     "assert_session_txn_closed",
     "begin_controlled_transaction",
+    "build_authority_basis_binding",
     "complete_controlled_transaction",
     "count_artifacts",
     "fingerprint_for_row",
     "get_approval_row",
     "get_decision_row",
+    "read_only_scope",
+    "run_in_controlled_transaction",
     "seed_authority_basis_bindings",
     "seed_target_object_versions",
+    "verify_simulated_approval",
 ]
 
 
@@ -159,13 +171,38 @@ def assert_idempotency_key(idempotency_key: str) -> str:
     return idempotency_key
 
 
+def _assert_no_open_caller_transaction(session: Session) -> None:
+    """Refuse a session/connection that already carries a transaction.
+
+    Inspection only: nothing is checked out, begun or rolled back here, so a
+    refused caller keeps its own transaction exactly as it was.
+    """
+    if session.in_transaction() or session.in_nested_transaction():
+        raise OpenTransactionDenied("caller session already has an open transaction")
+
+    bind = session.get_bind()
+    dbapi = None
+    if isinstance(bind, Connection):
+        if bind.in_transaction():
+            raise OpenTransactionDenied("caller connection already has an open transaction")
+        dbapi = bind.connection.dbapi_connection
+    elif isinstance(bind.pool, StaticPool):
+        # One DBAPI connection is shared by every session of a StaticPool engine:
+        # another session (or raw SQL) may have left a transaction open on it.
+        dbapi = bind.pool.connection.dbapi_connection
+    if dbapi is not None and getattr(dbapi, "in_transaction", False):
+        raise OpenTransactionDenied("DBAPI connection already has an open transaction")
+
+
 def begin_controlled_transaction(session: Session) -> None:
-    """Acquire RESERVED SQLite lock when the DBAPI connection is idle."""
-    conn = session.connection()
-    dbapi = getattr(conn.connection, "dbapi_connection", conn.connection)
-    in_txn = bool(getattr(dbapi, "in_transaction", False))
-    if not in_txn:
-        conn.exec_driver_sql("BEGIN IMMEDIATE")
+    """Open the gate's own ``BEGIN IMMEDIATE``; never join a caller transaction."""
+    _assert_no_open_caller_transaction(session)
+    try:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    except OperationalError:
+        # Lock is held by another connection: drop our own autobegun session TX.
+        session.rollback()
+        raise
 
 
 def complete_controlled_transaction(session: Session, *, commit: bool) -> None:
@@ -176,10 +213,39 @@ def complete_controlled_transaction(session: Session, *, commit: bool) -> None:
         session.rollback()
 
 
+def run_in_controlled_transaction(session: Session, fn: Callable[[], _T]) -> _T:
+    """Run ``fn`` inside one ``BEGIN IMMEDIATE``; always commit or roll back."""
+    with _WRITE_LOCK:
+        begin_controlled_transaction(session)
+        committed = False
+        try:
+            result = fn()
+            complete_controlled_transaction(session, commit=True)
+            committed = True
+            return result
+        finally:
+            if not committed:
+                complete_controlled_transaction(session, commit=False)
+
+
+@contextmanager
+def read_only_scope(session: Session) -> Iterator[None]:
+    """Release the read transaction a helper autobegins on an idle session.
+
+    A transaction that was already open belongs to the caller and is untouched.
+    """
+    owned = not session.in_transaction()
+    try:
+        yield
+    finally:
+        if owned and session.in_transaction():
+            session.rollback()
+
+
 def assert_session_txn_closed(session: Session) -> None:
-    """Acceptance helper: no nested TX and no pending dirty state after gate ops."""
-    if session.in_nested_transaction():
-        raise AssertionError("session left in nested transaction")
+    """Acceptance helper: no open TX and no pending dirty state after gate ops."""
+    if session.in_transaction() or session.in_nested_transaction():
+        raise AssertionError("session left in an open transaction")
     if session.new or session.dirty or session.deleted:
         raise AssertionError(
             "session left with pending ORM state after controlled transaction"
@@ -192,6 +258,8 @@ def authority_basis_digest(
     signer_id: str,
     principal_id: str,
     role: str,
+    legal_entity_id: str,
+    action_type: str,
     tenant_id: str,
     organization_id: str,
     valid_from: datetime,
@@ -204,6 +272,8 @@ def authority_basis_digest(
             signer_id,
             principal_id,
             role,
+            legal_entity_id,
+            action_type,
             tenant_id,
             organization_id,
             canonical_expires_at(valid_from),
@@ -354,9 +424,17 @@ def assert_authority_basis_bound(
     authority_basis_id: str,
     tenant_id: str,
     organization_id: str,
+    legal_profile_id: str,
+    legal_profile_version: int,
+    action_type: str,
     now: datetime | None = None,
 ) -> AuthorityBasisBindingRow:
-    """Bind authority_basis_id to the exact active AuthorityRegistryRow snapshot."""
+    """Bind authority_basis_id to one signer, one legal profile and one action.
+
+    Sharing a tenant/organization is not enough: the basis must be the signer of
+    this exact legal profile version, backed by the same live registry row, and
+    granted for the requested action.
+    """
     moment = _aware(now or _now())
     binding = session.get(AuthorityBasisBindingRow, authority_basis_id)
     if binding is None:
@@ -373,6 +451,8 @@ def assert_authority_basis_bound(
         raise AuthorityBasisDenied("authority_basis_id signer mismatch vs registry")
     if live.role != binding.role:
         raise AuthorityBasisDenied("authority_basis role mismatch vs binding")
+    if live.legal_entity_id != binding.legal_entity_id:
+        raise AuthorityBasisDenied("authority_basis legal entity mismatch vs binding")
     if live.tenant_id != binding.tenant_id or live.organization_id != binding.organization_id:
         raise AuthorityBasisDenied("authority_basis tenant/org mismatch vs binding")
     if live.tenant_id != tenant_id or live.organization_id != organization_id:
@@ -393,6 +473,8 @@ def assert_authority_basis_bound(
         signer_id=live.signer_id,
         principal_id=binding.principal_id,
         role=live.role,
+        legal_entity_id=live.legal_entity_id,
+        action_type=binding.action_type,
         tenant_id=live.tenant_id,
         organization_id=live.organization_id,
         valid_from=_aware(live.valid_from),
@@ -401,7 +483,55 @@ def assert_authority_basis_bound(
     )
     if live_digest != binding.digest:
         raise AuthorityBasisDenied("authority_basis digest mismatch vs binding")
+
+    if binding.action_type != action_type:
+        raise AuthorityBasisDenied(
+            f"authority_basis is granted for {binding.action_type!r}, not {action_type!r}"
+        )
+    if live.role not in AUTHORITY_ROLES_BY_ACTION.get(action_type, frozenset()):
+        raise AuthorityBasisDenied(
+            f"authority role {live.role!r} may not authorize {action_type!r}"
+        )
+
+    profile = get_version_row(session, legal_profile_id, legal_profile_version)
+    if profile is None:
+        raise LegalProfileDenied("legal profile version not found")
+    if profile.tenant_id != tenant_id or profile.organization_id != organization_id:
+        raise LegalProfileDenied("legal profile is not in this tenant/organization")
+    if profile.signer_id != live.signer_id:
+        raise AuthorityBasisDenied("authority_basis_id is not the signer of the legal profile")
+    if (
+        profile.signer_role != live.role
+        or profile.legal_entity_id != live.legal_entity_id
+    ):
+        raise AuthorityBasisDenied(
+            "legal profile signer role/legal entity mismatch vs authority registry"
+        )
     return binding
+
+
+def _assert_target_eligible(
+    session: Session,
+    live_target: TargetObjectVersionRow,
+    *,
+    payload_sha256: str,
+    now: datetime,
+) -> None:
+    assert_target_guard(
+        session,
+        GuardedTarget(
+            tenant_id=live_target.tenant_id,
+            organization_id=live_target.organization_id,
+            event_id=live_target.event_id,
+            target_object_ref=live_target.target_object_ref,
+            target_object_version=live_target.target_object_version,
+            payload_sha256=payload_sha256,
+            ref_issuer=live_target.ref_issuer,
+            ref_entity_type=live_target.ref_entity_type,
+            ref_local_id=live_target.ref_local_id,
+        ),
+        now=_aware(now),
+    )
 
 
 def seed_target_object_versions(session: Session) -> None:
@@ -477,39 +607,38 @@ def seed_authority_basis_bindings(session: Session) -> None:
                 AuthorityRegistryRow.organization_id == organization_id,
             )
         ).first()
-        if live is None:
+        if live is None or session.get(AuthorityBasisBindingRow, basis_id) is not None:
             continue
-        digest = authority_basis_digest(
-            authority_id=live.id,
-            signer_id=live.signer_id,
-            principal_id=live.signer_id,
-            role=live.role,
-            tenant_id=live.tenant_id,
-            organization_id=live.organization_id,
-            valid_from=_aware(live.valid_from),
-            valid_to=_aware(live.valid_to),
-            version=version,
+        session.add(
+            build_authority_basis_binding(live, action_type=ACTION_GENERATE, version=version)
         )
-        existing = session.get(AuthorityBasisBindingRow, basis_id)
-        if existing is None:
-            session.add(
-                AuthorityBasisBindingRow(
-                    authority_basis_id=basis_id,
-                    authority_id=live.id,
-                    signer_id=live.signer_id,
-                    principal_id=live.signer_id,
-                    role=live.role,
-                    tenant_id=live.tenant_id,
-                    organization_id=live.organization_id,
-                    valid_from=_aware(live.valid_from),
-                    valid_to=_aware(live.valid_to),
-                    version=version,
-                    digest=digest,
-                    synthetic_marker=SYNTHETIC_MARKER,
-                    is_synthetic=True,
-                )
-            )
     session.flush()
+
+
+def build_authority_basis_binding(
+    live: AuthorityRegistryRow, *, action_type: str, version: int
+) -> AuthorityBasisBindingRow:
+    """Snapshot a registry row as the basis for exactly one action."""
+    snapshot = {
+        "authority_id": live.id,
+        "signer_id": live.signer_id,
+        "principal_id": live.signer_id,
+        "role": live.role,
+        "legal_entity_id": live.legal_entity_id,
+        "action_type": action_type,
+        "tenant_id": live.tenant_id,
+        "organization_id": live.organization_id,
+        "valid_from": _aware(live.valid_from),
+        "valid_to": _aware(live.valid_to),
+        "version": version,
+    }
+    return AuthorityBasisBindingRow(
+        authority_basis_id=live.signer_id,
+        digest=authority_basis_digest(**snapshot),
+        synthetic_marker=SYNTHETIC_MARKER,
+        is_synthetic=True,
+        **snapshot,
+    )
 
 
 def _create_approval_request(
@@ -536,7 +665,7 @@ def _create_approval_request(
         event_id=request.event_id,
         m02_org_ref=m02_org_ref,
     )
-    assert_target_object_bound(
+    live_target = assert_target_object_bound(
         session,
         tenant_id=request.tenant_id,
         organization_id=request.organization_id,
@@ -549,7 +678,13 @@ def _create_approval_request(
         authority_basis_id=request.authority_basis_id,
         tenant_id=request.tenant_id,
         organization_id=request.organization_id,
+        legal_profile_id=request.legal_profile_id,
+        legal_profile_version=request.legal_profile_version,
+        action_type=request.action_type,
         now=moment,
+    )
+    _assert_target_eligible(
+        session, live_target, payload_sha256=request.payload_sha256, now=moment
     )
     if request.initiator_principal_id != scope.principal_id:
         from app.p1_03a_approval_gate.errors import SpoofedActorDenied
@@ -639,6 +774,19 @@ def _decide(
     fingerprint = fingerprint_for_row(row)
     if cmd.expected_fingerprint != fingerprint:
         raise FingerprintMismatch("expected_fingerprint does not match live approval")
+    if cmd.decision == STATE_APPROVED:
+        # REWORK / REJECTED stay available for a target that became ineligible.
+        live_target = assert_target_object_bound(
+            session,
+            tenant_id=row.tenant_id,
+            organization_id=row.organization_id,
+            event_id=row.event_id,
+            target_object_ref=row.target_object_ref,
+            target_object_version=row.target_object_version,
+        )
+        _assert_target_eligible(
+            session, live_target, payload_sha256=row.payload_sha256, now=moment
+        )
     decision = Decision(
         approval_id=row.approval_id,
         decision=cmd.decision,  # type: ignore[arg-type]
@@ -702,6 +850,28 @@ def _assert_decision_binding(
     return decision
 
 
+def verify_simulated_approval(
+    session: Session,
+    approval_id: str,
+    *,
+    expected_fingerprint: str,
+    now: datetime | None = None,
+) -> tuple[ApprovalRequestRow, DecisionRow]:
+    """Read-only proof that a live APPROVED/SIMULATED DecisionRow backs an approval."""
+    row = get_approval_row(session, approval_id)
+    assert_approved_for_execute(
+        status=row.status,
+        consumed=row.consumed,
+        revoked=row.revoked,
+        expires_at=row.expires_at,
+        now=now,
+    )
+    recomputed = fingerprint_for_row(row)
+    if expected_fingerprint != recomputed:
+        raise FingerprintMismatch("expected_fingerprint does not match live approval")
+    return row, _assert_decision_binding(session, row, recomputed_fingerprint=recomputed)
+
+
 def _reverify_before_execute(
     session: Session,
     row: ApprovalRequestRow,
@@ -744,6 +914,9 @@ def _reverify_before_execute(
         authority_basis_id=row.authority_basis_id,
         tenant_id=row.tenant_id,
         organization_id=row.organization_id,
+        legal_profile_id=row.legal_profile_id,
+        legal_profile_version=row.legal_profile_version,
+        action_type=row.action_type,
         now=moment,
     )
 
@@ -808,6 +981,9 @@ def _reverify_before_execute(
         raise TargetVersionTampered(
             "target_object_version does not match approved/live record"
         )
+    _assert_target_eligible(
+        session, live_target, payload_sha256=row.payload_sha256, now=moment
+    )
 
     artifact_sha = sha256_hex(artifact_bytes)
     payload_sha = sha256_canonical(payload)
@@ -1032,4 +1208,5 @@ def count_artifacts(session: Session, approval_id: str | None = None) -> int:
     stmt = select(SyntheticArtifactRow)
     if approval_id is not None:
         stmt = stmt.where(SyntheticArtifactRow.approval_id == approval_id)
-    return len(list(session.scalars(stmt).all()))
+    with read_only_scope(session):
+        return len(session.scalars(stmt).all())

@@ -27,13 +27,17 @@ from app.p1_03_legal_profile.fixtures import (
     prepare_session as prepare_p103_session,
     scope_a as p103_scope_a,
 )
+from app.p1_03_legal_profile.constants import LEGAL_ENTITY_A
+from app.p1_03_legal_profile.models import AuthorityRegistryRow
 from app.p1_03_legal_profile.store import commit_profile, store_consent
 from app.p1_03a_approval_gate.constants import (
     ACTION_GENERATE,
+    ACTIVE_STATUS,
     AGENT_A,
     AGENT_B,
     APPROVAL_A_ID,
     AUTHORITY_BASIS_A,
+    AUTHORITY_BASIS_A2,
     DECISION_MODE_SIMULATED,
     EVENT_A,
     EVENT_B,
@@ -46,6 +50,7 @@ from app.p1_03a_approval_gate.constants import (
     REASON_OWNER_APPROVE,
     REASON_OWNER_REJECT,
     REASON_OWNER_REWORK,
+    SYNTHETIC_MARKER,
     TARGET_A,
     TARGET_VERSION_A,
     TENANT_A,
@@ -57,8 +62,10 @@ from app.p1_03a_approval_gate.fingerprint import sha256_canonical, sha256_hex
 from app.p1_03a_approval_gate.live_auth import seed_m02_gate_contour
 from app.p1_03a_approval_gate.schemas import ApprovalRequest, ServerScope
 from app.p1_03a_approval_gate.store import (
+    build_authority_basis_binding,
     fingerprint_for_row,
     get_approval_row,
+    read_only_scope,
     seed_authority_basis_bindings,
     seed_target_object_versions,
 )
@@ -221,13 +228,14 @@ def simulated_approve_command(
     decision: str = "APPROVED",
     reason_code: str = REASON_OWNER_APPROVE,
 ) -> dict[str, str]:
-    row = get_approval_row(session, approval_id)
+    with read_only_scope(session):
+        fingerprint = fingerprint_for_row(get_approval_row(session, approval_id))
     return {
         "approval_id": approval_id,
         "decision": decision,
         "decision_mode": DECISION_MODE_SIMULATED,
         "reason_code": reason_code,
-        "expected_fingerprint": fingerprint_for_row(row),
+        "expected_fingerprint": fingerprint,
     }
 
 
@@ -262,6 +270,27 @@ def prepare_gate_session(session: Session) -> None:
     profile = make_fully_active_synthetic_profile()
     commit_profile(session, profile, scope=p103_scope_a())
     store_consent(session, make_consent(status="SYNTHETIC_ACTIVE"))
+    session.flush()
+
+
+def seed_same_contour_foreign_authority(session: Session) -> None:
+    """Fully valid second signer in tenant A / org A that did NOT sign profile A."""
+    now = _utcnow()
+    live = AuthorityRegistryRow(
+        signer_id=AUTHORITY_BASIS_A2,
+        role="SYNTHETIC_LEGAL_SIGNER",
+        organization_id=ORG_A,
+        legal_entity_id=LEGAL_ENTITY_A,
+        tenant_id=TENANT_A,
+        status=ACTIVE_STATUS,
+        valid_from=now - timedelta(days=30),
+        valid_to=now + timedelta(days=365),
+        synthetic_marker=SYNTHETIC_MARKER,
+        is_synthetic=True,
+    )
+    session.add(live)
+    session.flush()
+    session.add(build_authority_basis_binding(live, action_type=ACTION_GENERATE, version=1))
     session.flush()
 
 

@@ -1,8 +1,10 @@
 """Isolated in-memory SQLite engine for P1-03a only.
 
 ``create_p1_03a_engine`` accepts **ONLY** in-memory SQLite
-(``sqlite://`` / ``sqlite:///:memory:``). Arbitrary / real DB URLs are
-rejected **before** connect.
+(``sqlite://`` / ``sqlite:///:memory:``), or a named shared-cache memory database
+``sqlite:///file:p1-03a-<name>?mode=memory&cache=shared&uri=true`` whose sessions
+use separate DBAPI connections. Arbitrary / real DB URLs are rejected **before**
+connect.
 
 Append-only for immutable execution / decision / audit rows is enforced at
 the **SQLite DB level** via BEFORE UPDATE / BEFORE DELETE triggers.
@@ -12,13 +14,15 @@ Transactions use ``BEGIN IMMEDIATE`` so concurrent writers serialize.
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 from app.p1_03a_approval_gate.base import P103AApprovalGateBase
 from app.p1_03a_approval_gate.errors import UnsafeDatabaseUrlError
@@ -27,6 +31,11 @@ from app.p1_03a_approval_gate.errors import UnsafeDatabaseUrlError
 from app.p1_03a_approval_gate import models as _models  # noqa: F401
 
 _MEMORY_URLS = frozenset({"sqlite://", "sqlite:///:memory:"})
+
+# Exact shape only: fixed prefix, no path separators, fixed parameters and order.
+_SHARED_MEMORY_URL_RE = re.compile(
+    r"sqlite:///file:(p1-03a-[a-z0-9-]{1,64})\?mode=memory&cache=shared&uri=true"
+)
 
 _IMMUTABLE_TABLES = (
     "p1_03a_decisions",
@@ -128,12 +137,12 @@ def _approval_approved_requires_decision_sql() -> str:
 
 
 def validate_p1_03a_database_url(url: str) -> str:
-    """Allow only exact in-memory SQLite URLs. Reject everything else before connect."""
+    """Allow only in-memory SQLite URLs. Reject everything else before connect."""
     if not isinstance(url, str) or not url.strip():
         raise UnsafeDatabaseUrlError("database URL is required")
 
     normalized = url.strip()
-    if normalized in _MEMORY_URLS:
+    if normalized in _MEMORY_URLS or _SHARED_MEMORY_URL_RE.fullmatch(normalized):
         return normalized
 
     raise UnsafeDatabaseUrlError(
@@ -145,13 +154,27 @@ def validate_p1_03a_database_url(url: str) -> str:
 def create_p1_03a_engine(url: str = "sqlite:///:memory:") -> Engine:
     """Create an in-memory engine. Never accepts file/real URLs."""
     safe_url = validate_p1_03a_database_url(url)
+    shared = _SHARED_MEMORY_URL_RE.fullmatch(safe_url)
 
     engine = create_engine(
         safe_url,
         connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
+        # NullPool: every session transaction gets its own DBAPI connection.
+        poolclass=NullPool if shared else StaticPool,
         future=True,
     )
+
+    if shared:
+        # A shared-cache memory DB lives only while a connection to it is open.
+        anchor = sqlite3.connect(
+            f"file:{shared.group(1)}?mode=memory&cache=shared",
+            uri=True,
+            check_same_thread=False,
+        )
+
+        @event.listens_for(engine, "engine_disposed")
+        def _close_anchor(_engine):  # type: ignore[no-untyped-def]
+            anchor.close()
 
     @event.listens_for(engine, "connect")
     def _fk_on(dbapi_connection, _connection_record):  # type: ignore[no-untyped-def]
@@ -209,8 +232,6 @@ def p1_03a_session(engine: Engine) -> Generator[Session, None, None]:
     try:
         yield session
         session.commit()
-    except Exception:
-        session.rollback()
-        raise
     finally:
+        # close() rolls back whatever was not committed.
         session.close()

@@ -153,6 +153,18 @@ class TargetBindingDenied(ValidationDenied):
     code = "target_binding_denied"
 
 
+class OpenTransactionDenied(ValidationDenied):
+    """Caller handed over a session/connection with a transaction already open."""
+
+    code = "open_transaction_denied"
+
+
+class TargetGuardDenied(TargetBindingDenied):
+    """A guarded target is not eligible (or has no registered guard)."""
+
+    code = "target_guard_denied"
+
+
 class AuthorityBasisDenied(AuthorityDenied):
     code = "authority_basis_denied"
 

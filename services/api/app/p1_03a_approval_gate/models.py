@@ -66,6 +66,8 @@ class AuthorityBasisBindingRow(P103AApprovalGateBase):
     signer_id: Mapped[str] = mapped_column(String(128), nullable=False)
     principal_id: Mapped[str] = mapped_column(String(128), nullable=False)
     role: Mapped[str] = mapped_column(String(64), nullable=False)
+    legal_entity_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    action_type: Mapped[str] = mapped_column(String(64), nullable=False)
     tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

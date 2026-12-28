@@ -33,6 +33,7 @@ from app.p1_03a_approval_gate.store import (
     assert_session_txn_closed,
     count_artifacts,
     get_approval_row,
+    read_only_scope,
 )
 
 
@@ -59,12 +60,13 @@ def store() -> SessionStore:
 def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store):
     agent_bearer = issue_gate_bearer(session, store, tenant="A", role="agent")
     owner_bearer = issue_gate_bearer(session, store, tenant="A", role="owner")
-    agent_scope = resolve_live_scope(
-        session, store, agent_bearer, action="p1_03a_create"
-    )
-    owner_scope = resolve_live_scope(
-        session, store, owner_bearer, action="p1_03a_decide"
-    )
+    with read_only_scope(session):
+        agent_scope = resolve_live_scope(
+            session, store, agent_bearer, action="p1_03a_create"
+        )
+        owner_scope = resolve_live_scope(
+            session, store, owner_bearer, action="p1_03a_decide"
+        )
     assert agent_scope.principal_id == "p1-03a-agent-a"
     assert owner_scope.principal_id == "p1-03a-owner-a"
 
@@ -75,6 +77,7 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
         make_approval_request(),
         m02_org_ref=m02_org_ref_a(),
     )
+    approval_id = created.approval_id
     assert created.status == "WAIT_OWNER"
     assert created.initiator_principal_id == agent_scope.principal_id
     assert_session_txn_closed(session)
@@ -87,16 +90,18 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
     )
     assert decision.decision_mode == DECISION_MODE_SIMULATED
     assert decision.decision_actor_id == owner_scope.principal_id
-    row = get_approval_row(session, created.approval_id)
-    assert decision.decision_fingerprint == row.decision_fingerprint
-    assert row.status == STATE_APPROVED
+    with read_only_scope(session):
+        row = get_approval_row(session, approval_id)
+        fingerprint = row.decision_fingerprint
+        assert decision.decision_fingerprint == fingerprint
+        assert row.status == STATE_APPROVED
     assert_session_txn_closed(session)
 
     result = execute_live(
         session,
         store,
         agent_bearer,
-        created.approval_id,
+        approval_id,
         idempotency_key="p1-03a-idem-e2e-001",
         artifact_bytes=SYNTHETIC_ARTIFACT_BYTES,
         payload=SYNTHETIC_PAYLOAD,
@@ -104,15 +109,15 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
         m02_org_ref=m02_org_ref_a(),
     )
     assert result.replayed is False
-    assert result.decision_fingerprint == row.decision_fingerprint
-    assert count_artifacts(session, created.approval_id) == 1
+    assert result.decision_fingerprint == fingerprint
+    assert count_artifacts(session, approval_id) == 1
     assert_session_txn_closed(session)
 
     replay = replay_live(
         session,
         store,
         agent_bearer,
-        created.approval_id,
+        approval_id,
         idempotency_key="p1-03a-idem-e2e-001",
         artifact_bytes=SYNTHETIC_ARTIFACT_BYTES,
         payload=SYNTHETIC_PAYLOAD,
@@ -121,8 +126,9 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
     )
     assert replay.replayed is True
     assert replay.artifact_id == result.artifact_id
-    assert count_artifacts(session, created.approval_id) == 1
-    consumed = get_approval_row(session, created.approval_id)
-    assert consumed.consumed is True
-    assert consumed.executed is True
+    assert count_artifacts(session, approval_id) == 1
+    with read_only_scope(session):
+        consumed = get_approval_row(session, approval_id)
+        assert consumed.consumed is True
+        assert consumed.executed is True
     assert_session_txn_closed(session)
