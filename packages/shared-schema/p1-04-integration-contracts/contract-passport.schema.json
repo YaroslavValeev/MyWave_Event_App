@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-04-integration-contracts/contract-passport.json",
+  "title": "P1-04 Contract Passport",
+  "description": "Machine-readable Event App ↔ Calendar ↔ Knowledge contract passport (INTEGRATION-CONTRACTS §0–0.1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "producer",
+    "consumer",
+    "contract_id",
+    "version",
+    "allowed_fields",
+    "forbidden_fields",
+    "ownership",
+    "ordering",
+    "retry",
+    "conflict",
+    "revocation",
+    "authz",
+    "synthetic_event_id",
+    "unknown_never_promoted_to_verified",
+    "synthetic_marker",
+    "is_synthetic"
+  ],
+  "properties": {
+    "producer": {
+      "type": "string",
+      "enum": ["event_app"]
+    },
+    "consumer": {
+      "type": "string",
+      "enum": ["calendar", "knowledge", "event_app"]
+    },
+    "contract_id": {
+      "type": "string",
+      "const": "p1-04-event-app-calendar-knowledge"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "allowed_fields": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "typed_ref",
+          "event_ref",
+          "organization_ref",
+          "event_level",
+          "discipline",
+          "region",
+          "event_type",
+          "revision_id",
+          "version",
+          "revision_seq",
+          "starts_at",
+          "ends_at",
+          "registration_deadline",
+          "knowledge_template_ref",
+          "version_sha",
+          "verification_status",
+          "tenant_id",
+          "issuer",
+          "stream_key",
+          "idempotency_key",
+          "correlation_id",
+          "deadline",
+          "payload_sha256",
+          "revocation_status",
+          "schedule_status"
+        ]
+      }
+    },
+    "forbidden_fields": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "roster",
+          "athlete_list",
+          "participant_list",
+          "phone",
+          "email",
+          "telegram",
+          "contact",
+          "address",
+          "medical",
+          "health",
+          "clearance_doc",
+          "diagnosis",
+          "passport",
+          "snils",
+          "inn_personal",
+          "id_document",
+          "birth_cert"
+        ]
+      }
+    },
+    "ownership": {
+      "$ref": "ownership-matrix.schema.json"
+    },
+    "ordering": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stream_key_field", "monotonic_field", "out_of_order"],
+      "properties": {
+        "stream_key_field": {
+          "type": "string",
+          "const": "event_ref"
+        },
+        "monotonic_field": {
+          "type": "string",
+          "const": "revision_seq"
+        },
+        "out_of_order": {
+          "type": "string",
+          "enum": ["ignore_stale", "buffer_then_apply"]
+        }
+      }
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_attempts", "backoff_base_ms", "dead_letter_state"],
+      "properties": {
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "backoff_base_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "dead_letter_state": {
+          "type": "string",
+          "const": "DEAD_LETTER"
+        }
+      }
+    },
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on_idempotency_payload_mismatch"],
+      "properties": {
+        "on_idempotency_payload_mismatch": {
+          "type": "string",
+          "const": "reject_no_overwrite"
+        }
+      }
+    },
+    "revocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["propagate_to_projection", "preserve_audit"],
+      "properties": {
+        "propagate_to_projection": {
+          "type": "boolean",
+          "const": true
+        },
+        "preserve_audit": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "authz": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenant_allowlist", "issuer_allowlist"],
+      "properties": {
+        "tenant_allowlist": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\\s]+$"
+          }
+        },
+        "issuer_allowlist": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\\s]+$"
+          }
+        }
+      }
+    },
+    "synthetic_event_id": {
+      "type": "string",
+      "const": "m02-test-evt-0001"
+    },
+    "unknown_never_promoted_to_verified": {
+      "type": "boolean",
+      "const": true
+    },
+    "synthetic_marker": {
+      "type": "string",
+      "const": "SYNTHETIC"
+    },
+    "is_synthetic": {
+      "type": "boolean",
+      "const": true
+    },
+    "revision_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^p1-04-idem-[a-z0-9-]{1,96}$"
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "deadline": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "required": ["roster"]
+      }
+    },
+    {
+      "not": {
+        "required": ["email"]
+      }
+    },
+    {
+      "not": {
+        "required": ["phone"]
+      }
+    },
+    {
+      "not": {
+        "required": ["passport"]
+      }
+    },
+    {
+      "not": {
+        "required": ["medical"]
+      }
+    },
+    {
+      "not": {
+        "required": ["snils"]
+      }
+    },
+    {
+      "not": {
+        "required": ["telegram"]
+      }
+    }
+  ]
+}
