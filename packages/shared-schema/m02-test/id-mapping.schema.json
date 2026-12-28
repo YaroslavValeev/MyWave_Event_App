@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/m02-test/id-mapping.json",
+  "title": "M02-TEST ID Mapping",
+  "description": "Maps (issuer, entity_type, local_id, tenant_id) to a target TypedRef. Resolution is strictly tenant-scoped.",
+  "definitions": {
+    "LinkStatus": {
+      "type": "string",
+      "enum": ["pending", "confirmed", "rejected", "revoked"]
+    },
+    "IdMappingRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "issuer",
+        "entity_type",
+        "local_id",
+        "tenant_id",
+        "target",
+        "link_status"
+      ],
+      "properties": {
+        "issuer": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entity_type": {
+          "type": "string",
+          "enum": [
+            "person_id",
+            "user_id",
+            "athlete_id",
+            "club_id",
+            "organization_id",
+            "tenant_id",
+            "legal_entity_id",
+            "event_id",
+            "calendar_event_id",
+            "spot_id",
+            "installation_id",
+            "operator_id",
+            "document_id"
+          ]
+        },
+        "local_id": {
+          "oneOf": [
+            { "type": "string", "minLength": 1, "maxLength": 128 },
+            { "type": "integer" }
+          ]
+        },
+        "tenant_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["issuer", "entity_type", "local_id", "tenant_id"],
+          "properties": {
+            "issuer": { "type": "string", "minLength": 1 },
+            "entity_type": { "type": "string", "minLength": 1 },
+            "local_id": {
+              "oneOf": [
+                { "type": "string", "minLength": 1 },
+                { "type": "integer" }
+              ]
+            },
+            "tenant_id": { "type": "string", "minLength": 1 }
+          }
+        },
+        "link_status": { "$ref": "#/definitions/LinkStatus" },
+        "confirmed_by": {
+          "type": ["string", "null"],
+          "description": "Synthetic operator id that confirmed the link; null until confirmed."
+        },
+        "confirmed_at": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "ISO-8601 timestamp when link became confirmed; null otherwise."
+        }
+      }
+    }
+  },
+  "$ref": "#/definitions/IdMappingRecord"
+}

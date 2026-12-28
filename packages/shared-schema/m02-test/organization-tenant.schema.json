@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/m02-test/organization-tenant.json",
+  "title": "M02-TEST Organization vs Tenant",
+  "description": "organization_id and tenant_id are distinct concepts. MVP may be 1:1 but must use an explicit link table.",
+  "definitions": {
+    "Organization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issuer", "local_id", "display_name"],
+      "properties": {
+        "issuer": { "type": "string", "minLength": 1 },
+        "local_id": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "integer" }
+          ]
+        },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "Tenant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tenant_id", "display_name"],
+      "properties": {
+        "tenant_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "OrganizationTenantLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "organization_issuer",
+        "organization_local_id",
+        "tenant_id",
+        "relation"
+      ],
+      "properties": {
+        "organization_issuer": { "type": "string", "minLength": 1 },
+        "organization_local_id": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "integer" }
+          ]
+        },
+        "tenant_id": { "type": "string", "minLength": 1 },
+        "relation": {
+          "type": "string",
+          "enum": ["owns", "operates", "affiliates"],
+          "description": "MVP typically owns (1:1)."
+        }
+      }
+    },
+    "CollisionFixture": {
+      "description": "Both Org A and Org B use local_id=7 under different issuers/tenants.",
+      "type": "object",
+      "required": ["org_a", "org_b"],
+      "properties": {
+        "org_a": {
+          "type": "object",
+          "required": ["issuer", "entity_type", "local_id", "tenant_id"],
+          "properties": {
+            "issuer": { "const": "m02-test-issuer-a" },
+            "entity_type": { "const": "organization_id" },
+            "local_id": { "const": 7 },
+            "tenant_id": { "const": "m02-test-tenant-a" }
+          }
+        },
+        "org_b": {
+          "type": "object",
+          "required": ["issuer", "entity_type", "local_id", "tenant_id"],
+          "properties": {
+            "issuer": { "const": "m02-test-issuer-b" },
+            "entity_type": { "const": "organization_id" },
+            "local_id": { "const": 7 },
+            "tenant_id": { "const": "m02-test-tenant-b" }
+          }
+        }
+      }
+    }
+  }
+}

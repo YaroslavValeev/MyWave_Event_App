@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/m02-test/access-control.json",
+  "title": "M02-TEST Access Control",
+  "description": "membership, event_role, and authority with basis and validity window.",
+  "definitions": {
+    "MembershipStatus": {
+      "type": "string",
+      "enum": ["active", "inactive", "revoked"]
+    },
+    "Membership": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor",
+        "organization",
+        "tenant_id",
+        "status",
+        "valid_from"
+      ],
+      "properties": {
+        "actor": {
+          "type": "object",
+          "required": ["issuer", "entity_type", "local_id", "tenant_id"]
+        },
+        "organization": {
+          "type": "object",
+          "required": ["issuer", "entity_type", "local_id", "tenant_id"]
+        },
+        "tenant_id": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/definitions/MembershipStatus" },
+        "valid_from": { "type": "string", "format": "date-time" },
+        "valid_to": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "EventRole": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "event_id", "role", "tenant_id"],
+      "properties": {
+        "actor": {
+          "type": "object",
+          "required": ["issuer", "entity_type", "local_id", "tenant_id"]
+        },
+        "event_id": { "type": "string", "minLength": 1 },
+        "role": {
+          "type": "string",
+          "enum": ["organizer", "judge", "operator", "viewer"]
+        },
+        "tenant_id": { "type": "string", "minLength": 1 },
+        "valid_from": { "type": ["string", "null"], "format": "date-time" },
+        "valid_to": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "Authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor",
+        "action",
+        "basis",
+        "tenant_id",
+        "valid_from"
+      ],
+      "properties": {
+        "actor": {
+          "type": "object",
+          "required": ["issuer", "entity_type", "local_id", "tenant_id"]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "read_resource",
+            "resolve_mapping",
+            "read_person",
+            "manage_event"
+          ]
+        },
+        "basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Ground/basis for authority (synthetic policy code)."
+        },
+        "tenant_id": { "type": "string", "minLength": 1 },
+        "resource_ref": {
+          "type": ["object", "null"],
+          "description": "Optional TypedRef of the protected resource."
+        },
+        "valid_from": { "type": "string", "format": "date-time" },
+        "valid_to": { "type": ["string", "null"], "format": "date-time" }
+      }
+    }
+  }
+}
