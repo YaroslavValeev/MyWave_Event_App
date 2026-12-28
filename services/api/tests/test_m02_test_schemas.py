@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 from pydantic import ValidationError
+from referencing import Registry, Resource
 
 from app.m02_test.constants import ENTITY_TYPES
 from app.m02_test.typed_ref import (
@@ -31,6 +33,9 @@ SCHEMA_FILES = [
     "access-control.schema.json",
 ]
 
+# typed-ref.schema.json $id lives under this base; relative $ref filenames resolve here.
+_SCHEMA_BASE = "https://mywave.local/schemas/m02-test/"
+
 
 def _load(name: str) -> dict:
     path = SCHEMA_DIR / name
@@ -39,42 +44,31 @@ def _load(name: str) -> dict:
         return json.load(fh)
 
 
-def _match_pattern(pattern: str, value: str) -> bool:
-    return re.fullmatch(pattern, value) is not None
+def _registry() -> Registry:
+    """Register every m02-test schema by $id and by relative filename / resolved URI."""
+    registry = Registry()
+    for name in SCHEMA_FILES:
+        data = _load(name)
+        resource = Resource.from_contents(data)
+        registry = registry.with_resource(data["$id"], resource)
+        registry = registry.with_resource(name, resource)
+        registry = registry.with_resource(_SCHEMA_BASE + name, resource)
+    return registry
 
 
-def json_schema_accepts_local_id(value) -> bool:
-    """Evaluate LocalId definition from entity-ids.schema.json."""
-    local = _load("entity-ids.schema.json")["definitions"]["LocalId"]
-    if local.get("type") != "string":
-        return False
-    if not isinstance(value, str) or isinstance(value, bool):
-        return False
-    if len(value) < local.get("minLength", 0):
-        return False
-    if len(value) > local.get("maxLength", 10**9):
-        return False
-    pattern = local.get("pattern")
-    if pattern and not _match_pattern(pattern, value):
-        return False
-    return True
+def _typed_ref_validator() -> Draft202012Validator:
+    return Draft202012Validator(
+        _load("typed-ref.schema.json"),
+        registry=_registry(),
+        format_checker=Draft202012Validator.FORMAT_CHECKER,
+    )
 
 
-def json_schema_accepts_issuer_tenant(value) -> bool:
-    issuer = _load("entity-ids.schema.json")["definitions"]["Issuer"]
-    if not isinstance(value, str) or isinstance(value, bool):
-        return False
-    if len(value) < issuer.get("minLength", 0):
-        return False
-    if len(value) > issuer.get("maxLength", 10**9):
-        return False
-    pattern = issuer.get("pattern")
-    if pattern and not _match_pattern(pattern, value):
-        return False
-    return True
-
-
-def pydantic_accepts_typed_ref(local_id=None, issuer="m02-test-issuer-a", tenant_id="m02-test-tenant-a") -> bool:
+def pydantic_accepts_typed_ref(
+    local_id=None,
+    issuer="m02-test-issuer-a",
+    tenant_id="m02-test-tenant-a",
+) -> bool:
     payload = {
         "issuer": issuer,
         "entity_type": "user_id",
@@ -90,14 +84,27 @@ def pydantic_accepts_typed_ref(local_id=None, issuer="m02-test-issuer-a", tenant
         return False
 
 
-def json_schema_accepts_typed_ref_fields(*, local_id, issuer="m02-test-issuer-a", tenant_id="m02-test-tenant-a") -> bool:
-    if not json_schema_accepts_issuer_tenant(issuer):
+def json_schema_accepts_typed_ref(
+    local_id=None,
+    issuer="m02-test-issuer-a",
+    tenant_id="m02-test-tenant-a",
+) -> bool:
+    payload = {
+        "issuer": issuer,
+        "entity_type": "user_id",
+        "local_id": "ok" if local_id is None else local_id,
+        "tenant_id": tenant_id,
+    }
+    if local_id is not None:
+        payload["local_id"] = local_id
+    try:
+        _typed_ref_validator().validate(payload)
+        return True
+    except JsonSchemaValidationError:
         return False
-    if not json_schema_accepts_issuer_tenant(tenant_id):
+    except Exception:
+        # Unresolvable $ref or similar must not silently pass as accept.
         return False
-    if not json_schema_accepts_local_id(local_id):
-        return False
-    return True
 
 
 # Shared positive/negative table — both validators must agree on every row.
@@ -136,7 +143,7 @@ def test_pydantic_jsonschema_parity_table(case):
         issuer=case["issuer"],
         tenant_id=case["tenant_id"],
     )
-    js = json_schema_accepts_typed_ref_fields(
+    js = json_schema_accepts_typed_ref(
         local_id=case["local_id"],
         issuer=case["issuer"],
         tenant_id=case["tenant_id"],
@@ -232,6 +239,19 @@ def test_bare_ids_rejected(payload):
 def test_int7_rejected_str7_accepted_canonical():
     """Strict string-only: int 7 rejected; str '7' accepted (one canonical format)."""
     assert pydantic_accepts_typed_ref(local_id=7) is False
-    assert json_schema_accepts_local_id(7) is False
+    assert json_schema_accepts_typed_ref(local_id=7) is False
     assert pydantic_accepts_typed_ref(local_id="7") is True
-    assert json_schema_accepts_local_id("7") is True
+    assert json_schema_accepts_typed_ref(local_id="7") is True
+
+
+def test_draft202012_validator_resolves_typed_ref_relative_refs():
+    """Real Draft202012Validator must resolve entity-ids.schema.json $ref targets."""
+    validator = _typed_ref_validator()
+    validator.validate(
+        {
+            "issuer": "m02-test-issuer-a",
+            "entity_type": "user_id",
+            "local_id": "7",
+            "tenant_id": "m02-test-tenant-a",
+        }
+    )

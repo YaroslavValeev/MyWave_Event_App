@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy.orm import Session
 
 from app.m02_test.constants import (
     COLLIDING_LOCAL_ID,
+    EVIDENCE_CONFIRMED_ID,
     ISSUER_A,
     ISSUER_B,
     TENANT_A,
     TENANT_B,
 )
 from app.m02_test.db import create_m02_test_engine, init_m02_test_db, make_session_factory
-from app.m02_test.models import IdMappingRow, OrganizationRow, OrganizationTenantLinkRow
+from app.m02_test.models import (
+    ConfirmationEvidenceRow,
+    IdMappingRow,
+    OrganizationRow,
+    OrganizationTenantLinkRow,
+)
 from app.m02_test.resolution import (
     MappingNotFoundError,
     MappingStatusError,
@@ -202,6 +208,7 @@ def test_cross_tenant_target_forbidden(m02_session: Session):
             confirmed_by="m02-test-operator",
             confirmed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
             confirmation_evidence_id="evidence-confirmed-001",
+            mapping_id="mapping-cross-tenant-target",
         )
     )
     m02_session.commit()
@@ -217,6 +224,61 @@ def test_cross_tenant_target_forbidden(m02_session: Session):
             requester_tenant_id=TENANT_A,
         )
     assert exc.value.code == "access_denied"
+
+
+def test_reused_evidence_from_other_mapping_rejected(m02_session: Session):
+    """Evidence bound to mapping A must not confirm mapping B."""
+    row = (
+        m02_session.query(IdMappingRow)
+        .filter(
+            IdMappingRow.issuer == ISSUER_A,
+            IdMappingRow.entity_type == "user_id",
+            IdMappingRow.local_id == "link-confirmed-user",
+            IdMappingRow.tenant_id == TENANT_A,
+        )
+        .one()
+    )
+    row.confirmation_evidence_id = EVIDENCE_CONFIRMED_ID
+    m02_session.commit()
+    with pytest.raises(MappingStatusError) as exc:
+        resolve_mapping(
+            m02_session,
+            source={
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-confirmed-user",
+                "tenant_id": TENANT_A,
+            },
+            requester_tenant_id=TENANT_A,
+        )
+    assert exc.value.code == "confirmation_evidence_invalid"
+
+
+def test_future_evidence_issued_at_rejected(m02_session: Session):
+    evidence = (
+        m02_session.query(ConfirmationEvidenceRow)
+        .filter(ConfirmationEvidenceRow.evidence_id == "evidence-link-confirmed-user")
+        .one()
+    )
+    evidence.issued_at = datetime.now(timezone.utc) + timedelta(days=2)
+    m02_session.commit()
+    with pytest.raises(MappingStatusError) as exc:
+        resolve_mapping(
+            m02_session,
+            source={
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-confirmed-user",
+                "tenant_id": TENANT_A,
+            },
+            requester_tenant_id=TENANT_A,
+        )
+    assert exc.value.code == "confirmation_evidence_invalid"
+
+
+def test_evidence_issued_at_column_is_non_nullable():
+    column = ConfirmationEvidenceRow.__table__.c.issued_at
+    assert column.nullable is False
 
 
 def test_person_id_exposed_when_confirmed(m02_session: Session):

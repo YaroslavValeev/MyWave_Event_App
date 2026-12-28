@@ -73,7 +73,7 @@ class SyntheticAccountRow(M02TestBase):
 
 
 class ConfirmationEvidenceRow(M02TestBase):
-    """Synthetic confirmation evidence referenced by confirmed mappings."""
+    """Synthetic confirmation evidence bound to one mapping TypedRef pair."""
 
     __tablename__ = "m02_test_confirmation_evidence"
 
@@ -82,6 +82,16 @@ class ConfirmationEvidenceRow(M02TestBase):
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    # Binding: evidence confirms exactly one mapping_id and its source/target TypedRef.
+    mapping_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    source_issuer: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_local_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_issuer: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_local_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
 
 
 class EntityRegistryRow(M02TestBase):
@@ -119,6 +129,8 @@ class IdMappingRow(M02TestBase):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Unique when set. Confirmed mappings require a non-null mapping_id; pending may omit it.
+    mapping_id: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
     issuer: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     local_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -199,6 +211,7 @@ class ResourceRow(M02TestBase):
     __table_args__ = (
         UniqueConstraint(
             "issuer",
+            "entity_type",
             "local_id",
             "tenant_id",
             name="uq_m02_resource",
