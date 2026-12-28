@@ -13,10 +13,13 @@ from app.m02_test.constants import (
     ISSUER_B,
     TENANT_A as M02_TENANT_A,
     TENANT_B as M02_TENANT_B,
+    USER_A_AGENT_LOCAL_ID,
     USER_A_LOCAL_ID,
+    USER_A_VIEWER_LOCAL_ID,
+    USER_B_AGENT_LOCAL_ID,
     USER_B_LOCAL_ID,
 )
-from app.m02_test.principal import SyntheticPrincipal
+from app.m02_test.principal import SessionStore, SyntheticPrincipal
 from app.m02_test.typed_ref import TypedRef
 from app.p1_03_legal_profile.fixtures import (
     make_consent,
@@ -41,18 +44,19 @@ from app.p1_03a_approval_gate.constants import (
     OWNER_A,
     OWNER_B,
     REASON_OWNER_APPROVE,
+    REASON_OWNER_REJECT,
+    REASON_OWNER_REWORK,
     TARGET_A,
     TARGET_VERSION_A,
     TENANT_A,
     TENANT_B,
     VIEWER_A,
 )
-from app.p1_03a_approval_gate.cross_contour import (
-    build_server_scope_from_principal,
-    seed_cross_contour_links,
-)
+from app.p1_03a_approval_gate.cross_contour import build_server_scope_from_principal
 from app.p1_03a_approval_gate.fingerprint import sha256_canonical, sha256_hex
+from app.p1_03a_approval_gate.live_auth import seed_m02_gate_contour
 from app.p1_03a_approval_gate.schemas import ApprovalRequest, ServerScope
+from app.p1_03a_approval_gate.store import fingerprint_for_row, get_approval_row, seed_target_object_versions
 
 SYNTHETIC_ARTIFACT_BYTES = b"SYNTHETIC_TRAINING_ARTIFACT_V1"
 SYNTHETIC_PAYLOAD = {
@@ -102,7 +106,7 @@ def principal_agent_a() -> SyntheticPrincipal:
         actor=TypedRef(
             issuer=ISSUER_A,
             entity_type="user_id",
-            local_id="u-a-agent-0001",
+            local_id=USER_A_AGENT_LOCAL_ID,
             tenant_id=M02_TENANT_A,
         ),
         tenant_id=M02_TENANT_A,
@@ -116,7 +120,7 @@ def principal_viewer_a() -> SyntheticPrincipal:
         actor=TypedRef(
             issuer=ISSUER_A,
             entity_type="user_id",
-            local_id="u-a-viewer-0001",
+            local_id=USER_A_VIEWER_LOCAL_ID,
             tenant_id=M02_TENANT_A,
         ),
         tenant_id=M02_TENANT_A,
@@ -144,7 +148,7 @@ def principal_agent_b() -> SyntheticPrincipal:
         actor=TypedRef(
             issuer=ISSUER_B,
             entity_type="user_id",
-            local_id="u-b-agent-0001",
+            local_id=USER_B_AGENT_LOCAL_ID,
             tenant_id=M02_TENANT_B,
         ),
         tenant_id=M02_TENANT_B,
@@ -205,21 +209,51 @@ def make_approval_request(**overrides: Any) -> ApprovalRequest:
     return ApprovalRequest.model_validate(base)
 
 
-def simulated_approve_command(approval_id: str = APPROVAL_A_ID) -> dict[str, str]:
+def simulated_approve_command(
+    session: Session,
+    approval_id: str = APPROVAL_A_ID,
+    *,
+    decision: str = "APPROVED",
+    reason_code: str = REASON_OWNER_APPROVE,
+) -> dict[str, str]:
+    row = get_approval_row(session, approval_id)
     return {
         "approval_id": approval_id,
-        "decision": "APPROVED",
+        "decision": decision,
         "decision_mode": DECISION_MODE_SIMULATED,
-        "reason_code": REASON_OWNER_APPROVE,
+        "reason_code": reason_code,
+        "expected_fingerprint": fingerprint_for_row(row),
     }
 
 
+def simulated_reject_command(session: Session, approval_id: str = APPROVAL_A_ID) -> dict[str, str]:
+    return simulated_approve_command(
+        session,
+        approval_id,
+        decision="REJECTED",
+        reason_code=REASON_OWNER_REJECT,
+    )
+
+
+def simulated_rework_command(session: Session, approval_id: str = APPROVAL_A_ID) -> dict[str, str]:
+    return simulated_approve_command(
+        session,
+        approval_id,
+        decision="REWORK",
+        reason_code=REASON_OWNER_REWORK,
+    )
+
+
+def new_session_store() -> SessionStore:
+    return SessionStore()
+
+
 def prepare_gate_session(session: Session) -> None:
-    """Seed cross-contour links + P1-03 registry/profile/consent on a shared session."""
-    seed_cross_contour_links(session)
+    """Seed M02 + P1-03 + P1-03a contours on a shared memory session."""
+    seed_m02_gate_contour(session)
     prepare_p103_session(session)
+    seed_target_object_versions(session)
     profile = make_fully_active_synthetic_profile()
-    # Dot P1-03: commit boundary requires verified ServerScope.
     commit_profile(session, profile, scope=p103_scope_a())
     store_consent(session, make_consent(status="SYNTHETIC_ACTIVE"))
     session.flush()

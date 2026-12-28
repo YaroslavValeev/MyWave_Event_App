@@ -7,6 +7,7 @@ rejected **before** connect.
 Append-only for immutable execution / decision / audit rows is enforced at
 the **SQLite DB level** via BEFORE UPDATE / BEFORE DELETE triggers.
 ``PRAGMA recursive_triggers=ON`` makes INSERT OR REPLACE hit BEFORE DELETE.
+Transactions use ``BEGIN IMMEDIATE`` so concurrent writers serialize.
 """
 
 from __future__ import annotations
@@ -31,6 +32,27 @@ _IMMUTABLE_TABLES = (
     "p1_03a_decisions",
     "p1_03a_synthetic_artifacts",
     "p1_03a_audit_events",
+)
+
+_APPROVAL_IMMUTABLE_COLUMNS = (
+    "approval_id",
+    "tenant_id",
+    "organization_id",
+    "event_id",
+    "action_type",
+    "target_object_ref",
+    "target_object_version",
+    "artifact_sha256",
+    "payload_sha256",
+    "legal_profile_id",
+    "legal_profile_version",
+    "authority_basis_id",
+    "expires_at",
+    "initiator_principal_id",
+    "assigned_approver_principal_id",
+    "synthetic_marker",
+    "is_synthetic",
+    "created_at",
 )
 
 
@@ -60,6 +82,47 @@ def _forbid_delete_sql(table: str) -> str:
         ABORT,
         'immutability_violation: {table} rows cannot be deleted'
       );
+    END;
+    """
+
+
+def _approval_immutable_update_sql() -> str:
+    predicates = " OR ".join(
+        f"NEW.{col} IS NOT OLD.{col}" for col in _APPROVAL_IMMUTABLE_COLUMNS
+    )
+    return f"""
+    CREATE TRIGGER IF NOT EXISTS p1_03a_forbid_approval_immutable_update
+    BEFORE UPDATE ON p1_03a_approval_requests
+    FOR EACH ROW
+    WHEN {predicates}
+    BEGIN
+      SELECT RAISE(
+        ABORT,
+        'immutability_violation: approval identity fields cannot be updated'
+      );
+    END;
+    """
+
+
+def _approval_approved_requires_decision_sql() -> str:
+    return """
+    CREATE TRIGGER IF NOT EXISTS p1_03a_approved_requires_decision
+    BEFORE UPDATE ON p1_03a_approval_requests
+    FOR EACH ROW
+    WHEN NEW.status = 'APPROVED' AND OLD.status IS NOT 'APPROVED'
+    BEGIN
+      SELECT CASE
+        WHEN NOT EXISTS (
+          SELECT 1 FROM p1_03a_decisions
+          WHERE approval_id = NEW.approval_id
+            AND decision = 'APPROVED'
+            AND decision_mode = 'SIMULATED'
+        )
+        THEN RAISE(
+          ABORT,
+          'immutability_violation: APPROVED requires matching DecisionRow'
+        )
+      END;
     END;
     """
 
@@ -107,6 +170,9 @@ def install_append_only_triggers(engine: Engine) -> None:
         for table in _IMMUTABLE_TABLES:
             conn.execute(text(_forbid_update_sql(table)))
             conn.execute(text(_forbid_delete_sql(table)))
+        conn.execute(text(_approval_immutable_update_sql()))
+        conn.execute(text(_approval_approved_requires_decision_sql()))
+        conn.execute(text(_forbid_delete_sql("p1_03a_approval_requests")))
 
 
 def init_p1_03a_db(engine: Engine) -> None:
@@ -115,11 +181,14 @@ def init_p1_03a_db(engine: Engine) -> None:
 
 
 def init_p1_03a_integration_db(engine: Engine) -> None:
-    """Create P1-03a + P1-03 tables on the same memory engine (integration tests)."""
+    """Create M02 + P1-03 + P1-03a tables on the same memory engine."""
+    from app.m02_test.base import M02TestBase
+    from app.m02_test import models as _m02_models  # noqa: F401
     from app.p1_03_legal_profile.base import P103LegalProfileBase
     from app.p1_03_legal_profile.db import install_append_only_triggers as install_p103
     from app.p1_03_legal_profile import models as _p103_models  # noqa: F401
 
+    M02TestBase.metadata.create_all(bind=engine)
     P103LegalProfileBase.metadata.create_all(bind=engine)
     install_p103(engine)
     init_p1_03a_db(engine)

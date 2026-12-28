@@ -3,7 +3,8 @@
 **Источник:** ADR-001 task `P1-03a`; Dot acceptance P1-02/P1-03 + GO на integration  
 **Задача:** `P1-03a` / merge `#28` + `#29` + regressions + ApprovalRequest gate  
 **Дата:** 2026-12-28  
-**Статус:** **DRAFT PR** (не merge / не deploy)
+**Статус:** **DRAFT PR** (не merge / не deploy)  
+**Dot Round 2:** блокеры закрыты на `feature/p1-03a-approval-gate` (база `be51b7c8…`)
 
 ## Exact base SHAs
 
@@ -66,8 +67,8 @@ First merge commit parents: `d4f95340…` + `fc3c9b4b…` (`--no-ff`).
 | `decision_mode=SIMULATED` | Enforced in Pydantic, JSON Schema, and `store.decide()` |
 | `decision_actor_id` | From verified ServerScope / principal only — never client-supplied |
 | Self-approval / spoof | Denied (initiator==approver, non-Owner, client_actor_id) |
-| Pre-exec re-verify | Principal+link, APPROVED+not expired, live consent, live AuthorityRegistryRow, active legal profile + 5-status matrix, fingerprint/hash match |
-| Atomic idempotent execute | Single TX; unique `idempotency_key`; replay returns same result; conflict on key reuse with different payload; race → 1 success; injectable failure → full rollback |
+| Pre-exec re-verify | Live principal+link, DecisionRow binding, APPROVED+not expired, live consent, full `assert_registry_allows_profile`, 5-status matrix, live target version, fingerprint/hash match |
+| Atomic idempotent execute | Single session + `BEGIN IMMEDIATE` where idle; unique `idempotency_key`; replay only after authz/reverify; conflict on key reuse with different payload; race → 1 success; injectable failure → full rollback |
 | Zero `app.main` mount | Isolation test asserts no `p1_03a` in main |
 
 ---
@@ -84,10 +85,10 @@ First merge commit parents: `d4f95340…` + `fc3c9b4b…` (`--no-ff`).
 
 ```bash
 cd services/api
-python -m pytest tests/test_m02_test_*.py tests/test_p1_03_legal_profile_*.py tests/test_p1_03a_*.py -q
-# 274 passed
-python -m pytest -q
-# 405 passed
+python3 -m pytest tests/test_m02_test_*.py tests/test_p1_03_legal_profile_*.py tests/test_p1_03a_*.py -q
+# 293 passed
+python3 -m pytest -q
+# 424 passed
 ```
 
 ---
@@ -110,10 +111,10 @@ python -m pytest -q
 |------|------|
 | `services/api/app/m02_test/` | P1-02 regression fixes |
 | `services/api/app/p1_03_legal_profile/` | Dot checks + `cross_contour.py` |
-| `services/api/app/p1_03a_approval_gate/` | Isolated ApprovalRequest gate |
+| `services/api/app/p1_03a_approval_gate/` | Isolated ApprovalRequest gate + live M02 auth |
 | `packages/shared-schema/m02-test/` | (consumed) TypedRef schemas |
 | `packages/shared-schema/p1-03-legal-profile/` | Zero-duration enum expanded |
-| `packages/shared-schema/p1-03a-approval-gate/` | ApprovalRequest + Decision JSON Schemas |
+| `packages/shared-schema/p1-03a-approval-gate/` | ApprovalRequest + Decision + DecisionCommand + ExecutionResult |
 | `docs/ARCHITECTURE/P1-01_M02_TEST.md` | Doc hygiene (`"7"`, `access_denied`) |
 | `docs/ARCHITECTURE/P1-03a_REPORT.md` | This report |
 
@@ -131,3 +132,20 @@ python -m pytest -q
 | No merge of `#28`/`#29` into `main` | Confirmed — only integration draft branch |
 | Automated Owner approvals | **SIMULATED** |
 | Official release / signing / financial | Forbidden / out of scope |
+
+---
+
+## 9. Dot Round 2 — closure
+
+| # | Blocker | Fix | Evidence |
+|---|---------|-----|----------|
+| 1 | Replay must not bypass authorization | `execute_approved_action` вызывает `reverify_before_execute` **до** lookup/return артефакта | `test_replay_denied_for_foreign_viewer_and_revoked_actor`: B / viewer / revoked M02 membership → deny; count=1; authorized A replay OK |
+| 2 | Live M02 principal + single TypedRef registry | `CrossContourTypedRefLinkRow` расширен (`p1_03_event_id`, `principal_id`, `principal_role`, `link_digest`); дубль `CrossContourLinkRow` удалён; `live_auth.py`: Bearer → SessionStore → membership/event_role/authority → ServerScope | `test_p1_03a_live_auth.py`; E2E positives через `issue_gate_bearer`; revoke session/membership/event_role/authority блокирует execute/replay |
+| 3 | Full legal policy in reverify | `assert_registry_allows_profile` (LE/PD/link/evidence/signer/window) + consent + 5-status + fingerprint | Negatives: revoke evidence / LegalEntity / PDOperator / entity link / смена signer role |
+| 4 | Full decision binding | Fingerprint включает `expires_at` (ISO-8601 UTC), initiator, assigned approver; `DecisionCommand.expected_fingerprint`; execute читает immutable `DecisionRow`; DB triggers на identity-поля и APPROVED без DecisionRow | Tamper `expires_at` / assigned_approver / forge APPROVED / wrong fingerprint → refuse |
+| 5 | Single-tx atomicity + revoke race | `execute_approved_action(session, …)` одна сессия; проверки + artifact + consume в одной TX; `BEGIN IMMEDIATE` на idle connection | two-session race: revoke vs execute и consent revoke vs execute — согласованный исход |
+| 6a | Verified `target_object_version` | Таблица `p1_03a_target_object_versions`, seed `TARGET_A=v1`; execute читает live version | `test_live_target_version_change_denied` |
+| 6b | Synthetic contract bounds | `idempotency_key` только `^p1-03a-idem-[a-z0-9-]{1,96}$`; `ExecutionResult` allowlist | schema + Pydantic validators |
+
+**Pytest (Round 2):** target suite **293 passed**; full **424 passed**.  
+**`services/api/app/main.py`:** не изменялся.

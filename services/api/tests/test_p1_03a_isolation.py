@@ -118,10 +118,9 @@ def test_sqlite_triggers_block_update_delete_and_insert_or_replace():
         m02_org_ref=m02_org_ref_a(),
     )
     session.commit()
-    decide(session, simulated_approve_command(), scope=scope_owner_a(session))
+    decide(session, simulated_approve_command(session), scope=scope_owner_a(session))
     session.commit()
     execute_approved_action(
-        session,
         session,
         "p1-03a-approval-a-001",
         scope=scope_agent_a(session),

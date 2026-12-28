@@ -34,6 +34,15 @@ USER_B_LOCAL_ID = "u-b-0001"
 CREDENTIAL_A = "m02-synth-cred-alpha-fixture-only"
 CREDENTIAL_A2 = "m02-synth-cred-alpha2-fixture-only"
 CREDENTIAL_B = "m02-synth-cred-beta-fixture-only"
+# P1-03a gate actors (synthetic fixture credentials, not production secrets).
+CREDENTIAL_A_AGENT = "m02-synth-cred-alpha-agent-fixture-only"
+CREDENTIAL_A_VIEWER = "m02-synth-cred-alpha-viewer-fixture-only"
+CREDENTIAL_B_AGENT = "m02-synth-cred-beta-agent-fixture-only"
+CREDENTIAL_B_VIEWER = "m02-synth-cred-beta-viewer-fixture-only"
+USER_A_AGENT_LOCAL_ID = "u-a-agent-0001"
+USER_A_VIEWER_LOCAL_ID = "u-a-viewer-0001"
+USER_B_AGENT_LOCAL_ID = "u-b-agent-0001"
+USER_B_VIEWER_LOCAL_ID = "u-b-viewer-0001"
 
 # Synthetic resources owned per organization.
 RESOURCE_A_LOCAL_ID = "res-a-0001"

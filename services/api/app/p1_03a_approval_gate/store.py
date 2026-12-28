@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -13,16 +14,22 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.p1_03_legal_profile.constants import CONSENT_REQUIRED_BASES
-from app.p1_03_legal_profile.errors import P103Error
-from app.p1_03_legal_profile.models import AuthorityRegistryRow
+from app.p1_03_legal_profile.errors import (
+    EntityLinkRejected,
+    EvidenceRejected,
+    ExpiredAuthority,
+    InactiveAuthority,
+    P103Error,
+)
 from app.p1_03_legal_profile.policy import (
     assert_authoritative_consent,
     assert_profile_window_active,
 )
+from app.p1_03_legal_profile.registry import assert_registry_allows_profile
 from app.p1_03_legal_profile.store import get_latest_row, get_version_row, load_consent, _row_to_profile
 from app.p1_03a_approval_gate.constants import (
-    ACTIVE_STATUS,
     DECISION_MODE_SIMULATED,
+    IDEMPOTENCY_KEY_PATTERN,
     REASON_EXECUTE_OK,
     STATE_APPROVED,
     STATE_WAIT_OWNER,
@@ -39,14 +46,18 @@ from app.p1_03a_approval_gate.errors import (
     AuthorityDenied,
     ConcurrentExecutionConflict,
     ConsentDenied,
+    DecisionBindingDenied,
     ExecutionAborted,
     FingerprintMismatch,
     IdempotencyConflict,
+    IdempotencyKeyInvalid,
     LegalProfileDenied,
     PayloadTampered,
+    TargetVersionLiveMismatch,
     TargetVersionTampered,
 )
 from app.p1_03a_approval_gate.fingerprint import (
+    canonical_expires_at,
     compute_decision_fingerprint,
     sha256_canonical,
     sha256_hex,
@@ -56,6 +67,7 @@ from app.p1_03a_approval_gate.models import (
     AuditEventRow,
     DecisionRow,
     SyntheticArtifactRow,
+    TargetObjectVersionRow,
 )
 from app.p1_03a_approval_gate.policy import (
     assert_approved_for_execute,
@@ -80,6 +92,7 @@ from app.p1_03a_approval_gate.schemas import (
 
 # Serialize writes on StaticPool memory SQLite (single shared connection).
 _WRITE_LOCK = threading.RLock()
+_IDEMPOTENCY_RE = re.compile(IDEMPOTENCY_KEY_PATTERN)
 
 ExecutionFailHook = Callable[[], None]
 
@@ -92,6 +105,14 @@ def _aware(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def assert_idempotency_key(idempotency_key: str) -> str:
+    if not isinstance(idempotency_key, str) or _IDEMPOTENCY_RE.fullmatch(idempotency_key) is None:
+        raise IdempotencyKeyInvalid(
+            "idempotency_key must match ^p1-03a-idem-[a-z0-9-]{1,96}$"
+        )
+    return idempotency_key
 
 
 def _audit(
@@ -158,7 +179,14 @@ def _fingerprint_record(row: ApprovalRequestRow) -> dict[str, Any]:
         "legal_profile_id": row.legal_profile_id,
         "legal_profile_version": row.legal_profile_version,
         "authority_basis_id": row.authority_basis_id,
+        "expires_at": row.expires_at,
+        "initiator_principal_id": row.initiator_principal_id,
+        "assigned_approver_principal_id": row.assigned_approver_principal_id,
     }
+
+
+def fingerprint_for_row(row: ApprovalRequestRow) -> str:
+    return compute_decision_fingerprint(_fingerprint_record(row))
 
 
 def get_approval_row(session: Session, approval_id: str) -> ApprovalRequestRow:
@@ -166,6 +194,43 @@ def get_approval_row(session: Session, approval_id: str) -> ApprovalRequestRow:
     if row is None:
         raise ApprovalNotFound(approval_id)
     return row
+
+
+def get_decision_row(session: Session, approval_id: str) -> DecisionRow | None:
+    return session.scalars(
+        select(DecisionRow).where(DecisionRow.approval_id == approval_id)
+    ).first()
+
+
+def live_target_version(session: Session, target_object_ref: str) -> str:
+    row = session.get(TargetObjectVersionRow, target_object_ref)
+    if row is None:
+        raise TargetVersionLiveMismatch(
+            f"no live target version for {target_object_ref!r}"
+        )
+    return row.target_object_version
+
+
+def seed_target_object_versions(session: Session) -> None:
+    from app.p1_03a_approval_gate.constants import (
+        TARGET_A,
+        TARGET_B,
+        TARGET_VERSION_A,
+        TARGET_VERSION_B,
+    )
+
+    for ref, version in ((TARGET_A, TARGET_VERSION_A), (TARGET_B, TARGET_VERSION_B)):
+        existing = session.get(TargetObjectVersionRow, ref)
+        if existing is None:
+            session.add(
+                TargetObjectVersionRow(
+                    target_object_ref=ref,
+                    target_object_version=version,
+                    synthetic_marker=SYNTHETIC_MARKER,
+                    is_synthetic=True,
+                )
+            )
+    session.flush()
 
 
 def create_approval_request(
@@ -279,12 +344,15 @@ def decide(
             assigned_approver_principal_id=row.assigned_approver_principal_id,
         )
 
-        fingerprint = compute_decision_fingerprint(_fingerprint_record(row))
+        fingerprint = fingerprint_for_row(row)
+        if cmd.expected_fingerprint != fingerprint:
+            raise FingerprintMismatch("expected_fingerprint does not match live approval")
         decision = Decision(
             approval_id=row.approval_id,
             decision=cmd.decision,  # type: ignore[arg-type]
             decision_actor_id=scope.principal_id,
             decided_at=moment,
+            expires_at=_aware(row.expires_at),
             decision_fingerprint=fingerprint,
             decision_mode=DECISION_MODE_SIMULATED,
             reason_code=cmd.reason_code,
@@ -295,6 +363,7 @@ def decide(
                 decision=decision.decision,
                 decision_actor_id=decision.decision_actor_id,
                 decided_at=decision.decided_at,
+                expires_at=decision.expires_at,
                 decision_fingerprint=decision.decision_fingerprint,
                 decision_mode=decision.decision_mode,
                 reason_code=decision.reason_code,
@@ -302,6 +371,7 @@ def decide(
                 is_synthetic=True,
             )
         )
+        session.flush()
         row.status = cmd.decision
         row.decision_fingerprint = fingerprint
         _audit(
@@ -316,37 +386,32 @@ def decide(
         return decision
 
 
-def _load_live_authority(
-    legal_session: Session,
+def _assert_decision_binding(
+    session: Session,
+    row: ApprovalRequestRow,
     *,
-    authority_basis_id: str,
-    tenant_id: str,
-    organization_id: str,
-    now: datetime,
-) -> AuthorityRegistryRow:
-    row = legal_session.scalars(
-        select(AuthorityRegistryRow).where(
-            AuthorityRegistryRow.signer_id == authority_basis_id,
-            AuthorityRegistryRow.organization_id == organization_id,
-            AuthorityRegistryRow.tenant_id == tenant_id,
-        )
-    ).first()
-    if row is None:
-        raise AuthorityDenied("authority basis not found in live registry")
-    if row.status != ACTIVE_STATUS:
-        raise AuthorityDenied(f"authority status {row.status!r} is not SYNTHETIC_ACTIVE")
-    valid_from = _aware(row.valid_from)
-    valid_to = _aware(row.valid_to)
-    if not (valid_from <= now < valid_to):
-        raise AuthorityDenied("authority window is not live (valid_from <= now < valid_to)")
-    if row.tenant_id != tenant_id or row.organization_id != organization_id:
-        raise AuthorityDenied("authority tenant/org mismatch")
-    return row
+    recomputed_fingerprint: str,
+) -> DecisionRow:
+    decision = get_decision_row(session, row.approval_id)
+    if decision is None:
+        raise DecisionBindingDenied("immutable DecisionRow missing")
+    if decision.decision != STATE_APPROVED:
+        raise DecisionBindingDenied("DecisionRow is not APPROVED")
+    if decision.decision_mode != DECISION_MODE_SIMULATED:
+        raise DecisionBindingDenied("DecisionRow decision_mode is not SIMULATED")
+    if decision.decision_actor_id != row.assigned_approver_principal_id:
+        raise DecisionBindingDenied("DecisionRow actor does not match assigned approver")
+    if decision.decision_fingerprint != recomputed_fingerprint:
+        raise FingerprintMismatch("DecisionRow fingerprint mismatch")
+    if canonical_expires_at(decision.expires_at) != canonical_expires_at(row.expires_at):
+        raise DecisionBindingDenied("DecisionRow expires_at snapshot mismatch")
+    if row.decision_fingerprint != decision.decision_fingerprint:
+        raise FingerprintMismatch("approval fingerprint does not match DecisionRow")
+    return decision
 
 
 def reverify_before_execute(
-    gate_session: Session,
-    legal_session: Session,
+    session: Session,
     row: ApprovalRequestRow,
     *,
     scope: ServerScope,
@@ -356,7 +421,7 @@ def reverify_before_execute(
     m02_org_ref: dict[str, str],
     now: datetime | None = None,
 ) -> str:
-    """Re-verify principal, approval, consent, authority, profile, hashes."""
+    """Re-verify principal, approval, consent, full legal registry, hashes."""
     moment = _aware(now or _now())
 
     # 1. Verified server principal & ServerScope + TypedRef link
@@ -368,14 +433,14 @@ def reverify_before_execute(
         event_id=row.event_id,
     )
     assert_request_matches_link(
-        gate_session,
+        session,
         tenant_id=row.tenant_id,
         organization_id=row.organization_id,
         event_id=row.event_id,
         m02_org_ref=m02_org_ref,
     )
 
-    # 2. Approval status
+    # 2. Approval status (mutable row is not sufficient — DecisionRow is truth)
     assert_approved_for_execute(
         status=row.status,
         consumed=row.consumed,
@@ -384,13 +449,12 @@ def reverify_before_execute(
         now=moment,
     )
 
-    # 5 (profile) then 3 (consent) then 4 (authority) — load live profile first
     profile_row = get_version_row(
-        legal_session, row.legal_profile_id, row.legal_profile_version
+        session, row.legal_profile_id, row.legal_profile_version
     )
     if profile_row is None:
         raise LegalProfileDenied("approved legal profile version not found")
-    latest = get_latest_row(legal_session, row.legal_profile_id)
+    latest = get_latest_row(session, row.legal_profile_id)
     if latest is None:
         raise LegalProfileDenied("legal profile missing")
     if latest.version != row.legal_profile_version:
@@ -405,13 +469,12 @@ def reverify_before_execute(
     if profile.tenant_id != legal_scope.tenant_id or profile.organization_id != legal_scope.organization_id:
         raise LegalProfileDenied("legal profile scope mismatch")
 
-    # 3. Live consent if required
     if profile_requires_consent(profile) or profile.processing_basis in CONSENT_REQUIRED_BASES:
         if not profile.consent_id or not profile.consent_version:
             raise ConsentDenied("consent required but missing on profile")
         try:
             consent = load_consent(
-                legal_session,
+                session,
                 consent_id=profile.consent_id,
                 consent_version=profile.consent_version,
             )
@@ -419,24 +482,34 @@ def reverify_before_execute(
         except P103Error as exc:
             raise ConsentDenied(str(exc)) from exc
 
-    # 4. Live AuthorityRegistryRow
-    _load_live_authority(
-        legal_session,
-        authority_basis_id=row.authority_basis_id,
-        tenant_id=row.tenant_id,
-        organization_id=row.organization_id,
-        now=moment,
-    )
+    try:
+        assert_registry_allows_profile(session, profile, now=moment)
+    except (ExpiredAuthority, InactiveAuthority) as exc:
+        raise AuthorityDenied(str(exc)) from exc
+    except EntityLinkRejected as exc:
+        message = str(exc)
+        if "authority" in message or "signer" in message:
+            raise AuthorityDenied(message) from exc
+        raise LegalProfileDenied(message) from exc
+    except EvidenceRejected as exc:
+        raise LegalProfileDenied(str(exc)) from exc
+    except P103Error as exc:
+        raise LegalProfileDenied(str(exc)) from exc
 
-    # 6. Recomputed hashes + fingerprint
+    live_version = live_target_version(session, row.target_object_ref)
+    if live_version != row.target_object_version:
+        raise TargetVersionLiveMismatch(
+            "live target_object_version differs from approved record"
+        )
+    if target_object_version != row.target_object_version or target_object_version != live_version:
+        raise TargetVersionTampered("target_object_version does not match approved/live record")
+
     artifact_sha = sha256_hex(artifact_bytes)
     payload_sha = sha256_canonical(payload)
     if artifact_sha != row.artifact_sha256:
         raise ArtifactTampered("artifact_sha256 does not match approved record")
     if payload_sha != row.payload_sha256:
         raise PayloadTampered("payload_sha256 does not match approved record")
-    if target_object_version != row.target_object_version:
-        raise TargetVersionTampered("target_object_version does not match approved record")
 
     recomputed = compute_decision_fingerprint(
         {
@@ -448,6 +521,7 @@ def reverify_before_execute(
     )
     if not row.decision_fingerprint or recomputed != row.decision_fingerprint:
         raise FingerprintMismatch("decision_fingerprint mismatch")
+    _assert_decision_binding(session, row, recomputed_fingerprint=recomputed)
     return recomputed
 
 
@@ -463,9 +537,17 @@ def _artifact_to_result(artifact: SyntheticArtifactRow, *, replayed: bool) -> Ex
     )
 
 
+def _begin_immediate_if_needed(session: Session) -> None:
+    """Acquire a RESERVED SQLite lock when the DBAPI connection is idle."""
+    conn = session.connection()
+    dbapi = getattr(conn.connection, "dbapi_connection", conn.connection)
+    in_txn = bool(getattr(dbapi, "in_transaction", False))
+    if not in_txn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def execute_approved_action(
-    gate_session: Session,
-    legal_session: Session,
+    session: Session,
     approval_id: str,
     *,
     scope: ServerScope,
@@ -479,30 +561,36 @@ def execute_approved_action(
 ) -> ExecutionResult:
     """Atomically execute the approved synthetic action (exactly-once)."""
     moment = now or _now()
+    assert_idempotency_key(idempotency_key)
 
     with _WRITE_LOCK:
-        row = get_approval_row(gate_session, approval_id)
+        _begin_immediate_if_needed(session)
+        row = get_approval_row(session, approval_id)
 
-        existing_by_key = gate_session.scalars(
+        # Authz / reverify BEFORE any lookup or return of a stored artifact.
+        fingerprint = reverify_before_execute(
+            session,
+            row,
+            scope=scope,
+            artifact_bytes=artifact_bytes,
+            payload=payload,
+            target_object_version=target_object_version,
+            m02_org_ref=m02_org_ref,
+            now=moment,
+        )
+
+        existing_by_key = session.scalars(
             select(SyntheticArtifactRow).where(
                 SyntheticArtifactRow.idempotency_key == idempotency_key
             )
         ).first()
-        existing_by_approval = gate_session.scalars(
+        existing_by_approval = session.scalars(
             select(SyntheticArtifactRow).where(
                 SyntheticArtifactRow.approval_id == approval_id
             )
         ).first()
 
         if existing_by_key is not None or (row.consumed and existing_by_approval is not None):
-            fingerprint = compute_decision_fingerprint(
-                {
-                    **_fingerprint_record(row),
-                    "artifact_sha256": sha256_hex(artifact_bytes),
-                    "payload_sha256": sha256_canonical(payload),
-                    "target_object_version": target_object_version,
-                }
-            )
             prior = existing_by_key or existing_by_approval
             assert prior is not None
             if (
@@ -520,18 +608,6 @@ def execute_approved_action(
         if row.consumed or row.executed:
             raise ConcurrentExecutionConflict("approval already consumed")
 
-        fingerprint = reverify_before_execute(
-            gate_session,
-            legal_session,
-            row,
-            scope=scope,
-            artifact_bytes=artifact_bytes,
-            payload=payload,
-            target_object_version=target_object_version,
-            m02_org_ref=m02_org_ref,
-            now=moment,
-        )
-
         artifact_id = f"p1-03a-artifact-{approval_id}"
         result_payload = {
             "kind": "SYNTHETIC_TRAINING_ARTIFACT",
@@ -543,7 +619,7 @@ def execute_approved_action(
         }
 
         try:
-            with gate_session.begin_nested():
+            with session.begin_nested():
                 artifact = SyntheticArtifactRow(
                     artifact_id=artifact_id,
                     approval_id=approval_id,
@@ -562,8 +638,8 @@ def execute_approved_action(
                     is_synthetic=True,
                     created_at=moment,
                 )
-                gate_session.add(artifact)
-                gate_session.flush()
+                session.add(artifact)
+                session.flush()
 
                 if fail_mid_execution is not None:
                     fail_mid_execution()
@@ -572,40 +648,39 @@ def execute_approved_action(
                 row.executed = True
                 row.idempotency_key = idempotency_key
                 _audit(
-                    gate_session,
+                    session,
                     event_type="approval_executed",
                     tenant_id=row.tenant_id,
                     organization_id=row.organization_id,
                     approval_id=row.approval_id,
                     detail_code=REASON_EXECUTE_OK,
                 )
-                gate_session.flush()
+                session.flush()
         except ExecutionAborted:
-            gate_session.rollback()
+            session.rollback()
             raise
         except IntegrityError as exc:
-            gate_session.rollback()
+            session.rollback()
             raise ConcurrentExecutionConflict(
                 "concurrent execute on the same approval_id"
             ) from exc
         except OperationalError as exc:
-            gate_session.rollback()
+            session.rollback()
             raise ConcurrentExecutionConflict(
                 "concurrent execute serialization conflict"
             ) from exc
         except Exception:
-            gate_session.rollback()
+            session.rollback()
             raise
 
-        stored = gate_session.scalars(
+        stored = session.scalars(
             select(SyntheticArtifactRow).where(
                 SyntheticArtifactRow.approval_id == approval_id
             )
         ).first()
         if stored is None:
             raise ExecutionAborted("execution produced no artifact")
-        # Persist before releasing the write lock so concurrent sessions observe it.
-        gate_session.commit()
+        session.commit()
         return _artifact_to_result(stored, replayed=False)
 
 
@@ -617,12 +692,13 @@ def count_artifacts(session: Session, approval_id: str | None = None) -> int:
 
 
 def revoke_approval(session: Session, approval_id: str, *, scope: ServerScope) -> None:
-    row = get_approval_row(session, approval_id)
-    assert_scope_matches_request(
-        scope,
-        tenant_id=row.tenant_id,
-        organization_id=row.organization_id,
-        event_id=row.event_id,
-    )
-    row.revoked = True
-    session.flush()
+    with _WRITE_LOCK:
+        row = get_approval_row(session, approval_id)
+        assert_scope_matches_request(
+            scope,
+            tenant_id=row.tenant_id,
+            organization_id=row.organization_id,
+            event_id=row.event_id,
+        )
+        row.revoked = True
+        session.flush()

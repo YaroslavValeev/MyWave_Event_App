@@ -7,6 +7,8 @@ registered link row.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 from sqlalchemy import select
@@ -16,6 +18,40 @@ from app.p1_03_legal_profile.constants import ACTIVE_STATUS
 from app.p1_03_legal_profile.errors import CrossContourLinkRejected
 from app.p1_03_legal_profile.models import CrossContourTypedRefLinkRow
 from app.p1_03_legal_profile.schemas import ServerScope
+
+
+LINK_DIGEST_FIELDS = (
+    "m02_issuer",
+    "m02_entity_type",
+    "m02_local_id",
+    "m02_tenant_id",
+    "p1_03_tenant_id",
+    "p1_03_organization_id",
+    "p1_03_event_id",
+    "principal_id",
+    "principal_role",
+    "status",
+)
+
+
+def compute_link_digest(record: dict) -> str:
+    """SHA-256 of canonical TypedRef link fields (sorted keys, compact JSON)."""
+    payload = {name: record.get(name) for name in LINK_DIGEST_FIELDS}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def link_digest_record(row: CrossContourTypedRefLinkRow) -> dict:
+    return {name: getattr(row, name) for name in LINK_DIGEST_FIELDS}
+
+
+def assert_link_digest(row: CrossContourTypedRefLinkRow) -> None:
+    """Reject a link whose stored digest does not match canonical fields."""
+    if not row.link_digest:
+        return
+    expected = compute_link_digest(link_digest_record(row))
+    if row.link_digest != expected:
+        raise CrossContourLinkRejected("cross-contour link_digest mismatch")
 
 
 def _typed_ref_tuple(ref: Any, *, label: str) -> tuple[str, str, str, str]:
@@ -110,6 +146,7 @@ def lookup_cross_contour_link(
         raise CrossContourLinkRejected(
             f"cross-contour link status={row.status!r} is not active"
         )
+    assert_link_digest(row)
     return row
 
 

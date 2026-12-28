@@ -24,6 +24,7 @@ from app.p1_03a_approval_gate.constants import (
     ALLOWED_TENANT_IDS,
     APPROVAL_STATES,
     DECISION_MODE_SIMULATED,
+    IDEMPOTENCY_KEY_PATTERN,
     REAL_PII_MARKERS,
     SHA256_HEX_LEN,
     STATE_WAIT_OWNER,
@@ -42,6 +43,8 @@ PrincipalRole = Literal["SYNTHETIC_OWNER", "SYNTHETIC_AGENT", "SYNTHETIC_VIEWER"
 
 _STRICT_ID_RE = re.compile(r"^\S(.*\S)?$")
 _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+_IDEMPOTENCY_RE = re.compile(IDEMPOTENCY_KEY_PATTERN)
+_ARTIFACT_ID_RE = re.compile(r"^p1-03a-artifact-p1-03a-approval-[ab]-001$")
 
 
 def is_valid_strict_id(value: Any) -> bool:
@@ -275,6 +278,7 @@ class Decision(BaseModel):
     decision: DecisionValue
     decision_actor_id: StrictId
     decided_at: datetime
+    expires_at: datetime
     decision_fingerprint: Sha256Hex
     decision_mode: DecisionMode
     reason_code: StrictId
@@ -323,6 +327,7 @@ class Decision(BaseModel):
     @model_validator(mode="after")
     def _aware(self) -> Decision:
         object.__setattr__(self, "decided_at", _ensure_aware_utc(self.decided_at))
+        object.__setattr__(self, "expires_at", _ensure_aware_utc(self.expires_at))
         return self
 
 
@@ -335,11 +340,19 @@ class DecisionCommand(BaseModel):
     decision: DecisionValue
     decision_mode: DecisionMode
     reason_code: StrictId
+    expected_fingerprint: Sha256Hex
 
     @field_validator("approval_id", "reason_code", mode="before")
     @classmethod
     def _strict(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
         return _require_strict_id(v, info.field_name)
+
+    @field_validator("expected_fingerprint", mode="before")
+    @classmethod
+    def _expected_fp(cls, v: Any) -> str:
+        if not is_valid_sha256_hex(v):
+            raise ValueError("expected_fingerprint must be lowercase sha256 hex")
+        return v
 
     @field_validator("decision_mode")
     @classmethod
@@ -366,3 +379,49 @@ class ExecutionResult(BaseModel):
     replayed: bool = False
     synthetic_marker: Literal["SYNTHETIC"] = SYNTHETIC_MARKER
     is_synthetic: Literal[True] = True
+
+    @field_validator("artifact_id", "approval_id", "idempotency_key", mode="before")
+    @classmethod
+    def _strict_ids(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
+        return _require_strict_id(v, info.field_name)
+
+    @field_validator("approval_id")
+    @classmethod
+    def _approval(cls, v: str) -> str:
+        return _assert_allowlisted(v, ALLOWED_APPROVAL_IDS, "approval_id")
+
+    @field_validator("artifact_id")
+    @classmethod
+    def _artifact(cls, v: str) -> str:
+        if _ARTIFACT_ID_RE.fullmatch(v) is None:
+            raise ValueError("artifact_id is not an allowlisted synthetic contract id")
+        return v
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def _idem(cls, v: str) -> str:
+        if _IDEMPOTENCY_RE.fullmatch(v) is None:
+            raise ValueError("idempotency_key does not match synthetic allowlisted pattern")
+        assert_no_real_pii(v)
+        return v
+
+    @field_validator("decision_fingerprint", "artifact_sha256", "payload_sha256", mode="before")
+    @classmethod
+    def _sha(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
+        if not is_valid_sha256_hex(v):
+            raise ValueError(f"{info.field_name} must be lowercase sha256 hex")
+        return v
+
+    @field_validator("synthetic_marker")
+    @classmethod
+    def _marker(cls, v: str) -> str:
+        if v != SYNTHETIC_MARKER:
+            raise ValueError("synthetic_marker must be SYNTHETIC")
+        return v
+
+    @field_validator("is_synthetic")
+    @classmethod
+    def _synth(cls, v: bool) -> bool:
+        if v is not True:
+            raise ValueError("is_synthetic must be True")
+        return True

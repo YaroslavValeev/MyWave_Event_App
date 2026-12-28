@@ -240,6 +240,10 @@ class CrossContourTypedRefLinkRow(P103LegalProfileBase):
     m02_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     p1_03_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     p1_03_organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    p1_03_event_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    principal_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    principal_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    link_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
     synthetic_marker: Mapped[str] = mapped_column(
         String(32), nullable=False, default=SYNTHETIC_MARKER

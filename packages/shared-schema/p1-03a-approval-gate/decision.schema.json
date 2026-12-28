@@ -10,6 +10,7 @@
     "decision",
     "decision_actor_id",
     "decided_at",
+    "expires_at",
     "decision_fingerprint",
     "decision_mode",
     "reason_code",
@@ -34,6 +35,10 @@
       "pattern": "^\\S(.*\\S)?$"
     },
     "decided_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
       "type": "string",
       "format": "date-time"
     },

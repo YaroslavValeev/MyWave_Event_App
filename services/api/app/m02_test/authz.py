@@ -26,6 +26,12 @@ ACTION_ALLOWED_ROLES: dict[str, frozenset[str]] = {
     "resolve_mapping": frozenset({"organizer", "operator"}),
     "read_person": frozenset({"organizer", "operator"}),
     "manage_event": frozenset({"organizer"}),
+    # P1-03a ApprovalRequest gate (isolated; not mounted on main).
+    "p1_03a_create": frozenset({"organizer", "operator"}),
+    "p1_03a_decide": frozenset({"organizer"}),
+    "p1_03a_execute": frozenset({"organizer", "operator"}),
+    "p1_03a_replay": frozenset({"organizer", "operator"}),
+    "p1_03a_revoke": frozenset({"organizer"}),
 }
 
 KNOWN_ACTIONS = frozenset(ACTION_ALLOWED_ROLES.keys())

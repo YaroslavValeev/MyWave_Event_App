@@ -128,8 +128,27 @@ M02_TENANT_A = "m02-test-tenant-a"
 M02_TENANT_B = "m02-test-tenant-b"
 M02_USER_A_LOCAL_ID = "u-a-0001"
 M02_USER_B_LOCAL_ID = "u-b-0001"
+M02_USER_A_AGENT_LOCAL_ID = "u-a-agent-0001"
+M02_USER_A_VIEWER_LOCAL_ID = "u-a-viewer-0001"
+M02_USER_B_AGENT_LOCAL_ID = "u-b-agent-0001"
+M02_USER_B_VIEWER_LOCAL_ID = "u-b-viewer-0001"
 M02_ORG_A_LOCAL_ID = "7"
 M02_ORG_B_LOCAL_ID = "7"
+M02_EVENT_A_LOCAL_ID = "m02-test-evt-0001"
+M02_EVENT_B_LOCAL_ID = "m02-test-evt-other"
+
+# Gate principal bindings stored on the authoritative TypedRef link (P1-03a).
+P103A_EVENT_A = "p1-03a-evt-a"
+P103A_EVENT_B = "p1-03a-evt-b"
+P103A_OWNER_A = "p1-03a-owner-a"
+P103A_OWNER_B = "p1-03a-owner-b"
+P103A_AGENT_A = "p1-03a-agent-a"
+P103A_AGENT_B = "p1-03a-agent-b"
+P103A_VIEWER_A = "p1-03a-viewer-a"
+P103A_VIEWER_B = "p1-03a-viewer-b"
+P103A_ROLE_OWNER = "SYNTHETIC_OWNER"
+P103A_ROLE_AGENT = "SYNTHETIC_AGENT"
+P103A_ROLE_VIEWER = "SYNTHETIC_VIEWER"
 
 INDEPENDENT_STATUSES = (
     "registration_status",

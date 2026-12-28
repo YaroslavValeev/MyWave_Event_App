@@ -15,16 +15,33 @@ from app.p1_03_legal_profile.constants import (
     EVIDENCE_POA_A,
     LEGAL_ENTITY_A,
     LEGAL_ENTITY_B,
+    M02_EVENT_A_LOCAL_ID,
+    M02_EVENT_B_LOCAL_ID,
     M02_ISSUER_A,
     M02_ISSUER_B,
     M02_ORG_A_LOCAL_ID,
     M02_ORG_B_LOCAL_ID,
     M02_TENANT_A,
     M02_TENANT_B,
+    M02_USER_A_AGENT_LOCAL_ID,
     M02_USER_A_LOCAL_ID,
+    M02_USER_A_VIEWER_LOCAL_ID,
+    M02_USER_B_AGENT_LOCAL_ID,
     M02_USER_B_LOCAL_ID,
+    M02_USER_B_VIEWER_LOCAL_ID,
     ORG_A,
     ORG_B,
+    P103A_AGENT_A,
+    P103A_AGENT_B,
+    P103A_EVENT_A,
+    P103A_EVENT_B,
+    P103A_OWNER_A,
+    P103A_OWNER_B,
+    P103A_ROLE_AGENT,
+    P103A_ROLE_OWNER,
+    P103A_ROLE_VIEWER,
+    P103A_VIEWER_A,
+    P103A_VIEWER_B,
     PD_OPERATOR_A,
     PD_OPERATOR_B,
     SIGNER_A,
@@ -48,6 +65,7 @@ from app.p1_03_legal_profile.models import (
     OrganizationRegistryRow,
     PDOperatorRegistryRow,
 )
+from app.p1_03_legal_profile.cross_contour import compute_link_digest
 from app.p1_03_legal_profile.schemas import LegalProfile
 
 
@@ -181,13 +199,35 @@ def seed_synthetic_registry(session: Session) -> None:
             )
 
     # Explicit #28 ↔ #29 TypedRef links (no prefix-stripping heuristics).
+    # Optional event/principal fields + digest are additive; P1-03 lookups
+    # still key only on the m02 four-tuple.
     cross_links = (
-        (M02_ISSUER_A, "user_id", M02_USER_A_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A),
-        (M02_ISSUER_A, "organization_id", M02_ORG_A_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A),
-        (M02_ISSUER_B, "user_id", M02_USER_B_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B),
-        (M02_ISSUER_B, "organization_id", M02_ORG_B_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B),
+        (M02_ISSUER_A, "user_id", M02_USER_A_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A, P103A_EVENT_A, P103A_OWNER_A, P103A_ROLE_OWNER),
+        (M02_ISSUER_A, "user_id", M02_USER_A_AGENT_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A, P103A_EVENT_A, P103A_AGENT_A, P103A_ROLE_AGENT),
+        (M02_ISSUER_A, "user_id", M02_USER_A_VIEWER_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A, P103A_EVENT_A, P103A_VIEWER_A, P103A_ROLE_VIEWER),
+        (M02_ISSUER_A, "organization_id", M02_ORG_A_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A, P103A_EVENT_A, None, None),
+        (M02_ISSUER_A, "event_id", M02_EVENT_A_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A, P103A_EVENT_A, None, None),
+        (M02_ISSUER_B, "user_id", M02_USER_B_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B, P103A_EVENT_B, P103A_OWNER_B, P103A_ROLE_OWNER),
+        (M02_ISSUER_B, "user_id", M02_USER_B_AGENT_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B, P103A_EVENT_B, P103A_AGENT_B, P103A_ROLE_AGENT),
+        (M02_ISSUER_B, "user_id", M02_USER_B_VIEWER_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B, P103A_EVENT_B, P103A_VIEWER_B, P103A_ROLE_VIEWER),
+        (M02_ISSUER_B, "organization_id", M02_ORG_B_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B, P103A_EVENT_B, None, None),
+        (M02_ISSUER_B, "event_id", M02_EVENT_B_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B, P103A_EVENT_B, None, None),
     )
-    for issuer, etype, local_id, m02_tid, p103_tid, p103_org in cross_links:
+    for issuer, etype, local_id, m02_tid, p103_tid, p103_org, event_id, principal_id, principal_role in cross_links:
+        digest = compute_link_digest(
+            {
+                "m02_issuer": issuer,
+                "m02_entity_type": etype,
+                "m02_local_id": local_id,
+                "m02_tenant_id": m02_tid,
+                "p1_03_tenant_id": p103_tid,
+                "p1_03_organization_id": p103_org,
+                "p1_03_event_id": event_id,
+                "principal_id": principal_id,
+                "principal_role": principal_role,
+                "status": ACTIVE_STATUS,
+            }
+        )
         existing = session.scalars(
             select(CrossContourTypedRefLinkRow).where(
                 CrossContourTypedRefLinkRow.m02_issuer == issuer,
@@ -205,11 +245,20 @@ def seed_synthetic_registry(session: Session) -> None:
                     m02_tenant_id=m02_tid,
                     p1_03_tenant_id=p103_tid,
                     p1_03_organization_id=p103_org,
+                    p1_03_event_id=event_id,
+                    principal_id=principal_id,
+                    principal_role=principal_role,
+                    link_digest=digest,
                     status=ACTIVE_STATUS,
                     synthetic_marker=SYNTHETIC_MARKER,
                     is_synthetic=True,
                 )
             )
+        elif existing.link_digest is None:
+            existing.p1_03_event_id = event_id
+            existing.principal_id = principal_id
+            existing.principal_role = principal_role
+            existing.link_digest = digest
     session.flush()
 
 

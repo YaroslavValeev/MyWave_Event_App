@@ -127,3 +127,19 @@ class ExecutionAborted(P103AError):
 
 class SimulatedModeRequired(DecisionModeDenied):
     code = "simulated_mode_required"
+
+
+class LiveAuthDenied(ValidationDenied):
+    code = "live_auth_denied"
+
+
+class IdempotencyKeyInvalid(ValidationDenied):
+    code = "idempotency_key_invalid"
+
+
+class DecisionBindingDenied(ValidationDenied):
+    code = "decision_binding_denied"
+
+
+class TargetVersionLiveMismatch(TargetVersionTampered):
+    code = "target_version_live_mismatch"

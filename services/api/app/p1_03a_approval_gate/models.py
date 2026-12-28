@@ -18,30 +18,13 @@ from app.p1_03a_approval_gate.base import P103AApprovalGateBase
 from app.p1_03a_approval_gate.constants import STATE_WAIT_OWNER, SYNTHETIC_MARKER
 
 
-class CrossContourLinkRow(P103AApprovalGateBase):
-    """Thin #28↔#29 TypedRef link: m02 identity → p1_03 tenant/org/event."""
+class TargetObjectVersionRow(P103AApprovalGateBase):
+    """Live synthetic target ref → version. Execute reads this, not caller memory."""
 
-    __tablename__ = "p1_03a_cross_contour_links"
-    __table_args__ = (
-        UniqueConstraint(
-            "m02_issuer",
-            "m02_entity_type",
-            "m02_local_id",
-            "m02_tenant_id",
-            name="uq_p1_03a_cross_contour_ref",
-        ),
-    )
+    __tablename__ = "p1_03a_target_object_versions"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    m02_issuer: Mapped[str] = mapped_column(String(128), nullable=False)
-    m02_entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    m02_local_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    m02_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    p103_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    p103_organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    p103_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    principal_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    principal_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    target_object_ref: Mapped[str] = mapped_column(String(128), primary_key=True)
+    target_object_version: Mapped[str] = mapped_column(String(64), nullable=False)
     synthetic_marker: Mapped[str] = mapped_column(
         String(32), nullable=False, default=SYNTHETIC_MARKER
     )
@@ -90,6 +73,7 @@ class DecisionRow(P103AApprovalGateBase):
     decision: Mapped[str] = mapped_column(String(32), nullable=False)
     decision_actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
     decided_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     decision_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     decision_mode: Mapped[str] = mapped_column(String(32), nullable=False)
     reason_code: Mapped[str] = mapped_column(String(64), nullable=False)

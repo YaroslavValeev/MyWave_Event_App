@@ -39,7 +39,12 @@ def _validator(name: str) -> Draft202012Validator:
 
 
 def test_schema_files_exist_and_are_draft_2020_12():
-    for name in ("approval-request.schema.json", "decision.schema.json"):
+    for name in (
+        "approval-request.schema.json",
+        "decision.schema.json",
+        "decision-command.schema.json",
+        "execution-result.schema.json",
+    ):
         schema = _load(name)
         assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
         Draft202012Validator.check_schema(schema)
@@ -73,6 +78,7 @@ def test_valid_decision_requires_simulated_mode():
         "decision": "APPROVED",
         "decision_actor_id": "p1-03a-owner-a",
         "decided_at": "2026-12-28T12:00:00Z",
+        "expires_at": req.model_dump(mode="json")["expires_at"],
         "decision_fingerprint": fp,
         "decision_mode": "SIMULATED",
         "reason_code": "SYNTHETIC_OWNER_APPROVE",
@@ -97,6 +103,7 @@ def test_decision_command_rejects_client_actor_and_nonsimulated_mode():
                 "decision": "APPROVED",
                 "decision_mode": "SIMULATED",
                 "reason_code": "SYNTHETIC_OWNER_APPROVE",
+                "expected_fingerprint": "a" * 64,
                 "decision_actor_id": "p1-03a-owner-a",
             }
         )
@@ -106,6 +113,16 @@ def test_decision_command_rejects_client_actor_and_nonsimulated_mode():
                 "approval_id": "p1-03a-approval-a-001",
                 "decision": "APPROVED",
                 "decision_mode": "HUMAN",
+                "reason_code": "SYNTHETIC_OWNER_APPROVE",
+                "expected_fingerprint": "a" * 64,
+            }
+        )
+    with pytest.raises(ValidationError):
+        DecisionCommand.model_validate(
+            {
+                "approval_id": "p1-03a-approval-a-001",
+                "decision": "APPROVED",
+                "decision_mode": "SIMULATED",
                 "reason_code": "SYNTHETIC_OWNER_APPROVE",
             }
         )

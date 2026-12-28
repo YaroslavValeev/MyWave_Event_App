@@ -1,175 +1,31 @@
-"""Self-contained #28↔#29 TypedRef link table + ServerScope from principal.
+"""Authoritative #28↔#29 TypedRef links for the P1-03a gate.
 
-P1-03 Dot helpers (`build_server_scope_from_principal`, shared link table) land
-on a parallel branch. This module duplicates the thin mapping so P1-03a tests
-run standalone. Deduplicate after merge.
+Reads **only** ``CrossContourTypedRefLinkRow`` from the P1-03 registry.
+A local projection is not kept. Digests are verified against canonical fields.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.m02_test.constants import (
-    COLLIDING_LOCAL_ID,
-    EVENT_ID as M02_EVENT_ID,
-    ISSUER_A,
-    ISSUER_B,
-    TENANT_A as M02_TENANT_A,
-    TENANT_B as M02_TENANT_B,
-    USER_A_LOCAL_ID,
-    USER_B_LOCAL_ID,
-)
 from app.m02_test.principal import SyntheticPrincipal
 from app.m02_test.typed_ref import TypedRef, parse_typed_ref
-from app.p1_03_legal_profile.schemas import ServerScope as LegalServerScope
-from app.p1_03a_approval_gate.constants import (
-    AGENT_A,
-    AGENT_B,
-    EVENT_A,
-    EVENT_B,
-    ORG_A,
-    ORG_B,
-    OWNER_A,
-    OWNER_B,
-    ROLE_AGENT,
-    ROLE_OWNER,
-    ROLE_VIEWER,
-    SYNTHETIC_MARKER,
-    TENANT_A,
-    TENANT_B,
-    VIEWER_A,
+from app.p1_03_legal_profile.cross_contour import (
+    assert_link_digest,
+    compute_link_digest,
+    lookup_cross_contour_link,
 )
+from app.p1_03_legal_profile.errors import CrossContourLinkRejected
+from app.p1_03_legal_profile.models import CrossContourTypedRefLinkRow
+from app.p1_03_legal_profile.schemas import ServerScope as LegalServerScope
 from app.p1_03a_approval_gate.errors import CrossContourLinkDenied
-from app.p1_03a_approval_gate.models import CrossContourLinkRow
 from app.p1_03a_approval_gate.schemas import ServerScope
 
-# Explicit allowlisted mapping used to seed the link table.
-CROSS_CONTOUR_LINKS: tuple[dict[str, Any], ...] = (
-    {
-        "m02_issuer": ISSUER_A,
-        "m02_entity_type": "organization_id",
-        "m02_local_id": COLLIDING_LOCAL_ID,
-        "m02_tenant_id": M02_TENANT_A,
-        "p103_tenant_id": TENANT_A,
-        "p103_organization_id": ORG_A,
-        "p103_event_id": EVENT_A,
-        "principal_id": None,
-        "principal_role": None,
-    },
-    {
-        "m02_issuer": ISSUER_B,
-        "m02_entity_type": "organization_id",
-        "m02_local_id": COLLIDING_LOCAL_ID,
-        "m02_tenant_id": M02_TENANT_B,
-        "p103_tenant_id": TENANT_B,
-        "p103_organization_id": ORG_B,
-        "p103_event_id": EVENT_B,
-        "principal_id": None,
-        "principal_role": None,
-    },
-    {
-        "m02_issuer": ISSUER_A,
-        "m02_entity_type": "event_id",
-        "m02_local_id": M02_EVENT_ID,
-        "m02_tenant_id": M02_TENANT_A,
-        "p103_tenant_id": TENANT_A,
-        "p103_organization_id": ORG_A,
-        "p103_event_id": EVENT_A,
-        "principal_id": None,
-        "principal_role": None,
-    },
-    {
-        "m02_issuer": ISSUER_B,
-        "m02_entity_type": "event_id",
-        "m02_local_id": "m02-test-evt-other",
-        "m02_tenant_id": M02_TENANT_B,
-        "p103_tenant_id": TENANT_B,
-        "p103_organization_id": ORG_B,
-        "p103_event_id": EVENT_B,
-        "principal_id": None,
-        "principal_role": None,
-    },
-    {
-        "m02_issuer": ISSUER_A,
-        "m02_entity_type": "user_id",
-        "m02_local_id": USER_A_LOCAL_ID,
-        "m02_tenant_id": M02_TENANT_A,
-        "p103_tenant_id": TENANT_A,
-        "p103_organization_id": ORG_A,
-        "p103_event_id": EVENT_A,
-        "principal_id": OWNER_A,
-        "principal_role": ROLE_OWNER,
-    },
-    {
-        "m02_issuer": ISSUER_A,
-        "m02_entity_type": "user_id",
-        "m02_local_id": "u-a-agent-0001",
-        "m02_tenant_id": M02_TENANT_A,
-        "p103_tenant_id": TENANT_A,
-        "p103_organization_id": ORG_A,
-        "p103_event_id": EVENT_A,
-        "principal_id": AGENT_A,
-        "principal_role": ROLE_AGENT,
-    },
-    {
-        "m02_issuer": ISSUER_A,
-        "m02_entity_type": "user_id",
-        "m02_local_id": "u-a-viewer-0001",
-        "m02_tenant_id": M02_TENANT_A,
-        "p103_tenant_id": TENANT_A,
-        "p103_organization_id": ORG_A,
-        "p103_event_id": EVENT_A,
-        "principal_id": VIEWER_A,
-        "principal_role": ROLE_VIEWER,
-    },
-    {
-        "m02_issuer": ISSUER_B,
-        "m02_entity_type": "user_id",
-        "m02_local_id": USER_B_LOCAL_ID,
-        "m02_tenant_id": M02_TENANT_B,
-        "p103_tenant_id": TENANT_B,
-        "p103_organization_id": ORG_B,
-        "p103_event_id": EVENT_B,
-        "principal_id": OWNER_B,
-        "principal_role": ROLE_OWNER,
-    },
-    {
-        "m02_issuer": ISSUER_B,
-        "m02_entity_type": "user_id",
-        "m02_local_id": "u-b-agent-0001",
-        "m02_tenant_id": M02_TENANT_B,
-        "p103_tenant_id": TENANT_B,
-        "p103_organization_id": ORG_B,
-        "p103_event_id": EVENT_B,
-        "principal_id": AGENT_B,
-        "principal_role": ROLE_AGENT,
-    },
-)
 
-
-def seed_cross_contour_links(session: Session) -> None:
-    """Idempotent seed of the thin TypedRef ↔ p1_03 mapping."""
-    for item in CROSS_CONTOUR_LINKS:
-        existing = session.scalars(
-            select(CrossContourLinkRow).where(
-                CrossContourLinkRow.m02_issuer == item["m02_issuer"],
-                CrossContourLinkRow.m02_entity_type == item["m02_entity_type"],
-                CrossContourLinkRow.m02_local_id == item["m02_local_id"],
-                CrossContourLinkRow.m02_tenant_id == item["m02_tenant_id"],
-            )
-        ).first()
-        if existing is None:
-            session.add(
-                CrossContourLinkRow(
-                    **item,
-                    synthetic_marker=SYNTHETIC_MARKER,
-                    is_synthetic=True,
-                )
-            )
-    session.flush()
+def _as_gate_error(exc: CrossContourLinkRejected) -> CrossContourLinkDenied:
+    return CrossContourLinkDenied(str(exc))
 
 
 def lookup_link(
@@ -179,24 +35,45 @@ def lookup_link(
     entity_type: str,
     local_id: str,
     tenant_id: str,
-) -> CrossContourLinkRow:
-    row = session.scalars(
-        select(CrossContourLinkRow).where(
-            CrossContourLinkRow.m02_issuer == issuer,
-            CrossContourLinkRow.m02_entity_type == entity_type,
-            CrossContourLinkRow.m02_local_id == local_id,
-            CrossContourLinkRow.m02_tenant_id == tenant_id,
+) -> CrossContourTypedRefLinkRow:
+    try:
+        row = lookup_cross_contour_link(
+            session,
+            {
+                "issuer": issuer,
+                "entity_type": entity_type,
+                "local_id": local_id,
+                "tenant_id": tenant_id,
+            },
         )
-    ).first()
-    if row is None:
-        raise CrossContourLinkDenied(
-            "no #28↔#29 TypedRef link for "
-            f"{issuer}/{entity_type}/{local_id}@{tenant_id}"
-        )
+    except CrossContourLinkRejected as exc:
+        raise _as_gate_error(exc) from exc
+    if not row.link_digest:
+        raise CrossContourLinkDenied("authoritative TypedRef link is missing link_digest")
+    try:
+        assert_link_digest(row)
+    except CrossContourLinkRejected as exc:
+        raise _as_gate_error(exc) from exc
+    recomputed = compute_link_digest(
+        {
+            "m02_issuer": row.m02_issuer,
+            "m02_entity_type": row.m02_entity_type,
+            "m02_local_id": row.m02_local_id,
+            "m02_tenant_id": row.m02_tenant_id,
+            "p1_03_tenant_id": row.p1_03_tenant_id,
+            "p1_03_organization_id": row.p1_03_organization_id,
+            "p1_03_event_id": row.p1_03_event_id,
+            "principal_id": row.principal_id,
+            "principal_role": row.principal_role,
+            "status": row.status,
+        }
+    )
+    if recomputed != row.link_digest:
+        raise CrossContourLinkDenied("authoritative TypedRef link_digest mismatch")
     return row
 
 
-def resolve_typed_ref(session: Session, payload: Any) -> CrossContourLinkRow:
+def resolve_typed_ref(session: Session, payload: Any) -> CrossContourTypedRefLinkRow:
     ref = payload if isinstance(payload, TypedRef) else parse_typed_ref(payload)
     return lookup_link(
         session,
@@ -214,16 +91,36 @@ def assert_request_matches_link(
     organization_id: str,
     event_id: str,
     m02_org_ref: TypedRef | dict[str, str],
-) -> CrossContourLinkRow:
+) -> CrossContourTypedRefLinkRow:
     link = resolve_typed_ref(session, m02_org_ref)
     if (
-        link.p103_tenant_id != tenant_id
-        or link.p103_organization_id != organization_id
-        or link.p103_event_id != event_id
+        link.p1_03_tenant_id != tenant_id
+        or link.p1_03_organization_id != organization_id
+        or link.p1_03_event_id != event_id
     ):
         raise CrossContourLinkDenied(
             "ApprovalRequest tenant/org/event do not match TypedRef link"
         )
+    return link
+
+
+def lookup_event_link_for_scope(
+    session: Session,
+    *,
+    m02_issuer: str,
+    m02_tenant_id: str,
+    p1_03_event_id: str,
+    m02_event_local_id: str,
+) -> CrossContourTypedRefLinkRow:
+    link = lookup_link(
+        session,
+        issuer=m02_issuer,
+        entity_type="event_id",
+        local_id=m02_event_local_id,
+        tenant_id=m02_tenant_id,
+    )
+    if link.p1_03_event_id != p1_03_event_id:
+        raise CrossContourLinkDenied("event TypedRef does not map to gate event_id")
     return link
 
 
@@ -247,18 +144,21 @@ def build_server_scope_from_principal(
         tenant_id=principal.tenant_id,
     )
     if (
-        actor_link.p103_tenant_id != org_link.p103_tenant_id
-        or actor_link.p103_organization_id != org_link.p103_organization_id
+        actor_link.p1_03_tenant_id != org_link.p1_03_tenant_id
+        or actor_link.p1_03_organization_id != org_link.p1_03_organization_id
+        or actor_link.p1_03_event_id != org_link.p1_03_event_id
     ):
         raise CrossContourLinkDenied("principal actor/org TypedRef links diverge")
     if not actor_link.principal_id or not actor_link.principal_role:
         raise CrossContourLinkDenied("actor TypedRef is not bound to a gate principal")
+    if not actor_link.p1_03_event_id:
+        raise CrossContourLinkDenied("actor TypedRef is not bound to a gate event")
     return ServerScope(
         principal_id=actor_link.principal_id,
         role=actor_link.principal_role,  # type: ignore[arg-type]
-        tenant_id=actor_link.p103_tenant_id,
-        organization_id=actor_link.p103_organization_id,
-        event_id=actor_link.p103_event_id,
+        tenant_id=actor_link.p1_03_tenant_id,
+        organization_id=actor_link.p1_03_organization_id,
+        event_id=actor_link.p1_03_event_id,
         m02_issuer=principal.actor.issuer,
         m02_tenant_id=principal.tenant_id,
         m02_organization_local_id=principal.organization_local_id,
@@ -273,7 +173,9 @@ def to_legal_scope(scope: ServerScope) -> LegalServerScope:
     )
 
 
-def assert_scope_matches_request(scope: ServerScope, *, tenant_id: str, organization_id: str, event_id: str) -> None:
+def assert_scope_matches_request(
+    scope: ServerScope, *, tenant_id: str, organization_id: str, event_id: str
+) -> None:
     if scope.tenant_id != tenant_id:
         from app.p1_03a_approval_gate.errors import CrossTenantDenied
 

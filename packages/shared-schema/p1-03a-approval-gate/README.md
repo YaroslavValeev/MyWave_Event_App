@@ -9,7 +9,9 @@
 | Файл | Назначение |
 |------|------------|
 | `approval-request.schema.json` | ApprovalRequest + allowlisted action/status |
-| `decision.schema.json` | Decision; `decision_mode` только `SIMULATED` |
+| `decision.schema.json` | Decision; `decision_mode` только `SIMULATED`; snapshot `expires_at` |
+| `decision-command.schema.json` | Decide command; обязателен `expected_fingerprint` |
+| `execution-result.schema.json` | Execute/replay; `idempotency_key` только `p1-03a-idem-…` |
 
 ## Инварианты
 
