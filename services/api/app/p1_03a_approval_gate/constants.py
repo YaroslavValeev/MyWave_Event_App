@@ -53,8 +53,17 @@ TARGET_B = "p1-03a-target-training-b"
 TARGET_VERSION_A = "v1"
 TARGET_VERSION_B = "v1"
 
+# TypedRef binding for synthetic training targets (NOT object_id alone).
+TARGET_REF_ISSUER_A = "p1-03a-issuer-a"
+TARGET_REF_ISSUER_B = "p1-03a-issuer-b"
+TARGET_REF_ENTITY_TYPE = "training_target"
+TARGET_REF_LOCAL_A = "target-training-a"
+TARGET_REF_LOCAL_B = "target-training-b"
+
 AUTHORITY_BASIS_A = SIGNER_A
 AUTHORITY_BASIS_B = SIGNER_B
+AUTHORITY_BASIS_VERSION_A = 1
+AUTHORITY_BASIS_VERSION_B = 1
 
 LEGAL_PROFILE_A = PROFILE_A_ID
 LEGAL_PROFILE_B = PROFILE_B_ID

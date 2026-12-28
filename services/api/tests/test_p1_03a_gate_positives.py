@@ -26,9 +26,14 @@ from app.p1_03a_approval_gate.live_auth import (
     decide_live,
     execute_live,
     issue_gate_bearer,
+    replay_live,
     resolve_live_scope,
 )
-from app.p1_03a_approval_gate.store import count_artifacts, get_approval_row
+from app.p1_03a_approval_gate.store import (
+    assert_session_txn_closed,
+    count_artifacts,
+    get_approval_row,
+)
 
 
 @pytest.fixture()
@@ -70,9 +75,9 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
         make_approval_request(),
         m02_org_ref=m02_org_ref_a(),
     )
-    session.commit()
     assert created.status == "WAIT_OWNER"
     assert created.initiator_principal_id == agent_scope.principal_id
+    assert_session_txn_closed(session)
 
     decision = decide_live(
         session,
@@ -80,12 +85,12 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
         owner_bearer,
         simulated_approve_command(session),
     )
-    session.commit()
     assert decision.decision_mode == DECISION_MODE_SIMULATED
     assert decision.decision_actor_id == owner_scope.principal_id
     row = get_approval_row(session, created.approval_id)
     assert decision.decision_fingerprint == row.decision_fingerprint
     assert row.status == STATE_APPROVED
+    assert_session_txn_closed(session)
 
     result = execute_live(
         session,
@@ -101,8 +106,9 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
     assert result.replayed is False
     assert result.decision_fingerprint == row.decision_fingerprint
     assert count_artifacts(session, created.approval_id) == 1
+    assert_session_txn_closed(session)
 
-    replay = execute_live(
+    replay = replay_live(
         session,
         store,
         agent_bearer,
@@ -112,7 +118,6 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
         payload=SYNTHETIC_PAYLOAD,
         target_object_version=TARGET_VERSION_A,
         m02_org_ref=m02_org_ref_a(),
-        replay=True,
     )
     assert replay.replayed is True
     assert replay.artifact_id == result.artifact_id
@@ -120,3 +125,4 @@ def test_e2e_wait_owner_simulated_approve_reverify_execute_replay(session, store
     consumed = get_approval_row(session, created.approval_id)
     assert consumed.consumed is True
     assert consumed.executed is True
+    assert_session_txn_closed(session)

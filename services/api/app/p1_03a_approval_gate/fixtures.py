@@ -56,7 +56,12 @@ from app.p1_03a_approval_gate.cross_contour import build_server_scope_from_princ
 from app.p1_03a_approval_gate.fingerprint import sha256_canonical, sha256_hex
 from app.p1_03a_approval_gate.live_auth import seed_m02_gate_contour
 from app.p1_03a_approval_gate.schemas import ApprovalRequest, ServerScope
-from app.p1_03a_approval_gate.store import fingerprint_for_row, get_approval_row, seed_target_object_versions
+from app.p1_03a_approval_gate.store import (
+    fingerprint_for_row,
+    get_approval_row,
+    seed_authority_basis_bindings,
+    seed_target_object_versions,
+)
 
 SYNTHETIC_ARTIFACT_BYTES = b"SYNTHETIC_TRAINING_ARTIFACT_V1"
 SYNTHETIC_PAYLOAD = {
@@ -253,6 +258,7 @@ def prepare_gate_session(session: Session) -> None:
     seed_m02_gate_contour(session)
     prepare_p103_session(session)
     seed_target_object_versions(session)
+    seed_authority_basis_bindings(session)
     profile = make_fully_active_synthetic_profile()
     commit_profile(session, profile, scope=p103_scope_a())
     store_consent(session, make_consent(status="SYNTHETIC_ACTIVE"))

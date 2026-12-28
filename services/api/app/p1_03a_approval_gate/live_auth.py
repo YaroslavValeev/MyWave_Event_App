@@ -1,8 +1,10 @@
 """Live M02 Bearer → Principal → ServerScope for the isolated P1-03a gate.
 
-Every E2E/server entry resolves a real M02 session, re-checks live membership /
-event_role / authority, then builds ServerScope from the authoritative TypedRef
-link registry. Client-supplied scope is never accepted.
+Public acceptance boundary for create / decide / execute / replay / revoke.
+Every call resolves a real M02 session, re-checks live membership / event_role /
+authority, builds ServerScope from the authoritative TypedRef link registry, and
+runs legal + state mutation inside ONE controlled ``BEGIN IMMEDIATE`` transaction.
+Client-supplied ServerScope and client ``replay`` flags are never accepted.
 """
 
 from __future__ import annotations
@@ -69,10 +71,14 @@ from app.p1_03a_approval_gate.cross_contour import (
 from app.p1_03a_approval_gate.errors import LiveAuthDenied
 from app.p1_03a_approval_gate.schemas import ServerScope
 from app.p1_03a_approval_gate.store import (
-    create_approval_request,
-    decide,
-    execute_approved_action,
-    revoke_approval,
+    _WRITE_LOCK,
+    _create_approval_request,
+    _decide,
+    _execute_approved_action,
+    _replay_execution_result,
+    _revoke_approval,
+    begin_controlled_transaction,
+    complete_controlled_transaction,
 )
 
 GATE_M02_ACTORS: tuple[dict[str, str], ...] = (
@@ -147,6 +153,23 @@ _GATE_ACTIONS_BY_ROLE = {
     ),
     M02_ROLE_VIEWER: (),
 }
+
+__all__ = [
+    "actor_payload_for",
+    "create_approval_live",
+    "credential_for",
+    "decide_live",
+    "execute_live",
+    "issue_gate_bearer",
+    "replay_live",
+    "resolve_live_principal",
+    "resolve_live_scope",
+    "revoke_live",
+    "revoke_m02_authority",
+    "revoke_m02_event_role",
+    "revoke_m02_membership",
+    "seed_m02_gate_contour",
+]
 
 
 def _utcnow() -> datetime:
@@ -379,6 +402,19 @@ def resolve_live_scope(
     return scope
 
 
+def _run_in_controlled_tx(session: Session, fn):
+    """live_auth + legal + mutation in one BEGIN IMMEDIATE; always commit/rollback."""
+    with _WRITE_LOCK:
+        begin_controlled_transaction(session)
+        try:
+            result = fn()
+            complete_controlled_transaction(session, commit=True)
+            return result
+        except Exception:
+            complete_controlled_transaction(session, commit=False)
+            raise
+
+
 def create_approval_live(
     session: Session,
     store: SessionStore,
@@ -388,12 +424,15 @@ def create_approval_live(
     m02_org_ref: dict[str, str],
     now: datetime | None = None,
 ):
-    scope = resolve_live_scope(
-        session, store, bearer, action=GATE_ACTION_CREATE, now=now
-    )
-    return create_approval_request(
-        session, request, scope=scope, m02_org_ref=m02_org_ref, now=now
-    )
+    def _body():
+        scope = resolve_live_scope(
+            session, store, bearer, action=GATE_ACTION_CREATE, now=now
+        )
+        return _create_approval_request(
+            session, request, scope=scope, m02_org_ref=m02_org_ref, now=now
+        )
+
+    return _run_in_controlled_tx(session, _body)
 
 
 def decide_live(
@@ -405,12 +444,15 @@ def decide_live(
     client_actor_id: str | None = None,
     now: datetime | None = None,
 ):
-    scope = resolve_live_scope(
-        session, store, bearer, action=GATE_ACTION_DECIDE, now=now
-    )
-    return decide(
-        session, command, scope=scope, client_actor_id=client_actor_id, now=now
-    )
+    def _body():
+        scope = resolve_live_scope(
+            session, store, bearer, action=GATE_ACTION_DECIDE, now=now
+        )
+        return _decide(
+            session, command, scope=scope, client_actor_id=client_actor_id, now=now
+        )
+
+    return _run_in_controlled_tx(session, _body)
 
 
 def execute_live(
@@ -426,22 +468,61 @@ def execute_live(
     m02_org_ref: dict[str, str],
     fail_mid_execution=None,
     now: datetime | None = None,
-    replay: bool = False,
 ):
-    action = GATE_ACTION_REPLAY if replay else GATE_ACTION_EXECUTE
-    scope = resolve_live_scope(session, store, bearer, action=action, now=now)
-    return execute_approved_action(
-        session,
-        approval_id,
-        scope=scope,
-        idempotency_key=idempotency_key,
-        artifact_bytes=artifact_bytes,
-        payload=payload,
-        target_object_version=target_object_version,
-        m02_org_ref=m02_org_ref,
-        fail_mid_execution=fail_mid_execution,
-        now=now,
-    )
+    """First-time execute. Requires GATE_ACTION_EXECUTE. No client replay flag."""
+
+    def _body():
+        scope = resolve_live_scope(
+            session, store, bearer, action=GATE_ACTION_EXECUTE, now=now
+        )
+        return _execute_approved_action(
+            session,
+            approval_id,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            artifact_bytes=artifact_bytes,
+            payload=payload,
+            target_object_version=target_object_version,
+            m02_org_ref=m02_org_ref,
+            fail_mid_execution=fail_mid_execution,
+            now=now,
+        )
+
+    return _run_in_controlled_tx(session, _body)
+
+
+def replay_live(
+    session: Session,
+    store: SessionStore,
+    bearer: str,
+    approval_id: str,
+    *,
+    idempotency_key: str,
+    artifact_bytes: bytes | str,
+    payload: Any,
+    target_object_version: str,
+    m02_org_ref: dict[str, str],
+    now: datetime | None = None,
+):
+    """Read stored execution result. Requires GATE_ACTION_REPLAY independently."""
+
+    def _body():
+        scope = resolve_live_scope(
+            session, store, bearer, action=GATE_ACTION_REPLAY, now=now
+        )
+        return _replay_execution_result(
+            session,
+            approval_id,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            artifact_bytes=artifact_bytes,
+            payload=payload,
+            target_object_version=target_object_version,
+            m02_org_ref=m02_org_ref,
+            now=now,
+        )
+
+    return _run_in_controlled_tx(session, _body)
 
 
 def revoke_live(
@@ -452,10 +533,14 @@ def revoke_live(
     *,
     now: datetime | None = None,
 ) -> None:
-    scope = resolve_live_scope(
-        session, store, bearer, action=GATE_ACTION_REVOKE, now=now
-    )
-    revoke_approval(session, approval_id, scope=scope)
+    def _body():
+        scope = resolve_live_scope(
+            session, store, bearer, action=GATE_ACTION_REVOKE, now=now
+        )
+        _revoke_approval(session, approval_id, scope=scope)
+        return None
+
+    _run_in_controlled_tx(session, _body)
 
 
 def revoke_m02_membership(session: Session, *, tenant: str, role: str) -> None:
@@ -513,4 +598,3 @@ def revoke_m02_authority(session: Session, *, tenant: str, role: str, action: st
     for row in rows:
         row.valid_to = past
     session.flush()
-

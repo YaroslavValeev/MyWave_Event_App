@@ -21,6 +21,10 @@ class ValidationDenied(P103AError):
     code = "validation_denied"
 
 
+# Canonical alias for gate deny paths (acceptance / race tests).
+GateDeniedError = ValidationDenied
+
+
 class AllowlistDenied(ValidationDenied):
     code = "allowlist_denied"
 
@@ -143,3 +147,23 @@ class DecisionBindingDenied(ValidationDenied):
 
 class TargetVersionLiveMismatch(TargetVersionTampered):
     code = "target_version_live_mismatch"
+
+
+class TargetBindingDenied(ValidationDenied):
+    code = "target_binding_denied"
+
+
+class AuthorityBasisDenied(AuthorityDenied):
+    code = "authority_basis_denied"
+
+
+class AlreadyExecutedUseReplay(ValidationDenied):
+    """First-time execute found a stored artifact — caller must use replay_live."""
+
+    code = "already_executed_use_replay"
+
+
+class ReplayNotAvailable(ValidationDenied):
+    """replay_live found no stored artifact for the approval/idempotency key."""
+
+    code = "replay_not_available"
