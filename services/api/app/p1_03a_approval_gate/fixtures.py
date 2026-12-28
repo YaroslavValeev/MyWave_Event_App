@@ -22,6 +22,7 @@ from app.p1_03_legal_profile.fixtures import (
     make_consent,
     make_fully_active_synthetic_profile,
     prepare_session as prepare_p103_session,
+    scope_a as p103_scope_a,
 )
 from app.p1_03_legal_profile.store import commit_profile, store_consent
 from app.p1_03a_approval_gate.constants import (
@@ -218,7 +219,8 @@ def prepare_gate_session(session: Session) -> None:
     seed_cross_contour_links(session)
     prepare_p103_session(session)
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    # Dot P1-03: commit boundary requires verified ServerScope.
+    commit_profile(session, profile, scope=p103_scope_a())
     store_consent(session, make_consent(status="SYNTHETIC_ACTIVE"))
     session.flush()
 
