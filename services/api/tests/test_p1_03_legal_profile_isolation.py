@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import text
 
 from app.models.base import Base
 from app.m02_test.base import M02TestBase
@@ -10,9 +11,12 @@ from app.p1_03_legal_profile.base import P103LegalProfileBase
 from app.p1_03_legal_profile.db import (
     create_p1_03_engine,
     init_p1_03_db,
+    make_session_factory,
     validate_p1_03_database_url,
 )
 from app.p1_03_legal_profile.errors import UnsafeDatabaseUrlError
+from app.p1_03_legal_profile.fixtures import make_profile, prepare_session
+from app.p1_03_legal_profile.store import commit_profile
 
 
 def test_p1_03_base_is_not_main_or_m02_base():
@@ -67,9 +71,38 @@ def test_memory_urls_accepted():
 
 
 def test_main_app_does_not_import_p1_03_router():
-    """P1-03 must not be mounted on app.main."""
     import app.main as main_mod
 
     src = open(main_mod.__file__, encoding="utf-8").read()
     assert "p1_03" not in src
     assert "p1-03" not in src
+
+
+def test_sqlite_triggers_reject_orm_update_and_delete():
+    engine = create_p1_03_engine()
+    init_p1_03_db(engine)
+    factory = make_session_factory(engine)
+    session = factory()
+    prepare_session(session)
+    commit_profile(session, make_profile())
+    session.commit()
+
+    # Real SQL UPDATE against committed row → DB-level abort.
+    with pytest.raises(Exception):
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE p1_03_legal_profile_versions "
+                    "SET purpose = 'SYNTHETIC_AUDIT_TRAIL' WHERE version = 1"
+                )
+            )
+    session.rollback()
+
+    # Real SQL DELETE against committed row → DB-level abort.
+    with pytest.raises(Exception):
+        with engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM p1_03_legal_profile_versions WHERE version = 1")
+            )
+    session.close()
+    engine.dispose()

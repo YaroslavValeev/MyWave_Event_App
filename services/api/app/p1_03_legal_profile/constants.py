@@ -1,4 +1,4 @@
-"""Synthetic fixture constants for P1-03 legal profile (public-repo safe)."""
+"""Synthetic fixture constants + strict allowlists for P1-03 (public-repo safe)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,13 @@ SIGNER_B = "p1-03-signer-b"
 
 PROFILE_A_ID = "p1-03-profile-a"
 PROFILE_B_ID = "p1-03-profile-b"
+
+CONSENT_ID_A = "p1-03-consent-a"
+CONSENT_ID_B = "p1-03-consent-b"
+
+EVIDENCE_CHARTER_A = "p1-03-evidence-charter-001"
+EVIDENCE_POA_A = "p1-03-evidence-poa-001"
+EVIDENCE_CHARTER_B = "p1-03-evidence-charter-b-001"
 
 PURPOSE_EVENT_OPS = "SYNTHETIC_EVENT_OPS"
 PURPOSE_AUDIT = "SYNTHETIC_AUDIT_TRAIL"
@@ -53,6 +60,14 @@ DATA_CATEGORIES = (
     "SYNTHETIC_CONSENT_META",
 )
 
+AUTHORIZED_SIGNER_ROLES = frozenset(
+    {
+        "SYNTHETIC_LEGAL_SIGNER",
+        "SYNTHETIC_PD_OFFICER",
+        "SYNTHETIC_ORG_ADMIN",
+    }
+)
+
 # Markers that must always be rejected (real PII out of scope).
 REAL_PII_MARKERS = frozenset(
     {
@@ -65,6 +80,9 @@ REAL_PII_MARKERS = frozenset(
         "REAL_INN_PERSON",
     }
 )
+
+# Zero retention — forbidden in Pydantic and JSON Schema.
+ZERO_RETENTION_VALUES = frozenset({"P0D", "PT0S", "P0Y", "P0M", "P0W", "P0DT0S", 0})
 
 INDEPENDENT_STATUSES = (
     "registration_status",
@@ -84,5 +102,54 @@ STATUS_VALUES = (
 )
 
 DEFAULT_STATUS = "UNKNOWN"
+ACTIVE_STATUS = "SYNTHETIC_ACTIVE"
 
 STRICT_ID_MAX_LEN = 128
+
+# ---------------------------------------------------------------------------
+# Strict allowlists — only these synthetic IDs/codes may enter the contour.
+# ---------------------------------------------------------------------------
+
+ALLOWED_TENANT_IDS = frozenset({TENANT_A, TENANT_B})
+ALLOWED_ORG_IDS = frozenset({ORG_A, ORG_B})
+ALLOWED_LEGAL_ENTITY_IDS = frozenset({LEGAL_ENTITY_A, LEGAL_ENTITY_B})
+ALLOWED_PD_OPERATOR_IDS = frozenset({PD_OPERATOR_A, PD_OPERATOR_B})
+ALLOWED_SUBJECT_IDS = frozenset({SUBJECT_A, SUBJECT_B})
+ALLOWED_SIGNER_IDS = frozenset({SIGNER_A, SIGNER_B})
+ALLOWED_PROFILE_IDS = frozenset({PROFILE_A_ID, PROFILE_B_ID})
+ALLOWED_CONSENT_IDS = frozenset({CONSENT_ID_A, CONSENT_ID_B})
+ALLOWED_CONSENT_VERSIONS = frozenset({CONSENT_VERSION_A, CONSENT_VERSION_B})
+ALLOWED_EVIDENCE_IDS = frozenset(
+    {EVIDENCE_CHARTER_A, EVIDENCE_POA_A, EVIDENCE_CHARTER_B}
+)
+ALLOWED_RECIPIENTS = frozenset({RECIPIENT_ORG_A, RECIPIENT_AUDITOR, RECIPIENT_ORG_B})
+ALLOWED_PURPOSES = frozenset({PURPOSE_EVENT_OPS, PURPOSE_AUDIT})
+ALLOWED_DATA_CATEGORIES = frozenset(DATA_CATEGORIES)
+ALLOWED_PROCESSING_BASES = frozenset(PROCESSING_BASES)
+
+ALLOWED_AUDIT_EVENT_TYPES = frozenset(
+    {
+        "profile_committed",
+        "profile_revoked",
+        "profile_expired",
+        "consent_stored",
+        "consent_revoked",
+        "disclose",
+        "processing_authorized",
+        "registry_seeded",
+    }
+)
+
+ALLOWED_AUDIT_REASON_CODES = frozenset(
+    {
+        "SYNTHETIC_OWNER_REVOKE",
+        "SYNTHETIC_TEST_REVOKE",
+        "SYNTHETIC_EXPIRED",
+        "SYNTHETIC_CONSENT_REVOKE",
+        "VERSION_COMMIT",
+        "DISCLOSE_ALLOWED",
+        "REGISTRY_OK",
+    }
+)
+
+ALLOWED_ID_PREFIXES = ("p1-03-", "SYNTHETIC_", "SYNTHETIC-")

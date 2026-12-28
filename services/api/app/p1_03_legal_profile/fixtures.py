@@ -5,8 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from sqlalchemy.orm import Session
+
 from app.p1_03_legal_profile.constants import (
+    ACTIVE_STATUS,
+    CONSENT_ID_A,
     CONSENT_VERSION_A,
+    EVIDENCE_CHARTER_A,
     LEGAL_ENTITY_A,
     ORG_A,
     PD_OPERATOR_A,
@@ -19,10 +24,12 @@ from app.p1_03_legal_profile.constants import (
     SYNTHETIC_MARKER,
     TENANT_A,
 )
+from app.p1_03_legal_profile.registry import seed_synthetic_registry
 from app.p1_03_legal_profile.schemas import (
     ConsentVersion,
     EvidenceRef,
     LegalProfile,
+    ServerScope,
     SignerAuthority,
 )
 
@@ -31,11 +38,15 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def scope_a() -> ServerScope:
+    return ServerScope(tenant_id=TENANT_A, organization_id=ORG_A)
+
+
 def make_signer(
     *,
     organization_id: str = ORG_A,
     legal_entity_id: str = LEGAL_ENTITY_A,
-    status: str = "ACTIVE",
+    status: str = ACTIVE_STATUS,
     valid_from: datetime | None = None,
     valid_to: datetime | None = None,
     signer_id: str = SIGNER_A,
@@ -57,7 +68,7 @@ def make_signer(
 def make_evidence(*, issued_at: datetime | None = None) -> list[EvidenceRef]:
     return [
         EvidenceRef(
-            evidence_id="p1-03-evidence-charter-001",
+            evidence_id=EVIDENCE_CHARTER_A,
             kind="SYNTHETIC_CHARTER",
             issued_at=issued_at or (_utcnow() - timedelta(hours=1)),
             synthetic_marker=SYNTHETIC_MARKER,
@@ -72,18 +83,22 @@ def make_consent(
     organization_id: str = ORG_A,
     subject_id: str = SUBJECT_A,
     purpose: str = PURPOSE_EVENT_OPS,
+    consent_id: str = CONSENT_ID_A,
     consent_version: str = CONSENT_VERSION_A,
-    status: str = "ACTIVE",
+    status: str = ACTIVE_STATUS,
+    expires_at: datetime | None = None,
 ) -> ConsentVersion:
+    now = _utcnow()
     return ConsentVersion(
-        consent_id="p1-03-consent-a",
+        consent_id=consent_id,
         consent_version=consent_version,
         tenant_id=tenant_id,
         organization_id=organization_id,
         subject_id=subject_id,
         purpose=purpose,
         status=status,  # type: ignore[arg-type]
-        issued_at=_utcnow() - timedelta(hours=2),
+        issued_at=now - timedelta(hours=2),
+        expires_at=expires_at or (now + timedelta(days=30)),
         synthetic_marker=SYNTHETIC_MARKER,
         is_synthetic=True,
     )
@@ -106,6 +121,7 @@ def make_profile(**overrides: Any) -> LegalProfile:
         "retention_period": "P365D",
         "allowed_recipients": [RECIPIENT_ORG_A, RECIPIENT_AUDITOR],
         "data_category": "SYNTHETIC_EVENT_META",
+        "consent_id": None,
         "consent_version": None,
         "signer_authority": make_signer(),
         "valid_from": now - timedelta(days=1),
@@ -129,15 +145,21 @@ def make_profile(**overrides: Any) -> LegalProfile:
 
 def make_fully_active_synthetic_profile(**overrides: Any) -> LegalProfile:
     """100% complete synthetic profile with all five statuses SYNTHETIC_ACTIVE."""
-    defaults = {
+    defaults: dict[str, Any] = {
         "processing_basis": "SYNTHETIC_CONSENT",
+        "consent_id": CONSENT_ID_A,
         "consent_version": CONSENT_VERSION_A,
-        "registration_status": "SYNTHETIC_ACTIVE",
-        "accreditation_status": "SYNTHETIC_ACTIVE",
-        "authority_status": "SYNTHETIC_ACTIVE",
-        "pd_operator_status": "SYNTHETIC_ACTIVE",
-        "technical_activation_status": "SYNTHETIC_ACTIVE",
-        "signer_authority": make_signer(status="ACTIVE"),
+        "registration_status": ACTIVE_STATUS,
+        "accreditation_status": ACTIVE_STATUS,
+        "authority_status": ACTIVE_STATUS,
+        "pd_operator_status": ACTIVE_STATUS,
+        "technical_activation_status": ACTIVE_STATUS,
+        "signer_authority": make_signer(status=ACTIVE_STATUS),
     }
     defaults.update(overrides)
     return make_profile(**defaults)
+
+
+def prepare_session(session: Session) -> None:
+    """Seed synthetic registry required before commit_profile."""
+    seed_synthetic_registry(session)

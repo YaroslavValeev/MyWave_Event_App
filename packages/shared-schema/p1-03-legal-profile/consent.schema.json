@@ -55,7 +55,7 @@
     },
     "status": {
       "type": "string",
-      "enum": ["ACTIVE", "REVOKED", "EXPIRED", "DRAFT"]
+      "enum": ["SYNTHETIC_ACTIVE", "REVOKED", "EXPIRED", "DRAFT", "UNKNOWN"]
     },
     "issued_at": { "type": "string", "format": "date-time" },
     "revoked_at": { "type": ["string", "null"], "format": "date-time" },
@@ -117,7 +117,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["ACTIVE", "REVOKED", "EXPIRED", "DRAFT"]
+          "enum": ["SYNTHETIC_ACTIVE", "REVOKED", "EXPIRED", "DRAFT", "UNKNOWN"]
         },
         "issued_at": { "type": "string", "format": "date-time" },
         "revoked_at": { "type": ["string", "null"], "format": "date-time" },

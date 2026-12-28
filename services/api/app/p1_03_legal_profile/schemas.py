@@ -15,14 +15,28 @@ from pydantic import (
 )
 
 from app.p1_03_legal_profile.constants import (
+    ALLOWED_CONSENT_IDS,
+    ALLOWED_CONSENT_VERSIONS,
+    ALLOWED_DATA_CATEGORIES,
+    ALLOWED_EVIDENCE_IDS,
+    ALLOWED_LEGAL_ENTITY_IDS,
+    ALLOWED_ORG_IDS,
+    ALLOWED_PD_OPERATOR_IDS,
+    ALLOWED_PROCESSING_BASES,
+    ALLOWED_PROFILE_IDS,
+    ALLOWED_PURPOSES,
+    ALLOWED_RECIPIENTS,
+    ALLOWED_SIGNER_IDS,
+    ALLOWED_SUBJECT_IDS,
+    ALLOWED_TENANT_IDS,
+    AUTHORIZED_SIGNER_ROLES,
     CONSENT_REQUIRED_BASES,
-    DATA_CATEGORIES,
     DEFAULT_STATUS,
-    PROCESSING_BASES,
     REAL_PII_MARKERS,
     STATUS_VALUES,
     STRICT_ID_MAX_LEN,
     SYNTHETIC_MARKER,
+    ZERO_RETENTION_VALUES,
 )
 
 StrictId = Annotated[str, Field(min_length=1, max_length=STRICT_ID_MAX_LEN)]
@@ -52,9 +66,21 @@ SignerRole = Literal[
     "SYNTHETIC_PD_OFFICER",
     "SYNTHETIC_ORG_ADMIN",
 ]
-AuthorityStatus = Literal["ACTIVE", "EXPIRED", "REVOKED", "DRAFT", "UNKNOWN"]
+AuthorityStatus = Literal[
+    "SYNTHETIC_ACTIVE",
+    "EXPIRED",
+    "REVOKED",
+    "DRAFT",
+    "UNKNOWN",
+]
 CommitState = Literal["DRAFT", "COMMITTED", "REVOKED", "EXPIRED"]
-ConsentStatus = Literal["ACTIVE", "REVOKED", "EXPIRED", "DRAFT"]
+ConsentStatus = Literal[
+    "SYNTHETIC_ACTIVE",
+    "REVOKED",
+    "EXPIRED",
+    "DRAFT",
+    "UNKNOWN",
+]
 EvidenceKind = Literal[
     "SYNTHETIC_CHARTER",
     "SYNTHETIC_POWER_OF_ATTORNEY",
@@ -64,9 +90,6 @@ EvidenceKind = Literal[
 ]
 
 _STRICT_ID_RE = re.compile(r"^\S(.*\S)?$")
-_PURPOSE_RE = re.compile(r"^SYNTHETIC_[A-Z0-9_]+$")
-_RECIPIENT_RE = re.compile(r"^SYNTHETIC_RECIPIENT_[A-Z0-9_]+$")
-_CONSENT_VER_RE = re.compile(r"^SYNTHETIC-[A-Za-z0-9._-]+$")
 _ISO8601_DURATION_RE = re.compile(
     r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$"
 )
@@ -96,6 +119,36 @@ def _ensure_aware_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _assert_allowlisted(value: str, allowed: frozenset[str], field: str) -> str:
+    if value not in allowed:
+        raise ValueError(f"{field}={value!r} not in synthetic allowlist")
+    return value
+
+
+def assert_retention_not_zero(value: str | int) -> str | int:
+    if value in ZERO_RETENTION_VALUES:
+        raise ValueError("zero retention (P0D / PT0S / 0) is forbidden")
+    if isinstance(value, str) and value.upper() in {"P0D", "PT0S", "P0Y", "P0M", "P0W"}:
+        raise ValueError("zero retention is forbidden")
+    return value
+
+
+class ServerScope(BaseModel):
+    """Server-derived tenant/org scope — never taken from free-form client text."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tenant_id: StrictId
+    organization_id: StrictId
+
+    @field_validator("tenant_id", "organization_id", mode="before")
+    @classmethod
+    def _strict(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
+        sid = _require_strict_id(v, info.field_name)
+        allowed = ALLOWED_TENANT_IDS if info.field_name == "tenant_id" else ALLOWED_ORG_IDS
+        return _assert_allowlisted(sid, allowed, info.field_name)
+
+
 class SignerAuthority(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -109,10 +162,33 @@ class SignerAuthority(BaseModel):
     synthetic_marker: Literal["SYNTHETIC"] = SYNTHETIC_MARKER
     is_synthetic: Literal[True] = True
 
-    @field_validator("signer_id", "organization_id", "legal_entity_id", mode="before")
+    @field_validator("signer_id", mode="before")
     @classmethod
-    def _strict_ids(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
-        return _require_strict_id(v, info.field_name)
+    def _signer(cls, v: Any) -> str:
+        return _assert_allowlisted(_require_strict_id(v, "signer_id"), ALLOWED_SIGNER_IDS, "signer_id")
+
+    @field_validator("organization_id", mode="before")
+    @classmethod
+    def _org(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "organization_id"), ALLOWED_ORG_IDS, "organization_id"
+        )
+
+    @field_validator("legal_entity_id", mode="before")
+    @classmethod
+    def _le(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "legal_entity_id"),
+            ALLOWED_LEGAL_ENTITY_IDS,
+            "legal_entity_id",
+        )
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _role(cls, v: Any) -> str:
+        if v not in AUTHORIZED_SIGNER_ROLES:
+            raise ValueError(f"unauthorized signer role: {v!r}")
+        return v
 
     @field_validator("synthetic_marker", mode="before")
     @classmethod
@@ -150,8 +226,10 @@ class EvidenceRef(BaseModel):
 
     @field_validator("evidence_id", mode="before")
     @classmethod
-    def _strict_id(cls, v: Any) -> str:
-        return _require_strict_id(v, "evidence_id")
+    def _eid(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "evidence_id"), ALLOWED_EVIDENCE_IDS, "evidence_id"
+        )
 
     @field_validator("synthetic_marker", mode="before")
     @classmethod
@@ -189,22 +267,46 @@ class ConsentVersion(BaseModel):
     synthetic_marker: Literal["SYNTHETIC"] = SYNTHETIC_MARKER
     is_synthetic: Literal[True] = True
 
-    @field_validator(
-        "consent_id",
-        "tenant_id",
-        "organization_id",
-        "subject_id",
-        mode="before",
-    )
+    @field_validator("consent_id", mode="before")
     @classmethod
-    def _strict_ids(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
-        return _require_strict_id(v, info.field_name)
+    def _cid(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "consent_id"), ALLOWED_CONSENT_IDS, "consent_id"
+        )
 
     @field_validator("consent_version", mode="before")
     @classmethod
-    def _consent_ver(cls, v: Any) -> str:
-        if not isinstance(v, str) or not _CONSENT_VER_RE.fullmatch(v):
-            raise ValueError("consent_version must match SYNTHETIC-… pattern")
+    def _cver(cls, v: Any) -> str:
+        if not isinstance(v, str) or v not in ALLOWED_CONSENT_VERSIONS:
+            raise ValueError(f"consent_version not in allowlist: {v!r}")
+        return v
+
+    @field_validator("tenant_id", mode="before")
+    @classmethod
+    def _tenant(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "tenant_id"), ALLOWED_TENANT_IDS, "tenant_id"
+        )
+
+    @field_validator("organization_id", mode="before")
+    @classmethod
+    def _org(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "organization_id"), ALLOWED_ORG_IDS, "organization_id"
+        )
+
+    @field_validator("subject_id", mode="before")
+    @classmethod
+    def _subject(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "subject_id"), ALLOWED_SUBJECT_IDS, "subject_id"
+        )
+
+    @field_validator("purpose", mode="before")
+    @classmethod
+    def _purpose(cls, v: Any) -> str:
+        if not isinstance(v, str) or v not in ALLOWED_PURPOSES:
+            raise ValueError(f"purpose not in allowlist: {v!r}")
         return v
 
     @field_validator("synthetic_marker", mode="before")
@@ -223,7 +325,7 @@ class ConsentVersion(BaseModel):
 
 
 class LegalProfile(BaseModel):
-    """Full synthetic legal profile — schema + business invariants."""
+    """Full synthetic legal profile — schema + allowlist + business invariants."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -242,6 +344,7 @@ class LegalProfile(BaseModel):
     retention_period: str | int
     allowed_recipients: list[str] = Field(min_length=1)
     data_category: DataCategory
+    consent_id: str | None = None
     consent_version: str | None = None
 
     signer_authority: SignerAuthority
@@ -262,39 +365,68 @@ class LegalProfile(BaseModel):
     revoked_at: datetime | None = None
     revocation_reason: str | None = None
 
-    @field_validator(
-        "profile_id",
-        "legal_entity_id",
-        "organization_id",
-        "tenant_id",
-        "pd_operator_id",
-        mode="before",
-    )
+    @field_validator("profile_id", mode="before")
     @classmethod
-    def _strict_ids(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
-        return _require_strict_id(v, info.field_name)
+    def _pid(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "profile_id"), ALLOWED_PROFILE_IDS, "profile_id"
+        )
+
+    @field_validator("legal_entity_id", mode="before")
+    @classmethod
+    def _le(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "legal_entity_id"),
+            ALLOWED_LEGAL_ENTITY_IDS,
+            "legal_entity_id",
+        )
+
+    @field_validator("organization_id", mode="before")
+    @classmethod
+    def _org(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "organization_id"), ALLOWED_ORG_IDS, "organization_id"
+        )
+
+    @field_validator("tenant_id", mode="before")
+    @classmethod
+    def _tenant(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "tenant_id"), ALLOWED_TENANT_IDS, "tenant_id"
+        )
+
+    @field_validator("pd_operator_id", mode="before")
+    @classmethod
+    def _pd(cls, v: Any) -> str:
+        return _assert_allowlisted(
+            _require_strict_id(v, "pd_operator_id"),
+            ALLOWED_PD_OPERATOR_IDS,
+            "pd_operator_id",
+        )
 
     @field_validator("subject_id", mode="before")
     @classmethod
     def _subject(cls, v: Any) -> str | None:
         if v is None:
             return None
-        return _require_strict_id(v, "subject_id")
+        return _assert_allowlisted(
+            _require_strict_id(v, "subject_id"), ALLOWED_SUBJECT_IDS, "subject_id"
+        )
 
     @field_validator("processing_basis", mode="before")
     @classmethod
     def _basis(cls, v: Any) -> str:
         if v is None or v == "":
             raise ValueError("processing_basis is mandatory")
-        if not isinstance(v, str) or v not in PROCESSING_BASES:
+        if not isinstance(v, str) or v not in ALLOWED_PROCESSING_BASES:
             raise ValueError(f"invalid processing_basis: {v!r}")
         return v
 
     @field_validator("purpose", mode="before")
     @classmethod
     def _purpose(cls, v: Any) -> str:
-        if not isinstance(v, str) or not _PURPOSE_RE.fullmatch(v):
-            raise ValueError("purpose must match SYNTHETIC_* and be non-empty")
+        if not isinstance(v, str) or v not in ALLOWED_PURPOSES:
+            raise ValueError(f"purpose not in allowlist: {v!r}")
         if v in REAL_PII_MARKERS:
             raise ValueError("real PII markers forbidden in purpose")
         return v
@@ -304,11 +436,24 @@ class LegalProfile(BaseModel):
     def _retention(cls, v: Any) -> str | int:
         if isinstance(v, bool):
             raise ValueError("retention_period must be ISO-8601 duration or positive days")
+        if v in ZERO_RETENTION_VALUES:
+            raise ValueError("zero retention (P0D / PT0S / 0) is forbidden")
         if isinstance(v, int):
             if v < 1:
                 raise ValueError("retention_period days must be >= 1")
             return v
         if isinstance(v, str) and _ISO8601_DURATION_RE.fullmatch(v):
+            assert_retention_not_zero(v)
+            # Reject durations that normalize to zero time.
+            if re.fullmatch(r"^P0+[YMDW]?(T0+[HMS]?)*$", v.replace("P0D", "P0D")):
+                if v in ZERO_RETENTION_VALUES or v.upper() in {
+                    "P0D",
+                    "PT0S",
+                    "P0Y",
+                    "P0M",
+                    "P0W",
+                }:
+                    raise ValueError("zero retention is forbidden")
             return v
         raise ValueError("retention_period must be ISO-8601 duration or positive days")
 
@@ -319,7 +464,7 @@ class LegalProfile(BaseModel):
             raise ValueError("allowed_recipients must be a non-empty list")
         out: list[str] = []
         for item in v:
-            if not isinstance(item, str) or not _RECIPIENT_RE.fullmatch(item):
+            if not isinstance(item, str) or item not in ALLOWED_RECIPIENTS:
                 raise ValueError(f"disallowed / invalid recipient: {item!r}")
             out.append(item)
         return out
@@ -329,17 +474,26 @@ class LegalProfile(BaseModel):
     def _category(cls, v: Any) -> str:
         if v in REAL_PII_MARKERS:
             raise ValueError("real PII data_category forbidden")
-        if not isinstance(v, str) or v not in DATA_CATEGORIES:
+        if not isinstance(v, str) or v not in ALLOWED_DATA_CATEGORIES:
             raise ValueError(f"invalid synthetic data_category: {v!r}")
         return v
+
+    @field_validator("consent_id", mode="before")
+    @classmethod
+    def _consent_id(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        return _assert_allowlisted(
+            _require_strict_id(v, "consent_id"), ALLOWED_CONSENT_IDS, "consent_id"
+        )
 
     @field_validator("consent_version", mode="before")
     @classmethod
     def _consent_ver(cls, v: Any) -> str | None:
         if v is None:
             return None
-        if not isinstance(v, str) or not _CONSENT_VER_RE.fullmatch(v):
-            raise ValueError("consent_version must match SYNTHETIC-… pattern")
+        if not isinstance(v, str) or v not in ALLOWED_CONSENT_VERSIONS:
+            raise ValueError(f"consent_version not in allowlist: {v!r}")
         return v
 
     @field_validator(
@@ -379,6 +533,17 @@ class LegalProfile(BaseModel):
             raise ValueError("official_release_forbidden must always be True")
         return True
 
+    @field_validator("revocation_reason", mode="before")
+    @classmethod
+    def _rev_reason(cls, v: Any) -> str | None:
+        if v is None:
+            return None
+        from app.p1_03_legal_profile.constants import ALLOWED_AUDIT_REASON_CODES
+
+        if not isinstance(v, str) or v not in ALLOWED_AUDIT_REASON_CODES:
+            raise ValueError(f"revocation_reason not in allowlist: {v!r}")
+        return v
+
     @model_validator(mode="after")
     def _cross_field(self) -> LegalProfile:
         vf = _ensure_aware_utc(self.valid_from)
@@ -395,25 +560,17 @@ class LegalProfile(BaseModel):
             if ref.synthetic_marker != SYNTHETIC_MARKER or ref.is_synthetic is not True:
                 raise ValueError("evidence must carry SYNTHETIC marker")
 
-        # Signer must be bound to the same org / legal entity.
         if self.signer_authority.organization_id != self.organization_id:
             raise ValueError("signer_authority.organization_id must match profile")
         if self.signer_authority.legal_entity_id != self.legal_entity_id:
             raise ValueError("signer_authority.legal_entity_id must match profile")
 
         if self.processing_basis in CONSENT_REQUIRED_BASES:
-            if not self.consent_version:
-                raise ValueError("consent_version is mandatory when basis requires consent")
-
-        # Reject real-PII markers smuggled into recipients/purpose already covered;
-        # also scan evidence ids / profile_id for REAL_* prefixes.
-        for blob in (
-            self.profile_id,
-            self.purpose,
-            self.data_category,
-            *(self.allowed_recipients or []),
-        ):
-            if any(marker in str(blob) for marker in REAL_PII_MARKERS):
-                raise ValueError("real PII markers are forbidden")
+            if not self.consent_version or not self.consent_id:
+                raise ValueError(
+                    "consent_id and consent_version are mandatory when basis requires consent"
+                )
+            if not self.subject_id:
+                raise ValueError("subject_id is mandatory when basis requires consent")
 
         return self

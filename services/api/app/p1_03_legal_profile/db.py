@@ -3,6 +3,9 @@
 ``create_p1_03_engine`` accepts **ONLY** in-memory SQLite
 (``sqlite://`` / ``sqlite:///:memory:``). Arbitrary / real DB URLs are
 rejected **before** connect.
+
+Append-only for committed profile versions is enforced at the **SQLite DB level**
+via BEFORE UPDATE / BEFORE DELETE triggers.
 """
 
 from __future__ import annotations
@@ -10,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -22,6 +25,33 @@ from app.p1_03_legal_profile.errors import UnsafeDatabaseUrlError
 from app.p1_03_legal_profile import models as _models  # noqa: F401
 
 _MEMORY_URLS = frozenset({"sqlite://", "sqlite:///:memory:"})
+
+_APPEND_ONLY_TRIGGERS = (
+    """
+    CREATE TRIGGER IF NOT EXISTS p1_03_forbid_update_committed
+    BEFORE UPDATE ON p1_03_legal_profile_versions
+    FOR EACH ROW
+    WHEN OLD.commit_state IN ('COMMITTED', 'REVOKED', 'EXPIRED')
+    BEGIN
+      SELECT RAISE(
+        ABORT,
+        'immutability_violation: committed profile versions cannot be updated'
+      );
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS p1_03_forbid_delete_committed
+    BEFORE DELETE ON p1_03_legal_profile_versions
+    FOR EACH ROW
+    WHEN OLD.commit_state IN ('COMMITTED', 'REVOKED', 'EXPIRED')
+    BEGIN
+      SELECT RAISE(
+        ABORT,
+        'immutability_violation: committed profile versions cannot be deleted'
+      );
+    END;
+    """,
+)
 
 
 def validate_p1_03_database_url(url: str) -> str:
@@ -59,8 +89,16 @@ def create_p1_03_engine(url: str = "sqlite:///:memory:") -> Engine:
     return engine
 
 
+def install_append_only_triggers(engine: Engine) -> None:
+    """Install SQLite BEFORE UPDATE/DELETE triggers on committed profile rows."""
+    with engine.begin() as conn:
+        for stmt in _APPEND_ONLY_TRIGGERS:
+            conn.execute(text(stmt))
+
+
 def init_p1_03_db(engine: Engine) -> None:
     P103LegalProfileBase.metadata.create_all(bind=engine)
+    install_append_only_triggers(engine)
 
 
 def drop_p1_03_db(engine: Engine) -> None:

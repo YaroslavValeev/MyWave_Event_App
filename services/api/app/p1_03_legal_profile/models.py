@@ -1,4 +1,4 @@
-"""ORM models for the isolated P1-03 append-only legal profile store."""
+"""ORM models for the isolated P1-03 append-only legal profile store + registry."""
 
 from __future__ import annotations
 
@@ -18,11 +18,110 @@ from app.p1_03_legal_profile.base import P103LegalProfileBase
 from app.p1_03_legal_profile.constants import DEFAULT_STATUS, SYNTHETIC_MARKER
 
 
+class LegalEntityRegistryRow(P103LegalProfileBase):
+    __tablename__ = "p1_03_registry_legal_entities"
+
+    legal_entity_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
+    synthetic_marker: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SYNTHETIC_MARKER
+    )
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class OrganizationRegistryRow(P103LegalProfileBase):
+    __tablename__ = "p1_03_registry_organizations"
+
+    organization_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
+    synthetic_marker: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SYNTHETIC_MARKER
+    )
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class PDOperatorRegistryRow(P103LegalProfileBase):
+    __tablename__ = "p1_03_registry_pd_operators"
+
+    pd_operator_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
+    synthetic_marker: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SYNTHETIC_MARKER
+    )
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class EntityLinkRegistryRow(P103LegalProfileBase):
+    """Canonical link LegalEntity ↔ Organization ↔ PDOperator (tenant-scoped)."""
+
+    __tablename__ = "p1_03_registry_entity_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "legal_entity_id",
+            "organization_id",
+            "pd_operator_id",
+            "tenant_id",
+            name="uq_p1_03_entity_link",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    legal_entity_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    organization_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    pd_operator_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
+    synthetic_marker: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SYNTHETIC_MARKER
+    )
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class AuthorityRegistryRow(P103LegalProfileBase):
+    __tablename__ = "p1_03_registry_authorities"
+    __table_args__ = (
+        UniqueConstraint("signer_id", "organization_id", name="uq_p1_03_authority"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    signer_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(64), nullable=False)
+    organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    legal_entity_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_to: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    synthetic_marker: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SYNTHETIC_MARKER
+    )
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class EvidenceRegistryRow(P103LegalProfileBase):
+    """Registered synthetic evidence — arbitrary strings are not accepted."""
+
+    __tablename__ = "p1_03_registry_evidence"
+
+    evidence_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    legal_entity_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    synthetic_marker: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SYNTHETIC_MARKER
+    )
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
 class LegalProfileVersionRow(P103LegalProfileBase):
     """Append-only committed (or draft) profile versions.
 
     Rows are never updated or deleted in place after ``commit_state=COMMITTED``.
-    New decisions insert ``version + 1`` with ``previous_version_id``.
+    DB-level SQLite triggers enforce this for COMMITTED/REVOKED/EXPIRED rows.
     """
 
     __tablename__ = "p1_03_legal_profile_versions"
@@ -48,6 +147,7 @@ class LegalProfileVersionRow(P103LegalProfileBase):
     retention_period: Mapped[str] = mapped_column(String(64), nullable=False)
     allowed_recipients_json: Mapped[str] = mapped_column(Text, nullable=False)
     data_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    consent_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     consent_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     signer_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -85,12 +185,12 @@ class LegalProfileVersionRow(P103LegalProfileBase):
     )
     commit_state: Mapped[str] = mapped_column(String(32), nullable=False, default="DRAFT")
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    revocation_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ConsentRecordRow(P103LegalProfileBase):
-    """Synthetic consent versions — append-only; revoke creates a new status event."""
+    """Synthetic consent versions — status flips recorded with audit; row kept."""
 
     __tablename__ = "p1_03_consent_records"
     __table_args__ = (
@@ -115,7 +215,7 @@ class ConsentRecordRow(P103LegalProfileBase):
 
 
 class AuditEventRow(P103LegalProfileBase):
-    """Permissible audit history — readable after revoke/expire."""
+    """Permissible audit history — structured allowlisted codes only."""
 
     __tablename__ = "p1_03_audit_events"
 
@@ -124,7 +224,8 @@ class AuditEventRow(P103LegalProfileBase):
     profile_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     version_record_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
-    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    organization_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    detail_code: Mapped[str] = mapped_column(String(64), nullable=False, default="REGISTRY_OK")
     synthetic_marker: Mapped[str] = mapped_column(
         String(32), nullable=False, default=SYNTHETIC_MARKER
     )

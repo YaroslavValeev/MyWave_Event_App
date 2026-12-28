@@ -25,6 +25,10 @@ class RealPiiForbidden(ValidationDenied):
     code = "real_pii_forbidden"
 
 
+class AllowlistDenied(ValidationDenied):
+    code = "allowlist_denied"
+
+
 class MissingProcessingBasis(ValidationDenied):
     code = "missing_processing_basis"
 
@@ -37,12 +41,24 @@ class ConsentRequired(ValidationDenied):
     code = "consent_version_required"
 
 
+class ConsentInactive(ValidationDenied):
+    code = "consent_inactive"
+
+
+class ConsentNotFound(ValidationDenied):
+    code = "consent_not_found"
+
+
 class ForeignConsentReuse(ValidationDenied):
     code = "foreign_consent_reuse"
 
 
 class ExpiredAuthority(ValidationDenied):
     code = "expired_authority"
+
+
+class InactiveAuthority(ValidationDenied):
+    code = "inactive_authority"
 
 
 class ExpiredProfile(ValidationDenied):
@@ -73,8 +89,28 @@ class OfficialReleaseForbidden(ValidationDenied):
     code = "official_release_forbidden"
 
 
+class RegistryDenied(ValidationDenied):
+    code = "registry_denied"
+
+
+class EvidenceRejected(RegistryDenied):
+    code = "evidence_rejected"
+
+
+class EntityLinkRejected(RegistryDenied):
+    code = "entity_link_rejected"
+
+
+class ZeroRetentionForbidden(ValidationDenied):
+    code = "zero_retention_forbidden"
+
+
 class ImmutabilityError(P103Error):
     code = "immutability_violation"
+
+
+class ScopeIdentityFrozen(ImmutabilityError):
+    code = "scope_identity_frozen"
 
 
 class ProfileNotFound(P103Error):

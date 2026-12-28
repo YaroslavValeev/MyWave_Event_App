@@ -7,29 +7,42 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.p1_03_legal_profile.constants import (
+    ALLOWED_AUDIT_EVENT_TYPES,
+    ALLOWED_AUDIT_REASON_CODES,
+    CONSENT_REQUIRED_BASES,
+    SYNTHETIC_MARKER,
+)
 from app.p1_03_legal_profile.errors import (
+    AllowlistDenied,
+    ConsentNotFound,
+    ConsentRequired,
     CrossTenantDenied,
     ImmutabilityError,
     ProfileNotFound,
+    RevokedProfile,
+    ScopeIdentityFrozen,
 )
 from app.p1_03_legal_profile.models import (
     AuditEventRow,
     ConsentRecordRow,
+    LegalEntityRegistryRow,
     LegalProfileVersionRow,
 )
 from app.p1_03_legal_profile.policy import (
-    assert_consent_binding,
+    assert_authoritative_consent,
     assert_no_real_pii,
     assert_profile_window_active,
     assert_recipient_allowed,
+    assert_server_scope,
     assert_signer_authority_active,
-    assert_tenant_scope,
     try_official_release,
 )
-from app.p1_03_legal_profile.schemas import ConsentVersion, LegalProfile
-from app.p1_03_legal_profile.constants import SYNTHETIC_MARKER
+from app.p1_03_legal_profile.registry import assert_registry_allows_profile
+from app.p1_03_legal_profile.schemas import ConsentVersion, LegalProfile, ServerScope
 
 
 def _now() -> datetime:
@@ -60,6 +73,7 @@ def _row_to_profile(row: LegalProfileVersionRow) -> LegalProfile:
             ),
             "allowed_recipients": json.loads(row.allowed_recipients_json),
             "data_category": row.data_category,
+            "consent_id": row.consent_id,
             "consent_version": row.consent_version,
             "signer_authority": {
                 "signer_id": row.signer_id,
@@ -95,17 +109,23 @@ def _audit(
     *,
     event_type: str,
     tenant_id: str,
+    organization_id: str | None = None,
     profile_id: str | None = None,
     version_record_id: str | None = None,
-    detail: str = "",
+    detail_code: str = "REGISTRY_OK",
 ) -> None:
+    if event_type not in ALLOWED_AUDIT_EVENT_TYPES:
+        raise AllowlistDenied(f"audit event_type not allowlisted: {event_type!r}")
+    if detail_code not in ALLOWED_AUDIT_REASON_CODES:
+        raise AllowlistDenied(f"audit detail_code not allowlisted: {detail_code!r}")
     session.add(
         AuditEventRow(
             event_type=event_type,
             profile_id=profile_id,
             version_record_id=version_record_id,
             tenant_id=tenant_id,
-            detail=detail,
+            organization_id=organization_id,
+            detail_code=detail_code,
             synthetic_marker=SYNTHETIC_MARKER,
             is_synthetic=True,
             created_at=_now(),
@@ -145,6 +165,7 @@ def _profile_to_row(profile: LegalProfile, *, version_record_id: str) -> LegalPr
         retention_period=retention,
         allowed_recipients_json=json.dumps(list(profile.allowed_recipients)),
         data_category=profile.data_category,
+        consent_id=profile.consent_id,
         consent_version=profile.consent_version,
         signer_id=profile.signer_authority.signer_id,
         signer_role=profile.signer_authority.role,
@@ -189,14 +210,39 @@ def get_version_row(
     return session.scalars(stmt).first()
 
 
+def load_consent(
+    session: Session,
+    *,
+    consent_id: str,
+    consent_version: str,
+) -> ConsentVersion:
+    """Load authoritative consent from store — never trust client-supplied objects."""
+    stmt = select(ConsentRecordRow).where(
+        ConsentRecordRow.consent_id == consent_id,
+        ConsentRecordRow.consent_version == consent_version,
+    )
+    row = session.scalars(stmt).first()
+    if row is None:
+        raise ConsentNotFound(f"{consent_id}/{consent_version}")
+    return ConsentVersion(
+        consent_id=row.consent_id,
+        consent_version=row.consent_version,
+        tenant_id=row.tenant_id,
+        organization_id=row.organization_id,
+        subject_id=row.subject_id,
+        purpose=row.purpose,
+        status=row.status,  # type: ignore[arg-type]
+        issued_at=row.issued_at,
+        revoked_at=row.revoked_at,
+        expires_at=row.expires_at,
+        synthetic_marker=SYNTHETIC_MARKER,
+        is_synthetic=True,
+    )
+
+
 def commit_profile(session: Session, profile: LegalProfile) -> LegalProfile:
     """Commit a new immutable version (append-only)."""
-    assert_no_real_pii(
-        profile.profile_id,
-        profile.purpose,
-        profile.data_category,
-        *profile.allowed_recipients,
-    )
+    assert_no_real_pii(profile.profile_id, profile.purpose, profile.data_category)
     if profile.official_release_forbidden is not True:
         raise ImmutabilityError("official_release_forbidden invariant broken")
     if profile.synthetic_marker != SYNTHETIC_MARKER or profile.is_synthetic is not True:
@@ -214,37 +260,52 @@ def commit_profile(session: Session, profile: LegalProfile) -> LegalProfile:
             raise ImmutabilityError(f"expected version {expected}, got {profile.version}")
         expected_prev = latest.version_record_id
         if profile.previous_version_id != expected_prev:
-            raise ImmutabilityError(
-                f"previous_version_id must be {expected_prev!r}"
+            raise ImmutabilityError(f"previous_version_id must be {expected_prev!r}")
+        # Forbid changing tenant_id / organization_id on subsequent versions.
+        if profile.tenant_id != latest.tenant_id or profile.organization_id != latest.organization_id:
+            raise ScopeIdentityFrozen(
+                "tenant_id and organization_id are frozen after version 1"
             )
-        # Guard: committed rows stay put.
-        if latest.commit_state == "COMMITTED":
-            pass  # ok — we append, never mutate
 
-    # Append-only terminal states (revoke/expire) stay as-is; drafts become COMMITTED.
+    assert_registry_allows_profile(session, profile)
+
     if profile.commit_state in {"REVOKED", "EXPIRED"}:
         to_store = profile
         event_type = (
-            "profile_revoked"
-            if profile.commit_state == "REVOKED"
-            else "profile_expired"
+            "profile_revoked" if profile.commit_state == "REVOKED" else "profile_expired"
+        )
+        detail = (
+            profile.revocation_reason
+            if profile.revocation_reason in ALLOWED_AUDIT_REASON_CODES
+            else "SYNTHETIC_OWNER_REVOKE"
         )
     else:
-        to_store = profile.model_copy(update={"commit_state": "COMMITTED"})
+        to_store = LegalProfile.model_validate(
+            {**profile.model_dump(mode="python"), "commit_state": "COMMITTED"}
+        )
         event_type = "profile_committed"
+        detail = "VERSION_COMMIT"
 
     vrid = _version_record_id(to_store.profile_id, to_store.version)
     row = _profile_to_row(to_store, version_record_id=vrid)
-    session.add(row)
+    try:
+        with session.begin_nested():
+            session.add(row)
+            session.flush()
+    except IntegrityError as exc:
+        raise ImmutabilityError(
+            f"duplicate (profile_id, version) rejected: {to_store.profile_id}@v{to_store.version}"
+        ) from exc
+
     _audit(
         session,
         event_type=event_type,
         tenant_id=to_store.tenant_id,
+        organization_id=to_store.organization_id,
         profile_id=to_store.profile_id,
         version_record_id=vrid,
-        detail=f"version={to_store.version}",
+        detail_code=detail if detail in ALLOWED_AUDIT_REASON_CODES else "VERSION_COMMIT",
     )
-    session.flush()
     return to_store
 
 
@@ -254,14 +315,11 @@ def mutate_committed_in_place(
     version: int,
     **_fields: object,
 ) -> None:
-    """Forbidden path — always raises ImmutabilityError."""
     row = get_version_row(session, profile_id, version)
     if row is None:
         raise ProfileNotFound(f"{profile_id}@v{version}")
     if row.commit_state in {"COMMITTED", "REVOKED", "EXPIRED"}:
-        raise ImmutabilityError(
-            "committed profile versions cannot be mutated in place"
-        )
+        raise ImmutabilityError("committed profile versions cannot be mutated in place")
     raise ImmutabilityError("in-place mutation is forbidden for P1-03 profiles")
 
 
@@ -270,14 +328,11 @@ def delete_committed_version(
     profile_id: str,
     version: int,
 ) -> None:
-    """Forbidden path — always raises ImmutabilityError for committed rows."""
     row = get_version_row(session, profile_id, version)
     if row is None:
         raise ProfileNotFound(f"{profile_id}@v{version}")
     if row.commit_state in {"COMMITTED", "REVOKED", "EXPIRED"}:
-        raise ImmutabilityError(
-            "committed profile versions cannot be deleted in place"
-        )
+        raise ImmutabilityError("committed profile versions cannot be deleted in place")
     raise ImmutabilityError("deletion of profile versions is forbidden")
 
 
@@ -285,75 +340,124 @@ def revoke_profile(
     session: Session,
     profile_id: str,
     *,
+    scope: ServerScope,
     reason: str,
     now: datetime | None = None,
 ) -> LegalProfile:
-    """Append a new REVOKED version; previous COMMITTED rows stay readable."""
+    """Append a REVOKED version; does NOT alter LegalEntity registry registration."""
+    if reason not in ALLOWED_AUDIT_REASON_CODES:
+        raise AllowlistDenied(f"revocation reason not allowlisted: {reason!r}")
+
     latest = get_latest_row(session, profile_id)
     if latest is None:
         raise ProfileNotFound(profile_id)
+    if latest.tenant_id != scope.tenant_id:
+        raise CrossTenantDenied("cross-tenant revoke denied")
+    if latest.organization_id != scope.organization_id:
+        raise ScopeIdentityFrozen("organization mismatch on revoke")
+
+    # Snapshot LegalEntity status before revoke — must remain unchanged after.
+    le_before = session.get(LegalEntityRegistryRow, latest.legal_entity_id)
+    le_status_before = None if le_before is None else le_before.status
+
     current = _row_to_profile(latest)
     moment = now or _now()
-    revoked = current.model_copy(
-        update={
-            "version": current.version + 1,
-            "previous_version_id": latest.version_record_id,
-            "commit_state": "REVOKED",
-            "revoked_at": moment,
-            "revocation_reason": reason,
-            "registration_status": "REVOKED",
-            "accreditation_status": current.accreditation_status,
-            "authority_status": "REVOKED",
-            "pd_operator_status": current.pd_operator_status,
-            "technical_activation_status": "REVOKED",
-            "signer_authority": current.signer_authority.model_copy(
-                update={"status": "REVOKED"}
-            ),
-        }
-    )
-    return commit_profile(session, revoked)
+    payload = {
+        **current.model_dump(mode="python"),
+        "version": current.version + 1,
+        "previous_version_id": latest.version_record_id,
+        "commit_state": "REVOKED",
+        "revoked_at": moment,
+        "revocation_reason": reason,
+        "registration_status": "REVOKED",
+        "authority_status": "REVOKED",
+        "technical_activation_status": "REVOKED",
+        "signer_authority": {
+            **current.signer_authority.model_dump(mode="python"),
+            "status": "REVOKED",
+        },
+    }
+    revoked = LegalProfile.model_validate(payload)
+    result = commit_profile(session, revoked)
+
+    le_after = session.get(LegalEntityRegistryRow, latest.legal_entity_id)
+    le_status_after = None if le_after is None else le_after.status
+    if le_status_before != le_status_after:
+        raise ImmutabilityError("profile revoke must not alter LegalEntity registry")
+    return result
 
 
-def read_profile(
+def read_profile_metadata(
     session: Session,
     profile_id: str,
     *,
-    requester_tenant_id: str,
-    requester_organization_id: str | None = None,
-    requester_legal_entity_id: str | None = None,
-    for_recipient: str | None = None,
-    consent: ConsentVersion | None = None,
-    now: datetime | None = None,
+    scope: ServerScope,
     allow_revoked_audit: bool = False,
 ) -> LegalProfile:
-    """Tenant-scoped read with authority / recipient / consent checks."""
+    """Read draft/committed metadata — does NOT authorize processing/transfer."""
     latest = get_latest_row(session, profile_id)
     if latest is None:
         raise ProfileNotFound(profile_id)
-    if latest.tenant_id != requester_tenant_id:
+    if latest.tenant_id != scope.tenant_id:
         raise CrossTenantDenied("cross-tenant profile access denied")
     profile = _row_to_profile(latest)
-    assert_tenant_scope(
-        profile,
-        requester_tenant_id=requester_tenant_id,
-        requester_organization_id=requester_organization_id,
-        requester_legal_entity_id=requester_legal_entity_id,
-    )
+    assert_server_scope(profile, scope)
+    if profile.commit_state == "REVOKED":
+        if allow_revoked_audit:
+            return profile
+        raise RevokedProfile("profile revoked")
+    return profile
 
-    if profile.commit_state == "REVOKED" and allow_revoked_audit:
-        # Audit history readable; active use still denied by callers.
-        return profile
 
+def authorize_processing(
+    session: Session,
+    profile_id: str,
+    *,
+    scope: ServerScope,
+    consent_id: str | None = None,
+    consent_version: str | None = None,
+    for_recipient: str | None = None,
+    now: datetime | None = None,
+) -> LegalProfile:
+    """Authorize processing — requires SYNTHETIC_ACTIVE authority + store consent."""
+    latest = get_latest_row(session, profile_id)
+    if latest is None:
+        raise ProfileNotFound(profile_id)
+    if latest.tenant_id != scope.tenant_id:
+        raise CrossTenantDenied("cross-tenant profile access denied")
+    profile = _row_to_profile(latest)
+    assert_server_scope(profile, scope)
     assert_profile_window_active(profile, now=now)
     assert_signer_authority_active(profile, now=now)
+    assert_registry_allows_profile(session, profile)
+
     if for_recipient is not None:
         assert_recipient_allowed(profile, for_recipient)
-    if consent is not None:
-        assert_consent_binding(profile, consent)
-    elif profile.processing_basis == "SYNTHETIC_CONSENT":
-        # Active use of consent-basis profile without presenting consent is denied
-        # when reading for processing (not bare metadata audit).
-        pass
+
+    if profile.processing_basis in CONSENT_REQUIRED_BASES:
+        if not consent_id or not consent_version:
+            raise ConsentRequired("consent_id/consent_version required for processing")
+        consent = load_consent(
+            session, consent_id=consent_id, consent_version=consent_version
+        )
+        assert_authoritative_consent(profile, consent, now=now)
+    elif consent_id or consent_version:
+        # If provided, still must resolve from store (never trust client body).
+        if not consent_id or not consent_version:
+            raise ConsentRequired("partial consent reference rejected")
+        consent = load_consent(
+            session, consent_id=consent_id, consent_version=consent_version
+        )
+        assert_authoritative_consent(profile, consent, now=now)
+
+    _audit(
+        session,
+        event_type="processing_authorized",
+        tenant_id=scope.tenant_id,
+        organization_id=scope.organization_id,
+        profile_id=profile_id,
+        detail_code="REGISTRY_OK",
+    )
     return profile
 
 
@@ -361,25 +465,34 @@ def transfer_or_disclose(
     session: Session,
     profile_id: str,
     *,
-    requester_tenant_id: str,
+    scope: ServerScope,
     recipient: str,
-    consent: ConsentVersion | None = None,
+    consent_id: str | None = None,
+    consent_version: str | None = None,
     now: datetime | None = None,
 ) -> LegalProfile:
-    profile = read_profile(
+    """Disclose/transfer — requires authorize_processing gates + recipient allowlist."""
+    profile = authorize_processing(
         session,
         profile_id,
-        requester_tenant_id=requester_tenant_id,
+        scope=scope,
+        consent_id=consent_id,
+        consent_version=consent_version,
         for_recipient=recipient,
-        consent=consent,
         now=now,
     )
+    # Consent-basis transfers must always present a valid store consent.
+    if profile.processing_basis in CONSENT_REQUIRED_BASES and (
+        not consent_id or not consent_version
+    ):
+        raise ConsentRequired("consent required for transfer_or_disclose")
     _audit(
         session,
         event_type="disclose",
-        tenant_id=requester_tenant_id,
+        tenant_id=scope.tenant_id,
+        organization_id=scope.organization_id,
         profile_id=profile_id,
-        detail=f"recipient={recipient}",
+        detail_code="DISCLOSE_ALLOWED",
     )
     return profile
 
@@ -393,11 +506,7 @@ def request_official_release(session: Session, profile_id: str) -> None:
 
 
 def store_consent(session: Session, consent: ConsentVersion) -> ConsentVersion:
-    assert_no_real_pii(
-        consent.consent_id,
-        consent.subject_id,
-        consent.purpose,
-    )
+    assert_no_real_pii(consent.consent_id, consent.subject_id, consent.purpose)
     session.add(
         ConsentRecordRow(
             consent_id=consent.consent_id,
@@ -418,7 +527,8 @@ def store_consent(session: Session, consent: ConsentVersion) -> ConsentVersion:
         session,
         event_type="consent_stored",
         tenant_id=consent.tenant_id,
-        detail=f"{consent.consent_id}:{consent.consent_version}",
+        organization_id=consent.organization_id,
+        detail_code="REGISTRY_OK",
     )
     session.flush()
     return consent
@@ -429,60 +539,50 @@ def revoke_consent(
     consent_id: str,
     consent_version: str,
     *,
+    scope: ServerScope,
     now: datetime | None = None,
 ) -> ConsentVersion:
-    """Append-style revoke: update is recorded as status change + audit.
-
-    The original issued_at / binding fields remain; status flips to REVOKED.
-    For profiles, revocation is a new version — for consent we keep the row
-    readable and emit an audit event (permissible history intact).
-    """
     stmt = select(ConsentRecordRow).where(
         ConsentRecordRow.consent_id == consent_id,
         ConsentRecordRow.consent_version == consent_version,
     )
     row = session.scalars(stmt).first()
     if row is None:
-        raise ProfileNotFound(f"consent {consent_id}/{consent_version}")
+        raise ConsentNotFound(f"{consent_id}/{consent_version}")
+    if row.tenant_id != scope.tenant_id or row.organization_id != scope.organization_id:
+        raise CrossTenantDenied("cross-tenant consent revoke denied")
     moment = now or _now()
-    # Consent revoke is a controlled status flip with audit — fields that bind
-    # the consent stay intact for history. We still forbid deleting the row.
     row.status = "REVOKED"
     row.revoked_at = moment
     _audit(
         session,
         event_type="consent_revoked",
         tenant_id=row.tenant_id,
-        detail=f"{consent_id}:{consent_version}",
+        organization_id=row.organization_id,
+        detail_code="SYNTHETIC_CONSENT_REVOKE",
     )
     session.flush()
-    return ConsentVersion(
-        consent_id=row.consent_id,
-        consent_version=row.consent_version,
-        tenant_id=row.tenant_id,
-        organization_id=row.organization_id,
-        subject_id=row.subject_id,
-        purpose=row.purpose,
-        status="REVOKED",
-        issued_at=row.issued_at,
-        revoked_at=row.revoked_at,
-        expires_at=row.expires_at,
-        synthetic_marker=SYNTHETIC_MARKER,
-        is_synthetic=True,
-    )
+    return load_consent(session, consent_id=consent_id, consent_version=consent_version)
 
 
 def list_audit(
     session: Session,
     *,
-    tenant_id: str,
+    scope: ServerScope,
     profile_id: str | None = None,
 ) -> list[AuditEventRow]:
-    stmt = select(AuditEventRow).where(AuditEventRow.tenant_id == tenant_id)
+    stmt = select(AuditEventRow).where(
+        AuditEventRow.tenant_id == scope.tenant_id,
+    )
     if profile_id is not None:
         stmt = stmt.where(AuditEventRow.profile_id == profile_id)
-    stmt = stmt.order_by(AuditEventRow.id.asc())
-    return list(session.scalars(stmt).all())
+    # Enforce org boundary when organization_id is recorded.
+    rows = list(session.scalars(stmt.order_by(AuditEventRow.id.asc())).all())
+    return [
+        r
+        for r in rows
+        if r.organization_id is None or r.organization_id == scope.organization_id
+    ]
 
 
 def new_version_from(
@@ -490,18 +590,24 @@ def new_version_from(
     *,
     updates: dict | None = None,
 ) -> LegalProfile:
-    """Helper: build next append-only version linked to previous."""
+    """Build next append-only version with full Pydantic re-validation."""
     prev_id = _version_record_id(previous.profile_id, previous.version)
-    base = {
-        "version": previous.version + 1,
-        "previous_version_id": prev_id,
-        "commit_state": "DRAFT",
-        "revoked_at": None,
-        "revocation_reason": None,
-    }
+    payload = previous.model_dump(mode="python")
+    payload.update(
+        {
+            "version": previous.version + 1,
+            "previous_version_id": prev_id,
+            "commit_state": "DRAFT",
+            "revoked_at": None,
+            "revocation_reason": None,
+        }
+    )
     if updates:
-        base.update(updates)
-    return previous.model_copy(update=base)
+        if "signer_authority" in updates and isinstance(updates["signer_authority"], dict):
+            sa = {**payload["signer_authority"], **updates["signer_authority"]}
+            updates = {**updates, "signer_authority": sa}
+        payload.update(updates)
+    return LegalProfile.model_validate(payload)
 
 
 def make_version_record_id(profile_id: str, version: int) -> str:
@@ -510,3 +616,48 @@ def make_version_record_id(profile_id: str, version: int) -> str:
 
 def mint_draft_id(prefix: str = "p1-03") -> str:
     return f"{prefix}-{uuid.uuid4().hex[:12]}"
+
+
+# Back-compat alias used by older tests — metadata-only, not processing.
+def read_profile(
+    session: Session,
+    profile_id: str,
+    *,
+    scope: ServerScope | None = None,
+    requester_tenant_id: str | None = None,
+    requester_organization_id: str | None = None,
+    requester_legal_entity_id: str | None = None,  # noqa: ARG001 — ignored
+    for_recipient: str | None = None,
+    consent_id: str | None = None,
+    consent_version: str | None = None,
+    now: datetime | None = None,
+    allow_revoked_audit: bool = False,
+) -> LegalProfile:
+    """Compatibility wrapper.
+
+    - Without recipient/consent refs → ``read_profile_metadata``
+    - With recipient or consent refs → ``authorize_processing``
+    """
+    if scope is None:
+        if not requester_tenant_id or not requester_organization_id:
+            raise AllowlistDenied("ServerScope required")
+        scope = ServerScope(
+            tenant_id=requester_tenant_id,
+            organization_id=requester_organization_id,
+        )
+    if for_recipient is not None or consent_id is not None or consent_version is not None:
+        return authorize_processing(
+            session,
+            profile_id,
+            scope=scope,
+            consent_id=consent_id,
+            consent_version=consent_version,
+            for_recipient=for_recipient,
+            now=now,
+        )
+    return read_profile_metadata(
+        session,
+        profile_id,
+        scope=scope,
+        allow_revoked_audit=allow_revoked_audit,
+    )
