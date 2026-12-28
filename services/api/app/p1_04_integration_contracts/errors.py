@@ -91,6 +91,18 @@ class ConfirmationDenied(ValidationDenied):
     code = "confirmation_denied"
 
 
+class SenderDenied(ValidationDenied):
+    """Sender is not authenticated, or speaks for somebody else."""
+
+    code = "sender_denied"
+
+
+class OpenCallerTransaction(ValidationDenied):
+    """Inbox ingestion owns its transaction and never joins the caller's."""
+
+    code = "open_caller_transaction"
+
+
 class IdempotencyConflict(P104Error):
     code = "idempotency_conflict"
 

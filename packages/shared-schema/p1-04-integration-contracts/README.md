@@ -27,6 +27,8 @@
 - `discipline`, `region`, `event_level`, `event_type` — только значения из `enum`.
 - `version_sha` — SHA-256 канонического JSON содержимого; пересчитывается при каждом использовании.
 - Даты в проекции: `date_status=PROVISIONAL_TEST`, `is_official_published=false`, владелец опубликованных дат — `official_website`.
+- `starts_at` / `ends_at` проекции заполнены только при `date_validity=ACTIVE`; отменённые, отозванные и заменённые даты — в `invalidated_dates`.
+- `knowledge_template_ref` обязателен для новых дат; `null` допустим только при отмене или отзыве.
 - `UNKNOWN` verification status **никогда** не повышается до `VERIFIED`.
 - Calendar projection — **read-only**.
 - Forbidden: roster/contacts/medical/identity documents (top-level и nested).

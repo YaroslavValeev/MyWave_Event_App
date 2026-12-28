@@ -19,6 +19,7 @@ from app.p1_04_integration_contracts.errors import (
     ForeignTenantDenied,
 )
 from app.p1_04_integration_contracts.fixtures import (
+    issue_sender,
     make_envelope,
     open_prepared_session,
     source_ref,
@@ -30,6 +31,7 @@ from app.p1_04_integration_contracts.schemas import (
     IntegrationEnvelope,
     iter_typed_refs,
 )
+from app.p1_04_integration_contracts.senders import SenderRegistry
 from app.p1_04_integration_contracts.store import (
     receive_envelope,
     write_preparation_with_outbox,
@@ -76,6 +78,11 @@ def _assert_nothing_stored(session):
     assert session.scalars(select(InboxRow)).all() == []
 
 
+def _receive(session, raw):
+    senders = SenderRegistry()
+    return receive_envelope(session, senders, issue_sender(senders), raw)
+
+
 def test_every_typed_ref_of_the_envelope_is_walked():
     paths = {path for path, _slot, _ref in iter_typed_refs(make_envelope())}
     assert paths == {
@@ -93,7 +100,7 @@ def test_foreign_organization_inside_tenant_a_is_refused(session):
     with pytest.raises(AllowlistDenied):
         write_preparation_with_outbox(session, envelope)
     with pytest.raises(AllowlistDenied):
-        receive_envelope(session, raw)
+        _receive(session, raw)
     _assert_nothing_stored(session)
 
 
@@ -102,7 +109,7 @@ def test_nested_foreign_issuer_inside_tenant_a_envelope_is_refused(session, slot
     with pytest.raises(ForeignIssuerDenied):
         IntegrationEnvelope.model_validate(_raw(slot, issuer=ISSUER_B))
     with pytest.raises(ForeignIssuerDenied):
-        receive_envelope(session, _raw(slot, issuer=ISSUER_B))
+        _receive(session, _raw(slot, issuer=ISSUER_B))
     with pytest.raises(ForeignIssuerDenied):
         write_preparation_with_outbox(
             session, _bypassing_model_validation(slot, issuer=ISSUER_B)

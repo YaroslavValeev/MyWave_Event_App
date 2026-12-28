@@ -36,6 +36,7 @@ from app.p1_04_integration_contracts.schemas import (
     KnowledgeTemplateRef,
     TypedRef,
 )
+from app.p1_04_integration_contracts.senders import SenderIdentity, SenderRegistry
 from app.p1_04_integration_contracts.store import seed_contract_registry
 
 
@@ -164,6 +165,12 @@ def make_envelope(
         is_synthetic=True,
         deadline=deadline,
     )
+
+
+def issue_sender(
+    senders: SenderRegistry, *, tenant_id: str = TENANT_A, issuer: str = ISSUER_A
+) -> str:
+    return senders.issue(SenderIdentity(PRODUCER_EVENT_APP, tenant_id, issuer))
 
 
 def prepare_session(session: Session) -> None:

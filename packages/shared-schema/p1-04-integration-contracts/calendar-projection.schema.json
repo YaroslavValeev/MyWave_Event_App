@@ -19,7 +19,9 @@
     "starts_at",
     "ends_at",
     "registration_deadline",
+    "invalidated_dates",
     "date_status",
+    "date_validity",
     "is_official_published",
     "published_date_owner",
     "event_level",
@@ -92,11 +94,17 @@
       ]
     },
     "starts_at": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "format": "date-time"
     },
     "ends_at": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "format": "date-time"
     },
     "registration_deadline": {
@@ -106,9 +114,52 @@
       ],
       "format": "date-time"
     },
+    "invalidated_dates": {
+      "description": "Dates that must no longer be relied on; null while date_validity is ACTIVE",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "starts_at",
+            "ends_at",
+            "registration_deadline"
+          ],
+          "properties": {
+            "starts_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "ends_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "registration_deadline": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          }
+        }
+      ]
+    },
     "date_status": {
       "const": "PROVISIONAL_TEST",
       "description": "Preparatory test dates only"
+    },
+    "date_validity": {
+      "enum": [
+        "ACTIVE",
+        "CANCELLED",
+        "REVOKED",
+        "SUPERSEDED"
+      ],
+      "description": "Dates are shown only while ACTIVE"
     },
     "is_official_published": {
       "const": false
@@ -177,6 +228,51 @@
       "minLength": 1,
       "maxLength": 128,
       "pattern": "^[^\\s]+$"
+    }
+  },
+  "if": {
+    "properties": {
+      "date_validity": {
+        "const": "ACTIVE"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "starts_at": {
+        "type": "string"
+      },
+      "ends_at": {
+        "type": "string"
+      },
+      "invalidated_dates": {
+        "type": "null"
+      },
+      "schedule_status": {
+        "enum": [
+          "SCHEDULED",
+          "RESCHEDULED"
+        ]
+      },
+      "revocation_status": {
+        "const": "NONE"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "starts_at": {
+        "type": "null"
+      },
+      "ends_at": {
+        "type": "null"
+      },
+      "registration_deadline": {
+        "type": "null"
+      },
+      "invalidated_dates": {
+        "type": "object"
+      }
     }
   }
 }

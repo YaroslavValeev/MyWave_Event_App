@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.p1_03a_approval_gate import target_guard
 from app.p1_03a_approval_gate.constants import (
@@ -61,6 +61,7 @@ from app.p1_03a_approval_gate.store import (
     get_decision_row,
     read_only_scope,
 )
+from app.p1_04_integration_contracts import store as p1_04_store
 from app.p1_04_integration_contracts.constants import (
     SYNTHETIC_EVENT_ID,
     TEMPLATE_CONTENT_A,
@@ -73,9 +74,11 @@ from app.p1_04_integration_contracts.errors import (
     IdempotencyConflict,
     P104Error,
     RevisionNotProcessed,
+    SenderDenied,
 )
 from app.p1_04_integration_contracts.fixtures import (
     event_ref,
+    issue_sender,
     make_envelope,
     make_payload,
     prepare_session,
@@ -96,10 +99,20 @@ from app.p1_04_integration_contracts.knowledge import (
     revoke_template_version,
     supersede_current_version,
 )
-from app.p1_04_integration_contracts.models import HumanConfirmationRow
+from app.p1_04_integration_contracts.models import (
+    CalendarProjectionRow,
+    HumanConfirmationRow,
+    InboxRow,
+    PreparationRow,
+)
 from app.p1_04_integration_contracts.passport import canonical_passport, projection_validator
-from app.p1_04_integration_contracts.projection import get_projection, projection_as_dict
+from app.p1_04_integration_contracts.projection import (
+    get_projection,
+    list_projection_history,
+    projection_as_dict,
+)
 from app.p1_04_integration_contracts.schemas import HumanConfirmation
+from app.p1_04_integration_contracts.senders import SenderRegistry
 from app.p1_04_integration_contracts.store import (
     count_confirmations,
     deliver_outbox_to_inbox,
@@ -115,10 +128,13 @@ KEY = "p1-03a-idem-p1-04a-cycle"
 class Cycle:
     """One synthetic cycle; each method is one step and leaves no open transaction."""
 
+    engine: object
     session: object
     store: object
     agent: str
     owner: str
+    senders: SenderRegistry
+    credential: str
     log: list[str] = field(default_factory=list)
     envelope: object = None
     subject: dict = None
@@ -155,6 +171,50 @@ class Cycle:
     def apply(self, envelope) -> None:
         self.prepare(envelope)
         self.process(self.deliver())
+
+    def withdraw(self, envelope) -> None:
+        """Deliver and apply a revision that takes the dates away."""
+        self.prepare(envelope)
+        process_inbox_and_sync_target(self.session, self.deliver())
+        self.session.commit()
+
+    def receive(self, envelope, *, credential=None):
+        """Transport handler as any caller would write it: a denial rolls back."""
+        try:
+            receive_envelope(
+                self.session,
+                self.senders,
+                credential or self.credential,
+                envelope.model_dump(mode="json"),
+            )
+            self.session.commit()
+        finally:
+            self.session.rollback()
+
+    def fresh_session(self):
+        return make_session_factory(self.engine)()
+
+    def view(self) -> dict:
+        """What Calendar shows, read by an independent session."""
+        with self.fresh_session() as fresh:
+            view = projection_as_dict(get_projection(fresh, SYNTHETIC_EVENT_ID))
+        projection_validator().validate(view)
+        return view
+
+    def history(self) -> list[tuple]:
+        with self.fresh_session() as fresh:
+            return [
+                (row.note, row.revision_id, row.starts_at, row.date_validity)
+                for row in list_projection_history(fresh, SYNTHETIC_EVENT_ID)
+            ]
+
+    def business_data(self) -> dict:
+        """Every stored preparation and projection column, read independently."""
+        with self.fresh_session() as fresh:
+            return {
+                model.__tablename__: fresh.execute(select(*model.__table__.columns)).all()
+                for model in (PreparationRow, CalendarProjectionRow)
+            }
 
     def request_approval(self, **overrides) -> str:
         values = {
@@ -254,16 +314,29 @@ class Cycle:
         assert self.confirmations() == 0
 
 
+SHARED_MEMORY_URL = "sqlite:///file:p1-03a-p1-04a-cycle?mode=memory&cache=shared&uri=true"
+SEPARATE_CONNECTIONS = pytest.mark.parametrize(
+    "cycle",
+    ["sqlite:///:memory:", SHARED_MEMORY_URL],
+    ids=["one-connection", "separate-connections"],
+    indirect=True,
+)
+
+
 @pytest.fixture()
-def cycle():
-    engine = create_p1_03a_engine()
+def cycle(request):
+    engine = create_p1_03a_engine(getattr(request, "param", "sqlite:///:memory:"))
     init_p1_04a_integration_db(engine)
     session = make_session_factory(engine)()
     prepare_gate_session(session)
     prepare_session(session)
     session.commit()
     store = new_session_store()
+    senders = SenderRegistry()
     yield Cycle(
+        engine=engine,
+        senders=senders,
+        credential=issue_sender(senders),
         session=session,
         store=store,
         agent=issue_gate_bearer(session, store, tenant="A", role="agent"),
@@ -385,11 +458,19 @@ def test_date_change_in_new_revision_revokes_the_right(cycle):
 
 
 def test_undelivered_new_revision_already_revokes_the_right(cycle):
-    """Calendar still shows revision 1, but Event App has moved on."""
+    """Revision 2 never arrives, yet revision 1 is no longer shown as valid."""
     cycle.apply(make_envelope())
     cycle.approve()
     approved = cycle.envelope
     cycle.prepare(_second_revision())
+    view = cycle.view()
+    _assert_dates_not_active(view, "SUPERSEDED")
+    assert view["revision_id"] == approved.revision_id
+    assert view["invalidated_dates"]["starts_at"] == OLD_START
+    assert [row[0] for row in cycle.history()] == [
+        "applied",
+        "superseded_by:p1-04-rev-0002",
+    ]
     cycle.envelope = approved
     cycle.assert_right_lost(match="revision_superseded")
 
@@ -433,30 +514,135 @@ def test_revoked_knowledge_after_execution_blocks_replay_and_keeps_artifact(cycl
     assert cycle.artifacts() == 1
 
 
+OLD_START = "2027-06-26T06:00:00Z"
+
+
+def _assert_dates_not_active(view, validity):
+    assert view["date_validity"] == validity
+    assert (view["starts_at"], view["ends_at"], view["registration_deadline"]) == (None,) * 3
+    assert view["invalidated_dates"]["starts_at"] is not None
+
+
+@pytest.mark.parametrize("executed", [False, True], ids=["approved", "executed"])
+@pytest.mark.parametrize("basis", ["template", "source"])
+def test_cancellation_reaches_calendar_after_knowledge_is_revoked(cycle, basis, executed):
+    cycle.apply(make_envelope())
+    cycle.approve()
+    if executed:
+        cycle.execute()
+    assert cycle.view()["starts_at"] == OLD_START
+    approved = cycle.envelope
+    if basis == "template":
+        revoke_template_version(cycle.session, template_typed_ref(), TEMPLATE_SHA_A)
+    else:
+        revoke_source(cycle.session, source_ref())
+    cycle.session.commit()
+
+    cycle.withdraw(_second_revision(schedule_status="CANCELLED"))
+
+    view = cycle.view()
+    _assert_dates_not_active(view, "CANCELLED")
+    assert (view["schedule_status"], view["revision_id"]) == ("CANCELLED", "p1-04-rev-0002")
+    assert view["knowledge_verification_status"] is None
+    assert cycle.history() == [
+        ("applied", "p1-04-rev-0001", OLD_START, "ACTIVE"),
+        ("superseded_by:p1-04-rev-0002", "p1-04-rev-0001", OLD_START, "SUPERSEDED"),
+        ("applied", "p1-04-rev-0002", "2027-08-01T06:00:00Z", "CANCELLED"),
+    ]
+    cycle.envelope = approved
+    cycle.assert_right_lost(error=GateDeniedError)
+    assert cycle.artifacts() == int(executed)
+
+
 def test_revoked_revision_revokes_the_right(cycle):
     cycle.apply(make_envelope())
     cycle.approve()
     revoke_revision(cycle.session, event_ref(), cycle.envelope.revision_id)
     cycle.session.commit()
+    view = cycle.view()
+    _assert_dates_not_active(view, "REVOKED")
+    assert view["invalidated_dates"]["starts_at"] == OLD_START
+    assert cycle.history() == [
+        ("applied", "p1-04-rev-0001", OLD_START, "ACTIVE"),
+        ("revision_revoked", "p1-04-rev-0001", OLD_START, "REVOKED"),
+    ]
     cycle.assert_right_lost(match="revision_revoked")
 
 
-def test_conflicting_replayed_message_revokes_the_right(cycle):
+def _conflicting_replay(cycle):
+    replay = make_envelope(payload=make_payload(starts_at="2027-06-25T09:00:00+03:00"))
+    assert replay.idempotency_key == cycle.envelope.idempotency_key
+    return replay
+
+
+def _inbox_status(cycle) -> tuple:
+    with cycle.fresh_session() as fresh:
+        return fresh.execute(select(InboxRow.status, InboxRow.rejection_code)).one()
+
+
+@SEPARATE_CONNECTIONS
+def test_conflicting_replay_survives_caller_rollback_and_revokes_the_right(cycle):
     cycle.apply(make_envelope())
     cycle.approve()
-    forged = make_envelope(payload=make_payload(starts_at="2027-06-25T09:00:00+03:00"))
-    assert forged.idempotency_key == cycle.envelope.idempotency_key
+    before = cycle.business_data()
     with pytest.raises(IdempotencyConflict):
-        receive_envelope(cycle.session, forged.model_dump(mode="json"))
-    cycle.session.commit()
+        cycle.receive(_conflicting_replay(cycle))
+    assert _inbox_status(cycle) == ("CONFLICT", "idempotency_conflict")
+    assert cycle.business_data() == before
     cycle.assert_right_lost(match="CONFLICT")
+
+
+@pytest.mark.parametrize("cycle", [SHARED_MEMORY_URL], indirect=True)
+def test_quarantine_cannot_slip_in_while_the_message_is_being_applied(cycle, monkeypatch):
+    """Otherwise the apply would overwrite a freshly committed CONFLICT."""
+    cycle.prepare(make_envelope())
+    inbox_id = cycle.deliver()
+    replay = _conflicting_replay(cycle).model_dump(mode="json")
+    verify = p1_04_store.verify_inbox_message
+    attempts = []
+
+    def verify_during_a_race(session, inbox):
+        with cycle.fresh_session() as other:
+            with pytest.raises(OperationalError, match="locked"):
+                receive_envelope(other, cycle.senders, cycle.credential, replay)
+        attempts.append(inbox.status)
+        return verify(session, inbox)
+
+    monkeypatch.setattr(p1_04_store, "verify_inbox_message", verify_during_a_race)
+    cycle.process(inbox_id)
+    assert attempts == ["RECEIVED"]
+    with pytest.raises(IdempotencyConflict):
+        cycle.receive(_conflicting_replay(cycle))
+    assert _inbox_status(cycle) == ("CONFLICT", "idempotency_conflict")
+
+
+@SEPARATE_CONNECTIONS
+@pytest.mark.parametrize("sender", ["forged", "revoked", "foreign-tenant", "foreign-issuer"])
+def test_unauthorized_sender_cannot_quarantine_an_active_stream(cycle, sender):
+    cycle.apply(make_envelope())
+    cycle.approve()
+    if sender == "forged":
+        credential = "forged-credential"
+    elif sender == "revoked":
+        credential = issue_sender(cycle.senders)
+        cycle.senders.revoke(credential)
+    elif sender == "foreign-tenant":
+        credential = issue_sender(cycle.senders, tenant_id="m02-test-tenant-b")
+    else:
+        credential = issue_sender(cycle.senders, issuer="m02-test-issuer-b")
+    before = cycle.business_data()
+    with pytest.raises(SenderDenied):
+        cycle.receive(_conflicting_replay(cycle), credential=credential)
+    assert _inbox_status(cycle) == ("PROCESSED", None)
+    assert cycle.business_data() == before
+    assert cycle.execute().replayed is False
+    assert cycle.replay().replayed is True
 
 
 def test_exact_duplicate_message_keeps_the_right(cycle):
     cycle.apply(make_envelope())
     cycle.approve()
-    receive_envelope(cycle.session, cycle.envelope.model_dump(mode="json"))
-    cycle.session.commit()
+    cycle.receive(cycle.envelope)
     assert cycle.execute().replayed is False
     assert cycle.artifacts() == 1
 

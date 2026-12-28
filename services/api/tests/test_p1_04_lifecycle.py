@@ -38,6 +38,7 @@ from app.p1_04_integration_contracts.errors import (
 )
 from app.p1_04_integration_contracts.fixtures import (
     event_ref,
+    issue_sender,
     make_envelope,
     make_payload,
     open_prepared_session,
@@ -54,6 +55,7 @@ from app.p1_04_integration_contracts.schemas import (
     CalendarProjectionView,
     IntegrationEnvelope,
 )
+from app.p1_04_integration_contracts.senders import SenderRegistry
 from app.p1_04_integration_contracts.store import (
     count_inbox,
     count_outbox,
@@ -90,6 +92,14 @@ def _deliver(session, envelope) -> InboxRow:
     inbox = deliver_outbox_to_inbox(session, envelope.envelope_id)
     session.commit()
     return inbox
+
+
+def _receive(session, message, *, senders=None, credential=None) -> InboxRow:
+    if senders is None:
+        senders = SenderRegistry()
+        credential = issue_sender(senders)
+    raw = message if isinstance(message, dict) else message.model_dump(mode="json")
+    return receive_envelope(session, senders, credential, raw)
 
 
 def _assert_never_projected(session, inbox, error, **kwargs):
@@ -204,7 +214,7 @@ def test_consumer_refuses_second_message_for_a_known_revision(session):
         payload=make_payload(region="kazan"),
     )
     with pytest.raises(RevisionConflict):
-        receive_envelope(session, forged.model_dump(mode="json"))
+        _receive(session, forged)
     session.commit()
     assert count_inbox(session) == 1
     assert inbox.status == "RECEIVED"
@@ -218,7 +228,7 @@ def test_exact_duplicate_message_is_a_noop(session):
     inbox = _deliver(session, envelope)
     process_inbox_to_projection(session, inbox.inbox_id)
     session.commit()
-    again = receive_envelope(session, envelope.model_dump(mode="json"))
+    again = _receive(session, envelope)
     assert again is inbox
     assert again.status == "PROCESSED"
     assert count_inbox(session) == 1
@@ -241,8 +251,8 @@ def test_conflicting_replay_marks_the_stored_message(session, changes):
     process_inbox_to_projection(session, inbox.inbox_id)
     session.commit()
     with pytest.raises(IdempotencyConflict):
-        receive_envelope(session, make_envelope(**changes).model_dump(mode="json"))
-    session.commit()
+        _receive(session, make_envelope(**changes))
+    session.rollback()
     assert inbox.status == INBOX_CONFLICT
     with pytest.raises(RevisionNotProcessed):
         assert_revision_eligible(session, envelope.event_ref, envelope.revision_id)
@@ -252,11 +262,11 @@ def test_malformed_message_is_refused_before_storage(session):
     raw = make_envelope().model_dump(mode="json")
     raw["revision_seq"] = 0
     with pytest.raises(EnvelopeRejected):
-        receive_envelope(session, raw)
+        _receive(session, raw)
     raw = make_envelope().model_dump(mode="json")
     raw["payload"]["region"] = "kazan"
     with pytest.raises(EnvelopeTampered):
-        receive_envelope(session, raw)
+        _receive(session, raw)
     assert count_inbox(session) == 0
 
 
@@ -322,7 +332,7 @@ def test_forged_inbox_and_outbox_are_caught_by_the_preparation(session):
 
 
 def test_message_without_event_app_origin_is_never_applied(session):
-    inbox = receive_envelope(session, make_envelope().model_dump(mode="json"))
+    inbox = _receive(session, make_envelope())
     session.commit()
     _assert_never_projected(session, inbox, EnvelopeTampered)
 
@@ -403,10 +413,12 @@ def test_revoked_revision_refused_at_every_stage(session):
     revoke_revision(session, event_ref(), "p1-04-rev-0001")
     with pytest.raises(RevisionRevoked):
         write_preparation_with_outbox(session, make_envelope())
+    session.commit()
 
     second = make_envelope(envelope_id="p1-04-env-002", revision_seq=2)
     _write(session, second)
     revoke_revision(session, event_ref(), second.revision_id)
+    session.commit()
     with pytest.raises(RevisionRevoked):
         deliver_outbox_to_inbox(session, second.envelope_id)
     session.commit()

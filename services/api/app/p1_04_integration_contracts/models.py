@@ -159,6 +159,15 @@ class CalendarProjectionRow(P104IntegrationBase):
             "published_date_owner = 'official_website'",
             name="ck_p1_04_projection_date_owner",
         ),
+        CheckConstraint(
+            "date_validity IN ('ACTIVE', 'CANCELLED', 'REVOKED', 'SUPERSEDED')",
+            name="ck_p1_04_projection_date_validity",
+        ),
+        CheckConstraint(
+            "date_validity != 'ACTIVE' OR (schedule_status IN ('SCHEDULED', 'RESCHEDULED') "
+            "AND revocation_status = 'NONE')",
+            name="ck_p1_04_projection_active_dates",
+        ),
     )
 
     projection_id: Mapped[str] = mapped_column(String(128), primary_key=True)
@@ -175,6 +184,7 @@ class CalendarProjectionRow(P104IntegrationBase):
     ends_at: Mapped[str] = mapped_column(String(64), nullable=False)
     registration_deadline: Mapped[str | None] = mapped_column(String(64), nullable=True)
     date_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    date_validity: Mapped[str] = mapped_column(String(32), nullable=False)
     is_official_published: Mapped[bool] = mapped_column(Boolean, nullable=False)
     published_date_owner: Mapped[str] = mapped_column(String(64), nullable=False)
     event_level: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -196,8 +206,12 @@ class ProjectionHistoryRow(P104IntegrationBase):
 
     history_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     event_local_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    revision_id: Mapped[str] = mapped_column(String(128), nullable=False)
     revision_seq: Mapped[int] = mapped_column(Integer, nullable=False)
     envelope_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    starts_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    ends_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    date_validity: Mapped[str] = mapped_column(String(32), nullable=False)
     schedule_status: Mapped[str] = mapped_column(String(32), nullable=False)
     revocation_status: Mapped[str] = mapped_column(String(32), nullable=False)
     payload_sha256: Mapped[str] = mapped_column(String(64), nullable=False)

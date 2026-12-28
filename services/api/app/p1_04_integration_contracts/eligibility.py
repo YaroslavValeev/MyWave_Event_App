@@ -9,15 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.p1_04_integration_contracts.constants import (
-    INBOX_PROCESSED,
-    REVOCATION_NONE,
-    SCHEDULE_RESCHEDULED,
-    SCHEDULE_SCHEDULED,
-)
+from app.p1_04_integration_contracts.constants import INBOX_PROCESSED
 from app.p1_04_integration_contracts.errors import (
     RevisionNotEligible,
     RevisionNotProcessed,
@@ -28,11 +23,14 @@ from app.p1_04_integration_contracts.models import (
     CalendarProjectionRow,
     InboxRow,
     KnowledgeTemplateRow,
-    PreparationRow,
 )
 from app.p1_04_integration_contracts.projection import find_projection, projected_fields
 from app.p1_04_integration_contracts.schemas import IntegrationEnvelope, TypedRef
-from app.p1_04_integration_contracts.verification import verify_inbox_message
+from app.p1_04_integration_contracts.verification import (
+    is_withdrawal,
+    latest_preparation_seq,
+    verify_inbox_message,
+)
 
 
 @dataclass(frozen=True)
@@ -65,12 +63,11 @@ def assert_revision_eligible(
         raise RevisionNotProcessed(f"revision {revision_id!r} is {inbox.status}")
     envelope = verify_inbox_message(session, inbox)
 
-    latest_seq = session.scalar(
-        select(func.max(PreparationRow.revision_seq)).where(
-            PreparationRow.tenant_id == event_ref.tenant_id,
-            PreparationRow.issuer == event_ref.issuer,
-            PreparationRow.event_local_id == event_ref.local_id,
-        )
+    latest_seq = latest_preparation_seq(
+        session,
+        tenant_id=event_ref.tenant_id,
+        issuer=event_ref.issuer,
+        event_local_id=event_ref.local_id,
     )
     if latest_seq != envelope.revision_seq:
         raise RevisionSuperseded(
@@ -78,10 +75,7 @@ def assert_revision_eligible(
         )
 
     payload = envelope.payload
-    if (
-        payload.schedule_status not in {SCHEDULE_SCHEDULED, SCHEDULE_RESCHEDULED}
-        or payload.revocation_status != REVOCATION_NONE
-    ):
+    if is_withdrawal(payload):
         raise RevisionNotEligible("revision is cancelled or revoked by its own payload")
     if payload.knowledge_template_ref is None:
         raise RevisionNotEligible("revision has no Knowledge requirements")

@@ -64,8 +64,11 @@ from app.p1_04_integration_contracts.verification import utc_now
 
 @dataclass(frozen=True)
 class ConfirmationRecord:
-    """Detached result: reading an expired ORM row would open a new transaction,
-    which the gate refuses on the next call."""
+    """Proof that the owner's DECISION was confirmed, NOT that it was executed.
+
+    Execution is proven only by the P1-03a artifact. Detached from the session:
+    reading an expired ORM row would open a transaction the gate then refuses.
+    """
 
     confirmation_id: str
     envelope_id: str

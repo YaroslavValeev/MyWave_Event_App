@@ -41,6 +41,7 @@ EventLevel = Literal["local", "regional", "national"]
 Discipline = Literal["wakeboard_boat", "wakesurf_boat", "wakeskim"]
 Region = Literal["moscow", "kazan"]
 EventType = Literal["championship", "cup", "training"]
+DateValidity = Literal["ACTIVE", "CANCELLED", "REVOKED", "SUPERSEDED"]
 Producer = Literal["event_app"]
 Consumer = Literal["calendar", "knowledge", "event_app"]
 
@@ -481,8 +482,22 @@ class IntegrationEnvelope(BaseModel):
         return self
 
 
+class InvalidatedDates(BaseModel):
+    """Dates that were projected once and must no longer be relied on."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    starts_at: str
+    ends_at: str
+    registration_deadline: str | None
+
+
 class CalendarProjectionView(BaseModel):
-    """What a Calendar consumer reads: provisional test dates, never published ones."""
+    """What a Calendar consumer reads: provisional test dates, never published ones.
+
+    Dates that are not ACTIVE appear only under ``invalidated_dates``, so a
+    consumer that ignores ``date_validity`` still cannot show them as valid.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -496,10 +511,12 @@ class CalendarProjectionView(BaseModel):
     version: StrictId
     schedule_status: ScheduleStatus
     revocation_status: RevocationStatus
-    starts_at: str
-    ends_at: str
+    starts_at: str | None
+    ends_at: str | None
     registration_deadline: str | None
+    invalidated_dates: InvalidatedDates | None
     date_status: Literal["PROVISIONAL_TEST"]
+    date_validity: DateValidity
     is_official_published: Literal[False]
     published_date_owner: Literal["official_website"]
     event_level: EventLevel
@@ -511,6 +528,22 @@ class CalendarProjectionView(BaseModel):
     knowledge_verification_status: VerificationStatus | None
     payload_sha256: Sha256Hex
     last_envelope_id: StrictId
+
+    @model_validator(mode="after")
+    def _only_active_dates_are_shown(self) -> CalendarProjectionView:
+        if self.date_validity == "ACTIVE":
+            if self.starts_at is None or self.ends_at is None or self.invalidated_dates:
+                raise ValueError("ACTIVE projection must carry its dates")
+            if (
+                self.schedule_status not in ("SCHEDULED", "RESCHEDULED")
+                or self.revocation_status != "NONE"
+            ):
+                raise ValueError("cancelled or revoked dates cannot be ACTIVE")
+        elif (
+            self.starts_at or self.ends_at or self.registration_deadline
+        ) or self.invalidated_dates is None:
+            raise ValueError("invalidated dates may appear only in invalidated_dates")
+        return self
 
 
 class HumanConfirmation(BaseModel):

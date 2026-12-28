@@ -249,7 +249,7 @@
           "format": "date-time"
         },
         "registration_deadline": {
-          "type": "string",
+          "type": ["string", "null"],
           "format": "date-time"
         },
         "schedule_status": {
@@ -257,7 +257,8 @@
           "enum": ["SCHEDULED", "RESCHEDULED", "REVOKED", "CANCELLED"]
         },
         "knowledge_template_ref": {
-          "$ref": "knowledge-template.schema.json"
+          "description": "Required to propose dates; null only when the revision withdraws them",
+          "oneOf": [{ "type": "null" }, { "$ref": "knowledge-template.schema.json" }]
         },
         "revocation_status": {
           "type": "string",

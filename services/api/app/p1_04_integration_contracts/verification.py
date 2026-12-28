@@ -11,10 +11,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.p1_04_integration_contracts.authz import authorize_envelope
-from app.p1_04_integration_contracts.constants import CONTRACT_ACTIVE
+from app.p1_04_integration_contracts.constants import (
+    CONTRACT_ACTIVE,
+    REVOCATION_NONE,
+    SCHEDULE_RESCHEDULED,
+    SCHEDULE_SCHEDULED,
+)
 from app.p1_04_integration_contracts.errors import (
     ContractVersionInactive,
     EnvelopeExpired,
@@ -36,7 +42,7 @@ from app.p1_04_integration_contracts.models import (
     RevisionRevocationRow,
 )
 from app.p1_04_integration_contracts.passport import envelope_validator
-from app.p1_04_integration_contracts.schemas import IntegrationEnvelope
+from app.p1_04_integration_contracts.schemas import AllowedPayload, IntegrationEnvelope
 
 # Transport metadata (envelope_id, correlation_id, deadline) may legitimately
 # differ on a retry; everything else identifies WHAT is being sent, and to whom.
@@ -64,6 +70,26 @@ def as_utc(moment: datetime) -> datetime:
     if moment.tzinfo is None:
         return moment.replace(tzinfo=timezone.utc)
     return moment.astimezone(timezone.utc)
+
+
+def is_withdrawal(payload: AllowedPayload) -> bool:
+    """Does this revision take the event's dates away instead of proposing them?"""
+    return (
+        payload.schedule_status not in (SCHEDULE_SCHEDULED, SCHEDULE_RESCHEDULED)
+        or payload.revocation_status != REVOCATION_NONE
+    )
+
+
+def latest_preparation_seq(
+    session: Session, *, tenant_id: str, issuer: str, event_local_id: str
+) -> int | None:
+    return session.scalar(
+        select(func.max(PreparationRow.revision_seq)).where(
+            PreparationRow.tenant_id == tenant_id,
+            PreparationRow.issuer == issuer,
+            PreparationRow.event_local_id == event_local_id,
+        )
+    )
 
 
 def parse_envelope(raw: Any) -> IntegrationEnvelope:
