@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-05-organizer-brief/contract-extension-draft/envelope-v3-sport-program.json",
+  "title": "P1-05 Draft Extension — sport_program list (NOT active)",
+  "description": "Draft only. Multi-discipline P1-04 exchange readiness: UNKNOWN. Do not treat as P1-04 v2.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_id",
+    "contract_version",
+    "sport_program",
+    "multi_discipline_exchange_readiness"
+  ],
+  "properties": {
+    "contract_id": {
+      "const": "p1-04-event-app-calendar-knowledge"
+    },
+    "contract_version": {
+      "const": "3.0.0-draft"
+    },
+    "multi_discipline_exchange_readiness": {
+      "const": "UNKNOWN"
+    },
+    "sport_program": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "program_item_id",
+          "discipline",
+          "categories",
+          "rules_version",
+          "knowledge_template_ref"
+        ],
+        "properties": {
+          "program_item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "discipline": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "categories": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "rules_version": { "type": "string", "minLength": 1 },
+          "knowledge_template_ref": { "type": "object" }
+        }
+      }
+    }
+  }
+}
