@@ -1,0 +1,345 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-04-integration-contracts/envelope.json",
+  "title": "P1-04 Integration Envelope",
+  "description": "Outbox/inbox envelope for M02-TEST Event App → Calendar projection. Forbidden PII/roster/medical keys rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "envelope_id",
+    "contract_id",
+    "contract_version",
+    "tenant_id",
+    "issuer",
+    "event_ref",
+    "organization_ref",
+    "revision_id",
+    "revision_seq",
+    "version",
+    "idempotency_key",
+    "correlation_id",
+    "payload_sha256",
+    "payload",
+    "synthetic_marker",
+    "is_synthetic"
+  ],
+  "properties": {
+    "envelope_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "contract_id": {
+      "type": "string",
+      "const": "p1-04-event-app-calendar-knowledge"
+    },
+    "contract_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "issuer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "event_ref": {
+      "$ref": "typed-ref.schema.json"
+    },
+    "organization_ref": {
+      "$ref": "typed-ref.schema.json"
+    },
+    "revision_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "revision_seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\s]+$"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^p1-04-idem-[a-z0-9-]{1,96}$"
+    },
+    "correlation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    },
+    "deadline": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "payload_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "payload": {
+      "$ref": "#/$defs/AllowedPayload"
+    },
+    "synthetic_marker": {
+      "type": "string",
+      "const": "SYNTHETIC"
+    },
+    "is_synthetic": {
+      "type": "boolean",
+      "const": true
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "required": ["roster"]
+      }
+    },
+    {
+      "not": {
+        "required": ["athlete_list"]
+      }
+    },
+    {
+      "not": {
+        "required": ["participant_list"]
+      }
+    },
+    {
+      "not": {
+        "required": ["email"]
+      }
+    },
+    {
+      "not": {
+        "required": ["phone"]
+      }
+    },
+    {
+      "not": {
+        "required": ["telegram"]
+      }
+    },
+    {
+      "not": {
+        "required": ["contact"]
+      }
+    },
+    {
+      "not": {
+        "required": ["address"]
+      }
+    },
+    {
+      "not": {
+        "required": ["medical"]
+      }
+    },
+    {
+      "not": {
+        "required": ["health"]
+      }
+    },
+    {
+      "not": {
+        "required": ["clearance_doc"]
+      }
+    },
+    {
+      "not": {
+        "required": ["diagnosis"]
+      }
+    },
+    {
+      "not": {
+        "required": ["passport"]
+      }
+    },
+    {
+      "not": {
+        "required": ["snils"]
+      }
+    },
+    {
+      "not": {
+        "required": ["inn_personal"]
+      }
+    },
+    {
+      "not": {
+        "required": ["id_document"]
+      }
+    },
+    {
+      "not": {
+        "required": ["birth_cert"]
+      }
+    }
+  ],
+  "$defs": {
+    "AllowedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_level",
+        "discipline",
+        "region",
+        "event_type",
+        "starts_at",
+        "ends_at",
+        "schedule_status"
+      ],
+      "properties": {
+        "event_level": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\s]+$"
+        },
+        "discipline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\s]+$"
+        },
+        "region": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\s]+$"
+        },
+        "event_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\s]+$"
+        },
+        "starts_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ends_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "registration_deadline": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "schedule_status": {
+          "type": "string",
+          "enum": ["SCHEDULED", "RESCHEDULED", "REVOKED", "CANCELLED"]
+        },
+        "knowledge_template_ref": {
+          "$ref": "knowledge-template.schema.json"
+        },
+        "revocation_status": {
+          "type": "string",
+          "enum": ["NONE", "REVOKED", "SOURCE_REVOKED"]
+        }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": ["roster"]
+          }
+        },
+        {
+          "not": {
+            "required": ["email"]
+          }
+        },
+        {
+          "not": {
+            "required": ["phone"]
+          }
+        },
+        {
+          "not": {
+            "required": ["passport"]
+          }
+        },
+        {
+          "not": {
+            "required": ["medical"]
+          }
+        },
+        {
+          "not": {
+            "required": ["snils"]
+          }
+        },
+        {
+          "not": {
+            "required": ["telegram"]
+          }
+        },
+        {
+          "not": {
+            "required": ["contact"]
+          }
+        },
+        {
+          "not": {
+            "required": ["athlete_list"]
+          }
+        },
+        {
+          "not": {
+            "required": ["participant_list"]
+          }
+        },
+        {
+          "not": {
+            "required": ["health"]
+          }
+        },
+        {
+          "not": {
+            "required": ["clearance_doc"]
+          }
+        },
+        {
+          "not": {
+            "required": ["diagnosis"]
+          }
+        },
+        {
+          "not": {
+            "required": ["inn_personal"]
+          }
+        },
+        {
+          "not": {
+            "required": ["id_document"]
+          }
+        },
+        {
+          "not": {
+            "required": ["birth_cert"]
+          }
+        },
+        {
+          "not": {
+            "required": ["address"]
+          }
+        }
+      ]
+    }
+  }
+}

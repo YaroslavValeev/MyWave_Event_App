@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-04-integration-contracts/ownership-matrix.json",
+  "title": "P1-04 Ownership Matrix",
+  "description": "Machine-checkable ownership boundaries for Event App ↔ Calendar ↔ Knowledge (M02-TEST).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_app", "website_site", "calendar", "knowledge"],
+  "properties": {
+    "event_app": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owns", "authoritative_event_id"],
+      "properties": {
+        "owns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["preparation", "versions", "revisions", "authoritative_event_id"]
+          }
+        },
+        "authoritative_event_id": {
+          "type": "string",
+          "const": "m02-test-evt-0001"
+        }
+      }
+    },
+    "website_site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owns", "note"],
+      "properties": {
+        "owns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["published_dates_current_source"]
+          }
+        },
+        "note": {
+          "type": "string",
+          "const": "current source of published dates until later migration"
+        }
+      }
+    },
+    "calendar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "may_mutate_event_app", "may_mutate_knowledge", "may_self_publish"],
+      "properties": {
+        "role": {
+          "type": "string",
+          "const": "read_only_projection"
+        },
+        "may_mutate_event_app": {
+          "type": "boolean",
+          "const": false
+        },
+        "may_mutate_knowledge": {
+          "type": "boolean",
+          "const": false
+        },
+        "may_self_publish": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owns", "version_sha_immutable", "unknown_never_promoted_to_verified"],
+      "properties": {
+        "owns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["verified_sources", "requirements", "templates", "version_sha"]
+          }
+        },
+        "version_sha_immutable": {
+          "type": "boolean",
+          "const": true
+        },
+        "unknown_never_promoted_to_verified": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    }
+  }
+}

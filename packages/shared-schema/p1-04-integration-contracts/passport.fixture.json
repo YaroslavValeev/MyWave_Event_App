@@ -1,0 +1,102 @@
+{
+  "producer": "event_app",
+  "consumer": "calendar",
+  "contract_id": "p1-04-event-app-calendar-knowledge",
+  "version": "1.0.0",
+  "allowed_fields": [
+    "typed_ref",
+    "event_ref",
+    "organization_ref",
+    "event_level",
+    "discipline",
+    "region",
+    "event_type",
+    "revision_id",
+    "version",
+    "revision_seq",
+    "starts_at",
+    "ends_at",
+    "registration_deadline",
+    "knowledge_template_ref",
+    "version_sha",
+    "verification_status",
+    "tenant_id",
+    "issuer",
+    "stream_key",
+    "idempotency_key",
+    "correlation_id",
+    "deadline",
+    "payload_sha256",
+    "revocation_status",
+    "schedule_status"
+  ],
+  "forbidden_fields": [
+    "roster",
+    "athlete_list",
+    "participant_list",
+    "phone",
+    "email",
+    "telegram",
+    "contact",
+    "address",
+    "medical",
+    "health",
+    "clearance_doc",
+    "diagnosis",
+    "passport",
+    "snils",
+    "inn_personal",
+    "id_document",
+    "birth_cert"
+  ],
+  "ownership": {
+    "event_app": {
+      "owns": ["preparation", "versions", "revisions", "authoritative_event_id"],
+      "authoritative_event_id": "m02-test-evt-0001"
+    },
+    "website_site": {
+      "owns": ["published_dates_current_source"],
+      "note": "current source of published dates until later migration"
+    },
+    "calendar": {
+      "role": "read_only_projection",
+      "may_mutate_event_app": false,
+      "may_mutate_knowledge": false,
+      "may_self_publish": false
+    },
+    "knowledge": {
+      "owns": ["verified_sources", "requirements", "templates", "version_sha"],
+      "version_sha_immutable": true,
+      "unknown_never_promoted_to_verified": true
+    }
+  },
+  "ordering": {
+    "stream_key_field": "event_ref",
+    "monotonic_field": "revision_seq",
+    "out_of_order": "ignore_stale"
+  },
+  "retry": {
+    "max_attempts": 5,
+    "backoff_base_ms": 100,
+    "dead_letter_state": "DEAD_LETTER"
+  },
+  "conflict": {
+    "on_idempotency_payload_mismatch": "reject_no_overwrite"
+  },
+  "revocation": {
+    "propagate_to_projection": true,
+    "preserve_audit": true
+  },
+  "authz": {
+    "tenant_allowlist": ["m02-test-tenant-a"],
+    "issuer_allowlist": ["m02-test-issuer-a"]
+  },
+  "synthetic_event_id": "m02-test-evt-0001",
+  "unknown_never_promoted_to_verified": true,
+  "synthetic_marker": "SYNTHETIC",
+  "is_synthetic": true,
+  "revision_id": "p1-04-rev-passport-001",
+  "idempotency_key": "p1-04-idem-passport-seed-001",
+  "correlation_id": "p1-04-corr-passport-001",
+  "deadline": "2027-06-01T00:00:00Z"
+}

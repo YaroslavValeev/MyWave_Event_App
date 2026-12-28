@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-04-integration-contracts/knowledge-template.json",
+  "title": "P1-04 Knowledge Template Ref",
+  "description": "Knowledge template/source reference. UNKNOWN must never be treated as VERIFIED.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["template_ref", "version_sha", "verification_status"],
+  "properties": {
+    "template_ref": {
+      "$ref": "typed-ref.schema.json"
+    },
+    "version_sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "Immutable SHA-256 (or git SHA-256) of the template content"
+    },
+    "verification_status": {
+      "type": "string",
+      "enum": ["VERIFIED", "UNKNOWN", "DEPRECATED"]
+    },
+    "template_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s]+$"
+    }
+  },
+  "allOf": [
+    {
+      "not": {
+        "required": ["roster"]
+      }
+    },
+    {
+      "not": {
+        "required": ["email"]
+      }
+    },
+    {
+      "not": {
+        "required": ["phone"]
+      }
+    },
+    {
+      "not": {
+        "required": ["passport"]
+      }
+    },
+    {
+      "not": {
+        "required": ["medical"]
+      }
+    }
+  ]
+}
