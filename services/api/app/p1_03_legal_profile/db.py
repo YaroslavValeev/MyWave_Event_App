@@ -51,6 +51,62 @@ _APPEND_ONLY_TRIGGERS = (
       );
     END;
     """,
+    """
+    CREATE TRIGGER IF NOT EXISTS p1_03_forbid_insert_replace_committed
+    BEFORE INSERT ON p1_03_legal_profile_versions
+    FOR EACH ROW
+    WHEN EXISTS (
+      SELECT 1 FROM p1_03_legal_profile_versions
+      WHERE commit_state IN ('COMMITTED', 'REVOKED', 'EXPIRED')
+        AND (
+          (profile_id = NEW.profile_id AND version = NEW.version)
+          OR version_record_id = NEW.version_record_id
+          OR (NEW.id IS NOT NULL AND id = NEW.id)
+        )
+    )
+    BEGIN
+      SELECT RAISE(
+        ABORT,
+        'immutability_violation: INSERT OR REPLACE of committed profile versions is forbidden'
+      );
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS p1_03_forbid_update_audit
+    BEFORE UPDATE ON p1_03_audit_events
+    FOR EACH ROW
+    BEGIN
+      SELECT RAISE(
+        ABORT,
+        'immutability_violation: audit events cannot be updated'
+      );
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS p1_03_forbid_delete_audit
+    BEFORE DELETE ON p1_03_audit_events
+    FOR EACH ROW
+    BEGIN
+      SELECT RAISE(
+        ABORT,
+        'immutability_violation: audit events cannot be deleted'
+      );
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS p1_03_forbid_insert_replace_audit
+    BEFORE INSERT ON p1_03_audit_events
+    FOR EACH ROW
+    WHEN NEW.id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM p1_03_audit_events WHERE id = NEW.id
+    )
+    BEGIN
+      SELECT RAISE(
+        ABORT,
+        'immutability_violation: INSERT OR REPLACE of audit events is forbidden'
+      );
+    END;
+    """,
 )
 
 
@@ -84,6 +140,8 @@ def create_p1_03_engine(url: str = "sqlite:///:memory:") -> Engine:
     def _fk_on(dbapi_connection, _connection_record):  # type: ignore[no-untyped-def]
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        # REPLACE = DELETE+INSERT; recursive_triggers makes DELETE triggers fire.
+        cursor.execute("PRAGMA recursive_triggers=ON")
         cursor.close()
 
     return engine

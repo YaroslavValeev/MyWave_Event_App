@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from app.p1_03_legal_profile.constants import (
@@ -33,6 +33,7 @@ from app.p1_03_legal_profile.models import (
     LegalProfileVersionRow,
 )
 from app.p1_03_legal_profile.policy import (
+    assert_action_status_matrix,
     assert_authoritative_consent,
     assert_no_real_pii,
     assert_profile_window_active,
@@ -240,8 +241,22 @@ def load_consent(
     )
 
 
-def commit_profile(session: Session, profile: LegalProfile) -> LegalProfile:
-    """Commit a new immutable version (append-only)."""
+def commit_profile(
+    session: Session,
+    profile: LegalProfile,
+    *,
+    scope: ServerScope,
+    now: datetime | None = None,
+) -> LegalProfile:
+    """Commit a new immutable version (append-only).
+
+    Re-validates payload, server scope, and live registry at the store boundary.
+    """
+    if scope is None:
+        raise AllowlistDenied("ServerScope required at commit boundary")
+    # Always re-run Pydantic validation — never trust a mutated in-memory object.
+    profile = LegalProfile.model_validate(profile.model_dump(mode="python"))
+    assert_server_scope(profile, scope)
     assert_no_real_pii(profile.profile_id, profile.purpose, profile.data_category)
     if profile.official_release_forbidden is not True:
         raise ImmutabilityError("official_release_forbidden invariant broken")
@@ -267,7 +282,7 @@ def commit_profile(session: Session, profile: LegalProfile) -> LegalProfile:
                 "tenant_id and organization_id are frozen after version 1"
             )
 
-    assert_registry_allows_profile(session, profile)
+    assert_registry_allows_profile(session, profile, now=now)
 
     if profile.commit_state in {"REVOKED", "EXPIRED"}:
         to_store = profile
@@ -292,7 +307,7 @@ def commit_profile(session: Session, profile: LegalProfile) -> LegalProfile:
         with session.begin_nested():
             session.add(row)
             session.flush()
-    except IntegrityError as exc:
+    except (IntegrityError, DBAPIError) as exc:
         raise ImmutabilityError(
             f"duplicate (profile_id, version) rejected: {to_store.profile_id}@v{to_store.version}"
         ) from exc
@@ -356,35 +371,39 @@ def revoke_profile(
     if latest.organization_id != scope.organization_id:
         raise ScopeIdentityFrozen("organization mismatch on revoke")
 
-    # Snapshot LegalEntity status before revoke — must remain unchanged after.
-    le_before = session.get(LegalEntityRegistryRow, latest.legal_entity_id)
-    le_status_before = None if le_before is None else le_before.status
-
-    current = _row_to_profile(latest)
     moment = now or _now()
-    payload = {
-        **current.model_dump(mode="python"),
-        "version": current.version + 1,
-        "previous_version_id": latest.version_record_id,
-        "commit_state": "REVOKED",
-        "revoked_at": moment,
-        "revocation_reason": reason,
-        "registration_status": "REVOKED",
-        "authority_status": "REVOKED",
-        "technical_activation_status": "REVOKED",
-        "signer_authority": {
-            **current.signer_authority.model_dump(mode="python"),
-            "status": "REVOKED",
-        },
-    }
-    revoked = LegalProfile.model_validate(payload)
-    result = commit_profile(session, revoked)
+    # Atomic: LE snapshot + append REVOKED version + LE assert + audit.
+    # Failure rolls back; no partial revoke version is left behind.
+    with session.begin_nested():
+        le_before = session.get(LegalEntityRegistryRow, latest.legal_entity_id)
+        le_status_before = None if le_before is None else le_before.status
+        le_id_before = None if le_before is None else le_before.legal_entity_id
 
-    le_after = session.get(LegalEntityRegistryRow, latest.legal_entity_id)
-    le_status_after = None if le_after is None else le_after.status
-    if le_status_before != le_status_after:
-        raise ImmutabilityError("profile revoke must not alter LegalEntity registry")
-    return result
+        current = _row_to_profile(latest)
+        payload = {
+            **current.model_dump(mode="python"),
+            "version": current.version + 1,
+            "previous_version_id": latest.version_record_id,
+            "commit_state": "REVOKED",
+            "revoked_at": moment,
+            "revocation_reason": reason,
+            "registration_status": "REVOKED",
+            "authority_status": "REVOKED",
+            "technical_activation_status": "REVOKED",
+            "signer_authority": {
+                **current.signer_authority.model_dump(mode="python"),
+                "status": "REVOKED",
+            },
+        }
+        revoked = LegalProfile.model_validate(payload)
+        result = commit_profile(session, revoked, scope=scope, now=moment)
+
+        le_after = session.get(LegalEntityRegistryRow, latest.legal_entity_id)
+        le_status_after = None if le_after is None else le_after.status
+        le_id_after = None if le_after is None else le_after.legal_entity_id
+        if le_status_before != le_status_after or le_id_before != le_id_after:
+            raise ImmutabilityError("profile revoke must not alter LegalEntity registry")
+        return result
 
 
 def read_profile_metadata(
@@ -429,7 +448,8 @@ def authorize_processing(
     assert_server_scope(profile, scope)
     assert_profile_window_active(profile, now=now)
     assert_signer_authority_active(profile, now=now)
-    assert_registry_allows_profile(session, profile)
+    assert_action_status_matrix(profile, "authorize_processing")
+    assert_registry_allows_profile(session, profile, now=now)
 
     if for_recipient is not None:
         assert_recipient_allowed(profile, for_recipient)
@@ -481,6 +501,7 @@ def transfer_or_disclose(
         for_recipient=recipient,
         now=now,
     )
+    assert_action_status_matrix(profile, "transfer_or_disclose")
     # Consent-basis transfers must always present a valid store consent.
     if profile.processing_basis in CONSENT_REQUIRED_BASES and (
         not consent_id or not consent_version

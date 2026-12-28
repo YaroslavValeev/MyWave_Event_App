@@ -12,6 +12,7 @@ from app.p1_03_legal_profile.constants import (
 from app.p1_03_legal_profile.db import create_p1_03_engine, init_p1_03_db, make_session_factory
 from app.p1_03_legal_profile.fixtures import (
     make_consent,
+    make_fully_active_contract_profile,
     make_fully_active_synthetic_profile,
     make_profile,
     prepare_session,
@@ -45,7 +46,7 @@ def session():
 
 def test_commit_and_read_metadata_within_scope(session):
     profile = make_profile()
-    committed = commit_profile(session, profile)
+    committed = commit_profile(session, profile, scope=scope_a())
     assert committed.commit_state == "COMMITTED"
     assert committed.synthetic_marker == "SYNTHETIC"
     assert committed.is_synthetic is True
@@ -61,7 +62,7 @@ def test_commit_and_read_metadata_within_scope(session):
 
 def test_consent_basis_authorize_with_store_consent(session):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     store_consent(session, make_consent(status="SYNTHETIC_ACTIVE"))
     loaded = authorize_processing(
         session,
@@ -74,8 +75,8 @@ def test_consent_basis_authorize_with_store_consent(session):
 
 
 def test_allowed_recipient_disclosure(session):
-    profile = make_profile()  # SYNTHETIC_CONTRACT — no consent required
-    commit_profile(session, profile)
+    profile = make_fully_active_contract_profile()  # 5× SYNTHETIC_ACTIVE, no consent
+    commit_profile(session, profile, scope=scope_a())
     disclosed = transfer_or_disclose(
         session,
         profile.profile_id,
@@ -100,13 +101,14 @@ def test_identity_fields_never_conflated():
 
 
 def test_append_only_history_readable(session):
-    v1 = commit_profile(session, make_profile())
+    v1 = commit_profile(session, make_profile(), scope=scope_a())
     v2 = commit_profile(
         session,
         new_version_from(
             v1,
             updates={"registration_status": "SYNTHETIC_ACTIVE"},
         ),
+        scope=scope_a(),
     )
     assert v2.version == 2
     assert v2.previous_version_id.endswith("@v1")

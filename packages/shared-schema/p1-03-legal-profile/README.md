@@ -20,3 +20,4 @@
 - Все ID — **string only**, non-empty, `<= 128`, без whitespace-only.
 - `synthetic_marker == "SYNTHETIC"` и `is_synthetic == true` на каждой записи.
 - Official release **запрещён** даже при 5× `SYNTHETIC_ACTIVE`.
+- `retention_period`: нулевые ISO-8601 длительности запрещены, включая compound zeros (`P0Y0M0DT0H0M0S`, `PT0H`, `P0Y0M0D` и т.п.).

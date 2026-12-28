@@ -101,6 +101,14 @@ class EntityLinkRejected(RegistryDenied):
     code = "entity_link_rejected"
 
 
+class StatusMatrixDenied(ValidationDenied):
+    code = "status_matrix_denied"
+
+
+class CrossContourLinkRejected(ValidationDenied):
+    code = "cross_contour_link_rejected"
+
+
 class ZeroRetentionForbidden(ValidationDenied):
     code = "zero_retention_forbidden"
 

@@ -214,6 +214,39 @@ class ConsentRecordRow(P103LegalProfileBase):
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
+class CrossContourTypedRefLinkRow(P103LegalProfileBase):
+    """Explicit #28 m02 TypedRef → #29 p1-03 tenant/org mapping.
+
+    Lookup is by the full m02 four-tuple. String-similarity / prefix stripping
+    is never used. Unique m02 key maps to exactly one p1-03 pair; several m02
+    refs (user + org) may share the same p1-03 pair.
+    """
+
+    __tablename__ = "p1_03_cross_contour_typed_ref_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "m02_issuer",
+            "m02_entity_type",
+            "m02_local_id",
+            "m02_tenant_id",
+            name="uq_p1_03_cross_contour_m02_ref",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    m02_issuer: Mapped[str] = mapped_column(String(128), nullable=False)
+    m02_entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    m02_local_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    m02_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    p1_03_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    p1_03_organization_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SYNTHETIC_ACTIVE")
+    synthetic_marker: Mapped[str] = mapped_column(
+        String(32), nullable=False, default=SYNTHETIC_MARKER
+    )
+    is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
 class AuditEventRow(P103LegalProfileBase):
     """Permissible audit history — structured allowlisted codes only."""
 

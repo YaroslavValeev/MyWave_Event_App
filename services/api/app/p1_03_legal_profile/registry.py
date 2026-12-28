@@ -9,11 +9,20 @@ from sqlalchemy.orm import Session
 
 from app.p1_03_legal_profile.constants import (
     ACTIVE_STATUS,
+    AUTHORIZED_SIGNER_ROLES,
     EVIDENCE_CHARTER_A,
     EVIDENCE_CHARTER_B,
     EVIDENCE_POA_A,
     LEGAL_ENTITY_A,
     LEGAL_ENTITY_B,
+    M02_ISSUER_A,
+    M02_ISSUER_B,
+    M02_ORG_A_LOCAL_ID,
+    M02_ORG_B_LOCAL_ID,
+    M02_TENANT_A,
+    M02_TENANT_B,
+    M02_USER_A_LOCAL_ID,
+    M02_USER_B_LOCAL_ID,
     ORG_A,
     ORG_B,
     PD_OPERATOR_A,
@@ -24,9 +33,15 @@ from app.p1_03_legal_profile.constants import (
     TENANT_A,
     TENANT_B,
 )
-from app.p1_03_legal_profile.errors import EntityLinkRejected, EvidenceRejected
+from app.p1_03_legal_profile.errors import (
+    EntityLinkRejected,
+    EvidenceRejected,
+    ExpiredAuthority,
+    InactiveAuthority,
+)
 from app.p1_03_legal_profile.models import (
     AuthorityRegistryRow,
+    CrossContourTypedRefLinkRow,
     EntityLinkRegistryRow,
     EvidenceRegistryRow,
     LegalEntityRegistryRow,
@@ -38,6 +53,12 @@ from app.p1_03_legal_profile.schemas import LegalProfile
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _aware(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def seed_synthetic_registry(session: Session) -> None:
@@ -158,11 +179,48 @@ def seed_synthetic_registry(session: Session) -> None:
                     is_synthetic=True,
                 )
             )
+
+    # Explicit #28 ↔ #29 TypedRef links (no prefix-stripping heuristics).
+    cross_links = (
+        (M02_ISSUER_A, "user_id", M02_USER_A_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A),
+        (M02_ISSUER_A, "organization_id", M02_ORG_A_LOCAL_ID, M02_TENANT_A, TENANT_A, ORG_A),
+        (M02_ISSUER_B, "user_id", M02_USER_B_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B),
+        (M02_ISSUER_B, "organization_id", M02_ORG_B_LOCAL_ID, M02_TENANT_B, TENANT_B, ORG_B),
+    )
+    for issuer, etype, local_id, m02_tid, p103_tid, p103_org in cross_links:
+        existing = session.scalars(
+            select(CrossContourTypedRefLinkRow).where(
+                CrossContourTypedRefLinkRow.m02_issuer == issuer,
+                CrossContourTypedRefLinkRow.m02_entity_type == etype,
+                CrossContourTypedRefLinkRow.m02_local_id == local_id,
+                CrossContourTypedRefLinkRow.m02_tenant_id == m02_tid,
+            )
+        ).first()
+        if existing is None:
+            session.add(
+                CrossContourTypedRefLinkRow(
+                    m02_issuer=issuer,
+                    m02_entity_type=etype,
+                    m02_local_id=local_id,
+                    m02_tenant_id=m02_tid,
+                    p1_03_tenant_id=p103_tid,
+                    p1_03_organization_id=p103_org,
+                    status=ACTIVE_STATUS,
+                    synthetic_marker=SYNTHETIC_MARKER,
+                    is_synthetic=True,
+                )
+            )
     session.flush()
 
 
-def assert_registry_allows_profile(session: Session, profile: LegalProfile) -> None:
+def assert_registry_allows_profile(
+    session: Session,
+    profile: LegalProfile,
+    *,
+    now: datetime | None = None,
+) -> None:
     """Unknown / revoked / mismatched registry entries cannot activate a profile."""
+    moment = _aware(now or _utcnow())
     le = session.get(LegalEntityRegistryRow, profile.legal_entity_id)
     if le is None or le.status != ACTIVE_STATUS:
         raise EntityLinkRejected(f"unknown or inactive legal_entity_id={profile.legal_entity_id!r}")
@@ -196,11 +254,31 @@ def assert_registry_allows_profile(session: Session, profile: LegalProfile) -> N
             AuthorityRegistryRow.signer_id == profile.signer_authority.signer_id,
             AuthorityRegistryRow.organization_id == profile.organization_id,
             AuthorityRegistryRow.legal_entity_id == profile.legal_entity_id,
-            AuthorityRegistryRow.status == ACTIVE_STATUS,
         )
     ).first()
     if auth is None:
         raise EntityLinkRejected("signer not registered as active authority")
+    if auth.status != ACTIVE_STATUS:
+        raise EntityLinkRejected(
+            f"live registry authority status={auth.status!r} is not active"
+        )
+    if auth.organization_id != profile.organization_id:
+        raise EntityLinkRejected("live registry authority organization mismatch")
+    if auth.legal_entity_id != profile.legal_entity_id:
+        raise EntityLinkRejected("live registry authority legal_entity mismatch")
+    if auth.tenant_id != profile.tenant_id:
+        raise EntityLinkRejected("live registry authority tenant mismatch")
+    if auth.role != profile.signer_authority.role:
+        raise InactiveAuthority(
+            f"live registry role {auth.role!r} != profile role "
+            f"{profile.signer_authority.role!r}"
+        )
+    if auth.role not in AUTHORIZED_SIGNER_ROLES:
+        raise InactiveAuthority(f"live registry role not authorized: {auth.role!r}")
+    valid_from = _aware(auth.valid_from)
+    valid_to = _aware(auth.valid_to)
+    if moment < valid_from or moment >= valid_to:
+        raise ExpiredAuthority("live registry authority window expired or not yet valid")
 
     for ref in profile.evidence_refs:
         row = session.get(EvidenceRegistryRow, ref.evidence_id)

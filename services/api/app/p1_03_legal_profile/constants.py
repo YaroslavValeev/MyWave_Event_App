@@ -82,7 +82,54 @@ REAL_PII_MARKERS = frozenset(
 )
 
 # Zero retention — forbidden in Pydantic and JSON Schema.
-ZERO_RETENTION_VALUES = frozenset({"P0D", "PT0S", "P0Y", "P0M", "P0W", "P0DT0S", 0})
+# Compound ISO-8601 zeros (all present components == 0) are also rejected by
+# ``is_zero_iso8601_duration``; this enum is the JSON Schema ``not.enum`` list.
+ZERO_RETENTION_VALUES = frozenset(
+    {
+        "P0Y0M0DT0H0M0S",
+        "P0Y",
+        "P0M",
+        "P0W",
+        "P0D",
+        "PT0H0M0S",
+        "P0DT0S",
+        "PT0S",
+        "PT0H",
+        "PT0M",
+        "P0DT0H0M0S",
+        "P0Y0M0D",
+        "P0Y0M0W0D",
+        "P0Y0M",
+        "P0Y0D",
+        "P0M0D",
+        "P0W0D",
+        "PT0H0M",
+        "PT0H0S",
+        "PT0M0S",
+        "P0DT0H",
+        "P0DT0M",
+        "P0DT0H0M",
+        "P0DT0H0S",
+        "P0DT0M0S",
+        "P0Y0M0DT0S",
+        "P0Y0M0W0DT0H0M0S",
+        "P0YT0H0M0S",
+        "P0MT0S",
+        "P0WT0S",
+        0,
+    }
+)
+
+# Explicit #28 (m02_test) ↔ #29 (p1-03) TypedRef link seeds.
+# Mapping is table-driven — never derived by prefix stripping.
+M02_ISSUER_A = "m02-test-issuer-a"
+M02_ISSUER_B = "m02-test-issuer-b"
+M02_TENANT_A = "m02-test-tenant-a"
+M02_TENANT_B = "m02-test-tenant-b"
+M02_USER_A_LOCAL_ID = "u-a-0001"
+M02_USER_B_LOCAL_ID = "u-b-0001"
+M02_ORG_A_LOCAL_ID = "7"
+M02_ORG_B_LOCAL_ID = "7"
 
 INDEPENDENT_STATUSES = (
     "registration_status",

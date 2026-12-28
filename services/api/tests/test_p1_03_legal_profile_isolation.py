@@ -15,7 +15,7 @@ from app.p1_03_legal_profile.db import (
     validate_p1_03_database_url,
 )
 from app.p1_03_legal_profile.errors import UnsafeDatabaseUrlError
-from app.p1_03_legal_profile.fixtures import make_profile, prepare_session
+from app.p1_03_legal_profile.fixtures import make_profile, prepare_session, scope_a
 from app.p1_03_legal_profile.store import commit_profile
 
 
@@ -84,7 +84,7 @@ def test_sqlite_triggers_reject_orm_update_and_delete():
     factory = make_session_factory(engine)
     session = factory()
     prepare_session(session)
-    commit_profile(session, make_profile())
+    commit_profile(session, make_profile(), scope=scope_a())
     session.commit()
 
     # Real SQL UPDATE against committed row → DB-level abort.

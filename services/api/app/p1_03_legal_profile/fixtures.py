@@ -160,6 +160,23 @@ def make_fully_active_synthetic_profile(**overrides: Any) -> LegalProfile:
     return make_profile(**defaults)
 
 
+def make_fully_active_contract_profile(**overrides: Any) -> LegalProfile:
+    """CONTRACT profile with all five statuses SYNTHETIC_ACTIVE (no consent)."""
+    defaults: dict[str, Any] = {
+        "processing_basis": "SYNTHETIC_CONTRACT",
+        "consent_id": None,
+        "consent_version": None,
+        "registration_status": ACTIVE_STATUS,
+        "accreditation_status": ACTIVE_STATUS,
+        "authority_status": ACTIVE_STATUS,
+        "pd_operator_status": ACTIVE_STATUS,
+        "technical_activation_status": ACTIVE_STATUS,
+        "signer_authority": make_signer(status=ACTIVE_STATUS),
+    }
+    defaults.update(overrides)
+    return make_profile(**defaults)
+
+
 def prepare_session(session: Session) -> None:
     """Seed synthetic registry required before commit_profile."""
     seed_synthetic_registry(session)

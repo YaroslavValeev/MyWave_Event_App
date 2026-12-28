@@ -93,6 +93,35 @@ _STRICT_ID_RE = re.compile(r"^\S(.*\S)?$")
 _ISO8601_DURATION_RE = re.compile(
     r"^P(?!$)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+S)?)?$"
 )
+_ISO8601_DURATION_PARSE_RE = re.compile(
+    r"^P"
+    r"(?:(\d+)Y)?"
+    r"(?:(\d+)M)?"
+    r"(?:(\d+)W)?"
+    r"(?:(\d+)D)?"
+    r"(?:T"
+    r"(?:(\d+)H)?"
+    r"(?:(\d+)M)?"
+    r"(?:(\d+(?:\.\d+)?)S)?"
+    r")?$"
+)
+
+
+def is_zero_iso8601_duration(value: str) -> bool:
+    """True when every present numeric ISO-8601 duration component is zero.
+
+    Requires at least one component (bare ``P`` / ``PT`` are not durations).
+    ``P1D``, ``PT1H``, ``P0DT1H`` are not zero.
+    """
+    if not isinstance(value, str):
+        return False
+    match = _ISO8601_DURATION_PARSE_RE.fullmatch(value)
+    if match is None:
+        return False
+    present = [part for part in match.groups() if part is not None]
+    if not present:
+        return False
+    return all(float(part) == 0.0 for part in present)
 
 
 def is_valid_strict_id(value: Any) -> bool:
@@ -126,9 +155,9 @@ def _assert_allowlisted(value: str, allowed: frozenset[str], field: str) -> str:
 
 
 def assert_retention_not_zero(value: str | int) -> str | int:
-    if value in ZERO_RETENTION_VALUES:
-        raise ValueError("zero retention (P0D / PT0S / 0) is forbidden")
-    if isinstance(value, str) and value.upper() in {"P0D", "PT0S", "P0Y", "P0M", "P0W"}:
+    if value in ZERO_RETENTION_VALUES or value == 0:
+        raise ValueError("zero retention is forbidden")
+    if isinstance(value, str) and is_zero_iso8601_duration(value):
         raise ValueError("zero retention is forbidden")
     return value
 
@@ -436,24 +465,16 @@ class LegalProfile(BaseModel):
     def _retention(cls, v: Any) -> str | int:
         if isinstance(v, bool):
             raise ValueError("retention_period must be ISO-8601 duration or positive days")
-        if v in ZERO_RETENTION_VALUES:
-            raise ValueError("zero retention (P0D / PT0S / 0) is forbidden")
+        if v in ZERO_RETENTION_VALUES or v == 0:
+            raise ValueError("zero retention is forbidden")
         if isinstance(v, int):
             if v < 1:
                 raise ValueError("retention_period days must be >= 1")
             return v
         if isinstance(v, str) and _ISO8601_DURATION_RE.fullmatch(v):
             assert_retention_not_zero(v)
-            # Reject durations that normalize to zero time.
-            if re.fullmatch(r"^P0+[YMDW]?(T0+[HMS]?)*$", v.replace("P0D", "P0D")):
-                if v in ZERO_RETENTION_VALUES or v.upper() in {
-                    "P0D",
-                    "PT0S",
-                    "P0Y",
-                    "P0M",
-                    "P0W",
-                }:
-                    raise ValueError("zero retention is forbidden")
+            if is_zero_iso8601_duration(v):
+                raise ValueError("zero retention is forbidden")
             return v
         raise ValueError("retention_period must be ISO-8601 duration or positive days")
 

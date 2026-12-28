@@ -3,7 +3,7 @@
 **Источник:** Dot acceptance `P1-02` (ACCEPTED) + GO на `P1-03`; Dot review PR #29 (`fdc40c18`) — APPROVE WITH CHANGES  
 **Задача:** `P1-03` / `M02-TEST` synthetic legal profile  
 **Дата:** 2026-12-28  
-**Статус:** draft PR #29 (не merge / не deploy); **5 дельт Dot закрыты**
+**Статус:** draft PR #29 (не merge / не deploy); **5 дельт Dot закрыты**; **4 targeted checks P1-03a закрыты**
 
 ## Цель
 
@@ -44,6 +44,15 @@
 | 4 | Versioning / scope / DB | Frozen `tenant_id`/`organization_id` for `version>1`; `new_version_from` uses `model_validate`; `ServerScope` on read/revoke/audit; revoke does **not** alter LegalEntity registry; SQLite triggers + duplicate version rollback tests |
 | 5 | Allowlist / no P0D | Strict ID/code allowlists; audit stores only allowlisted `event_type` + `detail_code`; `P0D`/`PT0S`/`0` forbidden in Pydantic **and** JSON Schema parity table |
 
+### Four targeted Dot checks (P1-03a)
+
+| # | Check | Fix |
+|---|-------|-----|
+| 1 | Live `AuthorityRegistryRow` | После нахождения authority-строки проверяются live `role` (равенство с профилем + `AUTHORIZED_SIGNER_ROLES`), `tenant_id`, окно `valid_from <= now < valid_to`, статус. Истекший / отозванный / mismatched registry отклоняется и на `authorize_processing`. |
+| 2 | Five-status action matrix | `ACTION_STATUS_MATRIX` в `policy.py`: `authorize_processing` / `transfer_or_disclose` / `execute_synthetic_action` требуют 5× `SYNTHETIC_ACTIVE`. `UNKNOWN`/`DRAFT`/`REVOKED` блокируются. Revoke профиля не меняет `LegalEntity` registry. |
+| 3 | Cross-contour #28 ↔ #29 | Таблица `p1_03_cross_contour_typed_ref_links` + `build_server_scope_from_principal`: lookup только по полному m02 TypedRef, без prefix-stripping. Unlinked ID и client-supplied `ServerScope` отклоняются. |
+| 4 | Commit boundary / immutability | `commit_profile(..., scope=)` обязателен; re-validate + live registry. Atomic `revoke_profile` через nested transaction. `PRAGMA recursive_triggers=ON` + BEFORE INSERT против `INSERT OR REPLACE`. Compound zero ISO-8601 durations запрещены. |
+
 ---
 
 ## 3. Table of mandatory and conditional fields
@@ -56,7 +65,7 @@
 | `pd_operator_id` | mandatory | allowlisted; linked via registry |
 | `processing_basis` | mandatory | allowlisted `SYNTHETIC_*` enum |
 | `purpose` | mandatory | allowlisted `SYNTHETIC_*` |
-| `retention_period` | mandatory | ISO-8601 / positive days; **`P0D`/`PT0S`/`0` forbidden** |
+| `retention_period` | mandatory | ISO-8601 / positive days; **нулевые длительности запрещены**, включая compound zeros (`P0Y0M0DT0H0M0S`, `PT0H`, `P0Y0M0D`, …) |
 | `allowed_recipients` | mandatory | allowlisted `SYNTHETIC_RECIPIENT_*` |
 | `data_category` | mandatory | allowlisted synthetic enum |
 | `consent_id` + `consent_version` | **conditional** | mandatory iff `SYNTHETIC_CONSENT`; store-authoritative |
@@ -105,7 +114,7 @@ Default: `UNKNOWN`.
 
 ```bash
 cd services/api
-python -m pytest tests/test_p1_03_legal_profile_*.py -q   # 85 passed
+python -m pytest tests/test_p1_03_legal_profile_*.py -q   # 120 passed
 python -m pytest -q                                       # full suite
 ```
 
@@ -126,8 +135,8 @@ python -m pytest -q                                       # full suite
 | Путь | Роль |
 |------|------|
 | `packages/shared-schema/p1-03-legal-profile/` | JSON Schemas (P0D forbidden, SYNTHETIC_ACTIVE) |
-| `services/api/app/p1_03_legal_profile/` | Isolated package + registry + triggers |
-| `services/api/tests/test_p1_03_legal_profile_*.py` | Positive / negative / regression |
+| `services/api/app/p1_03_legal_profile/` | Isolated package + registry + triggers + cross-contour TypedRef links |
+| `services/api/tests/test_p1_03_legal_profile_*.py` | Positive / negative / regression / cross-contour |
 | `docs/ARCHITECTURE/P1-03_REPORT.md` | Этот отчёт |
 
 **Не тронуто:** `app.main`, `m02_test/*`, `P1-01_M02_TEST.md`, `P1-02_REPORT.md`, CHAMP-04, CHECKLIST-01.
