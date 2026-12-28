@@ -776,6 +776,22 @@ export function Step6({
   const tabShort = ["Документ", "Спортсмен", "Зритель"];
   return (
     <>
+      <div className={styles.tabs} role="tablist" aria-label="Предпросмотры">
+        {tabs.map((t, i) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={preview === t}
+            className={`${styles.tabBtn} ${preview === t ? styles.tabActive : ""}`}
+            onClick={() => setPreview(t)}
+          >
+            {tabShort[i]}
+          </button>
+        ))}
+      </div>
+      <P105ApiPreviews kind={preview} previews={previews} onJumpEdit={onJumpStep} />
+      <h3 className={styles.readinessHeading}>Готовность</h3>
       <ul className={styles.reasons}>
         <li>
           <span className={readiness.fields.ok ? styles.badgeOk : styles.badgeErr}>✓</span>
@@ -809,21 +825,6 @@ export function Step6({
           </div>
         </li>
       </ul>
-      <div className={styles.tabs} role="tablist">
-        {tabs.map((t, i) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={preview === t}
-            className={`${styles.tabBtn} ${preview === t ? styles.tabActive : ""}`}
-            onClick={() => setPreview(t)}
-          >
-            {tabShort[i]}
-          </button>
-        ))}
-      </div>
-      <P105ApiPreviews kind={preview} previews={previews} onJumpEdit={onJumpStep} />
       <label className={`${styles.choice} ${styles.choiceCompact}`}>
         <input
           type="checkbox"

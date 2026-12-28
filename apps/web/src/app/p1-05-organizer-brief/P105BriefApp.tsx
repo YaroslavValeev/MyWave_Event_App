@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   P105ApiError,
   ackPreview,
+  createBrief,
   createSession,
   deleteSession,
   fetchBrief,
@@ -120,18 +121,24 @@ export function P105BriefApp() {
         r.applies_to_disciplines.includes("*"),
     );
 
+  const wantEmpty = searchParams.get("empty") === "1";
+
   const loadBriefData = useCallback(async () => {
     const ctx = await fetchContext();
     const cats = await fetchCatalogs();
     setContext(ctx);
     setCatalogs(cats);
 
-    const list = await listBriefs();
     let payload: BriefPayload;
-    if (list.items?.length) {
-      payload = await fetchBrief(list.items[0].brief_id);
+    if (wantEmpty) {
+      payload = await createBrief();
     } else {
-      payload = await seedFixtureBrief(true);
+      const list = await listBriefs();
+      if (list.items?.length) {
+        payload = await fetchBrief(list.items[0].brief_id);
+      } else {
+        payload = await seedFixtureBrief(true);
+      }
     }
     applyPayload(payload, {
       setContent,
@@ -145,7 +152,8 @@ export function P105BriefApp() {
     setDirty(false);
     setSaveLabel(`Сохранено · v${payload.version}`);
     setReviewed(Boolean(payload.readiness.approval.preview_acked));
-  }, []);
+    setMaxReached(wantEmpty ? 1 : 6);
+  }, [wantEmpty]);
 
   useEffect(() => {
     if (!getStoredToken()) return;
