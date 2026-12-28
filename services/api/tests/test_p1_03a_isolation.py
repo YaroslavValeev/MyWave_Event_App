@@ -25,15 +25,15 @@ from app.p1_03a_approval_gate.fixtures import (
     TARGET_VERSION_A,
     make_approval_request,
     m02_org_ref_a,
+    new_session_store,
     prepare_gate_session,
-    scope_agent_a,
-    scope_owner_a,
     simulated_approve_command,
 )
-from app.p1_03a_approval_gate.store import (
-    create_approval_request,
-    decide,
-    execute_approved_action,
+from app.p1_03a_approval_gate.live_auth import (
+    create_approval_live,
+    decide_live,
+    execute_live,
+    issue_gate_bearer,
 )
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1] / "app" / "p1_03a_approval_gate"
@@ -111,19 +111,22 @@ def test_sqlite_triggers_block_update_delete_and_insert_or_replace():
     session = factory()
     prepare_gate_session(session)
     session.commit()
-    create_approval_request(
+    store = new_session_store()
+    agent = issue_gate_bearer(session, store, tenant="A", role="agent")
+    owner = issue_gate_bearer(session, store, tenant="A", role="owner")
+    create_approval_live(
         session,
+        store,
+        agent,
         make_approval_request(),
-        scope=scope_agent_a(session),
         m02_org_ref=m02_org_ref_a(),
     )
-    session.commit()
-    decide(session, simulated_approve_command(session), scope=scope_owner_a(session))
-    session.commit()
-    execute_approved_action(
+    decide_live(session, store, owner, simulated_approve_command(session))
+    execute_live(
         session,
+        store,
+        agent,
         "p1-03a-approval-a-001",
-        scope=scope_agent_a(session),
         idempotency_key="p1-03a-idem-immut",
         artifact_bytes=SYNTHETIC_ARTIFACT_BYTES,
         payload=SYNTHETIC_PAYLOAD,
