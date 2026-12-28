@@ -16,6 +16,7 @@ from app.m02_test.constants import (
     EVIDENCE_REVOKED_ID,
     ISSUER_A,
     ISSUER_A2,
+    ISSUER_ALT,
     ISSUER_B,
     ORG_A2_LOCAL_ID,
     ORG_A2_NAME,
@@ -26,6 +27,7 @@ from app.m02_test.constants import (
     PERSON_PENDING_LOCAL_ID,
     RESOLVE_MAPPING_SCOPE_LOCAL_ID,
     RESOURCE_A2_LOCAL_ID,
+    RESOURCE_ALT_LOCAL_ID,
     RESOURCE_A_LOCAL_ID,
     RESOURCE_B_LOCAL_ID,
     TENANT_A,
@@ -77,6 +79,41 @@ def _resolve_scope(issuer: str, tenant_id: str) -> TypedRef:
     )
 
 
+def _bound_evidence(
+    *,
+    evidence_id: str,
+    mapping_id: str,
+    issuer: str,
+    entity_type: str,
+    local_id: str,
+    tenant_id: str,
+    target_issuer: str,
+    target_entity_type: str,
+    target_local_id: str,
+    target_tenant_id: str,
+    issued_at: datetime,
+    valid_to: datetime,
+    status: str = "active",
+) -> ConfirmationEvidenceRow:
+    """Evidence row bound to one mapping_id and its source/target TypedRef pair."""
+    return ConfirmationEvidenceRow(
+        evidence_id=evidence_id,
+        status=status,
+        issued_at=issued_at,
+        valid_to=valid_to,
+        tenant_id=tenant_id,
+        mapping_id=mapping_id,
+        source_issuer=issuer,
+        source_entity_type=entity_type,
+        source_local_id=local_id,
+        source_tenant_id=tenant_id,
+        target_issuer=target_issuer,
+        target_entity_type=target_entity_type,
+        target_local_id=target_local_id,
+        target_tenant_id=target_tenant_id,
+    )
+
+
 def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> dict:
     """Populate orgs with local_id='7', same-tenant Org A2, and tenant-isolated grants."""
     moment = now or datetime.now(timezone.utc)
@@ -120,68 +157,87 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
                 tenant_id=TENANT_B,
                 relation="owns",
             ),
-            ConfirmationEvidenceRow(
+            _bound_evidence(
                 evidence_id=EVIDENCE_CONFIRMED_ID,
-                status="active",
+                mapping_id="mapping-org-a",
+                issuer=ISSUER_A,
+                entity_type="organization_id",
+                local_id=str(COLLIDING_LOCAL_ID),
+                tenant_id=TENANT_A,
+                target_issuer=ISSUER_A,
+                target_entity_type="organization_id",
+                target_local_id=str(COLLIDING_LOCAL_ID),
+                target_tenant_id=TENANT_A,
                 issued_at=past,
                 valid_to=future,
-                tenant_id=TENANT_A,
             ),
-            ConfirmationEvidenceRow(
-                evidence_id=EVIDENCE_REVOKED_ID,
-                status="revoked",
+            _bound_evidence(
+                evidence_id="evidence-confirmed-b-001",
+                mapping_id="mapping-org-b",
+                issuer=ISSUER_B,
+                entity_type="organization_id",
+                local_id=str(COLLIDING_LOCAL_ID),
+                tenant_id=TENANT_B,
+                target_issuer=ISSUER_B,
+                target_entity_type="organization_id",
+                target_local_id=str(COLLIDING_LOCAL_ID),
+                target_tenant_id=TENANT_B,
                 issued_at=past,
                 valid_to=future,
+            ),
+            _bound_evidence(
+                evidence_id=EVIDENCE_REVOKED_ID,
+                mapping_id="mapping-link-revoked-evidence",
+                issuer=ISSUER_A,
+                entity_type="user_id",
+                local_id="link-revoked-evidence",
                 tenant_id=TENANT_A,
+                target_issuer=ISSUER_A,
+                target_entity_type="person_id",
+                target_local_id=PERSON_CONFIRMED_LOCAL_ID,
+                target_tenant_id=TENANT_A,
+                issued_at=past,
+                valid_to=future,
+                status="revoked",
             ),
         ]
     )
 
-    # Org typed refs resolve to themselves.
-    for issuer, tenant, local in (
-        (ISSUER_A, TENANT_A, str(COLLIDING_LOCAL_ID)),
-        (ISSUER_B, TENANT_B, str(COLLIDING_LOCAL_ID)),
-    ):
-        session.add(
-            IdMappingRow(
-                issuer=issuer,
-                entity_type="organization_id",
-                local_id=local,
-                tenant_id=tenant,
-                target_issuer=issuer,
-                target_entity_type="organization_id",
-                target_local_id=local,
-                target_tenant_id=tenant,
-                link_status="confirmed",
-                confirmed_by="m02-test-operator",
-                confirmed_at=past,
-                confirmation_evidence_id=EVIDENCE_CONFIRMED_ID if tenant == TENANT_A else None,
-            )
+    # Org typed refs resolve to themselves. Each confirmed mapping has its own evidence.
+    session.add(
+        IdMappingRow(
+            mapping_id="mapping-org-a",
+            issuer=ISSUER_A,
+            entity_type="organization_id",
+            local_id=str(COLLIDING_LOCAL_ID),
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="organization_id",
+            target_local_id=str(COLLIDING_LOCAL_ID),
+            target_tenant_id=TENANT_A,
+            link_status="confirmed",
+            confirmed_by="m02-test-operator",
+            confirmed_at=past,
+            confirmation_evidence_id=EVIDENCE_CONFIRMED_ID,
         )
-        # Org B needs its own evidence in tenant B.
-        if tenant == TENANT_B:
-            session.add(
-                ConfirmationEvidenceRow(
-                    evidence_id="evidence-confirmed-b-001",
-                    status="active",
-                    issued_at=past,
-                    valid_to=future,
-                    tenant_id=TENANT_B,
-                )
-            )
-
-    # Fix Org B mapping evidence after evidence row exists.
-    session.flush()
-    org_b_map = (
-        session.query(IdMappingRow)
-        .filter(
-            IdMappingRow.issuer == ISSUER_B,
-            IdMappingRow.entity_type == "organization_id",
-            IdMappingRow.tenant_id == TENANT_B,
-        )
-        .one()
     )
-    org_b_map.confirmation_evidence_id = "evidence-confirmed-b-001"
+    session.add(
+        IdMappingRow(
+            mapping_id="mapping-org-b",
+            issuer=ISSUER_B,
+            entity_type="organization_id",
+            local_id=str(COLLIDING_LOCAL_ID),
+            tenant_id=TENANT_B,
+            target_issuer=ISSUER_B,
+            target_entity_type="organization_id",
+            target_local_id=str(COLLIDING_LOCAL_ID),
+            target_tenant_id=TENANT_B,
+            link_status="confirmed",
+            confirmed_by="m02-test-operator",
+            confirmed_at=past,
+            confirmation_evidence_id="evidence-confirmed-b-001",
+        )
+    )
 
     # Register org targets + person targets.
     session.add_all(
@@ -226,6 +282,7 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
 
     session.add(
         IdMappingRow(
+            mapping_id=None,
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-pending-user",
@@ -241,7 +298,24 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
         )
     )
     session.add(
+        _bound_evidence(
+            evidence_id="evidence-link-confirmed-user",
+            mapping_id="mapping-link-confirmed-user",
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="link-confirmed-user",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="person_id",
+            target_local_id=PERSON_CONFIRMED_LOCAL_ID,
+            target_tenant_id=TENANT_A,
+            issued_at=past,
+            valid_to=future,
+        )
+    )
+    session.add(
         IdMappingRow(
+            mapping_id="mapping-link-confirmed-user",
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-confirmed-user",
@@ -253,11 +327,12 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
             link_status="confirmed",
             confirmed_by="m02-test-operator",
             confirmed_at=past,
-            confirmation_evidence_id=EVIDENCE_CONFIRMED_ID,
+            confirmation_evidence_id="evidence-link-confirmed-user",
         )
     )
     session.add(
         IdMappingRow(
+            mapping_id="mapping-link-confirmed-no-evidence",
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-confirmed-no-evidence",
@@ -273,7 +348,24 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
         )
     )
     session.add(
+        _bound_evidence(
+            evidence_id="evidence-link-revoked-user",
+            mapping_id="mapping-link-revoked-user",
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="link-revoked-user",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="person_id",
+            target_local_id=PERSON_CONFIRMED_LOCAL_ID,
+            target_tenant_id=TENANT_A,
+            issued_at=past,
+            valid_to=future,
+        )
+    )
+    session.add(
         IdMappingRow(
+            mapping_id="mapping-link-revoked-user",
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-revoked-user",
@@ -285,11 +377,28 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
             link_status="revoked",
             confirmed_by="m02-test-operator",
             confirmed_at=past,
-            confirmation_evidence_id=EVIDENCE_CONFIRMED_ID,
+            confirmation_evidence_id="evidence-link-revoked-user",
+        )
+    )
+    session.add(
+        _bound_evidence(
+            evidence_id="evidence-link-future-confirmed",
+            mapping_id="mapping-link-future-confirmed",
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="link-future-confirmed",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="person_id",
+            target_local_id=PERSON_CONFIRMED_LOCAL_ID,
+            target_tenant_id=TENANT_A,
+            issued_at=past,
+            valid_to=future,
         )
     )
     session.add(
         IdMappingRow(
+            mapping_id="mapping-link-future-confirmed",
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-future-confirmed",
@@ -301,11 +410,12 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
             link_status="confirmed",
             confirmed_by="m02-test-operator",
             confirmed_at=moment + timedelta(days=7),
-            confirmation_evidence_id=EVIDENCE_CONFIRMED_ID,
+            confirmation_evidence_id="evidence-link-future-confirmed",
         )
     )
     session.add(
         IdMappingRow(
+            mapping_id="mapping-link-revoked-evidence",
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-revoked-evidence",
@@ -321,7 +431,24 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
         )
     )
     session.add(
+        _bound_evidence(
+            evidence_id="evidence-link-revoked-target",
+            mapping_id="mapping-link-revoked-target",
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="link-revoked-target",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="person_id",
+            target_local_id="person-revoked-target-001",
+            target_tenant_id=TENANT_A,
+            issued_at=past,
+            valid_to=future,
+        )
+    )
+    session.add(
         IdMappingRow(
+            mapping_id="mapping-link-revoked-target",
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-revoked-target",
@@ -333,11 +460,28 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
             link_status="confirmed",
             confirmed_by="m02-test-operator",
             confirmed_at=past,
-            confirmation_evidence_id=EVIDENCE_CONFIRMED_ID,
+            confirmation_evidence_id="evidence-link-revoked-target",
+        )
+    )
+    session.add(
+        _bound_evidence(
+            evidence_id="evidence-link-missing-target",
+            mapping_id="mapping-link-missing-target",
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="link-missing-target",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="person_id",
+            target_local_id="person-does-not-exist",
+            target_tenant_id=TENANT_A,
+            issued_at=past,
+            valid_to=future,
         )
     )
     session.add(
         IdMappingRow(
+            mapping_id="mapping-link-missing-target",
             issuer=ISSUER_A,
             entity_type="user_id",
             local_id="link-missing-target",
@@ -349,7 +493,7 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
             link_status="confirmed",
             confirmed_by="m02-test-operator",
             confirmed_at=past,
-            confirmation_evidence_id=EVIDENCE_CONFIRMED_ID,
+            confirmation_evidence_id="evidence-link-missing-target",
         )
     )
 
@@ -364,6 +508,16 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
                 organization_issuer=ISSUER_A,
                 organization_local_id=str(COLLIDING_LOCAL_ID),
                 title="Synthetic Doc Alpha",
+                event_id=EVENT_ID,
+            ),
+            ResourceRow(
+                issuer=ISSUER_ALT,
+                entity_type="document_id",
+                local_id=RESOURCE_ALT_LOCAL_ID,
+                tenant_id=TENANT_A,
+                organization_issuer=ISSUER_A,
+                organization_local_id=str(COLLIDING_LOCAL_ID),
+                title="Synthetic Doc Alpha Alt-Issuer Collision",
                 event_id=EVENT_ID,
             ),
             ResourceRow(

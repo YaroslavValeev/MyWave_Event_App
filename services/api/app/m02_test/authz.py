@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.m02_test.constants import RESOLVE_MAPPING_SCOPE_LOCAL_ID
+from app.m02_test.constants import ISSUER_A, RESOLVE_MAPPING_SCOPE_LOCAL_ID, TENANT_A
 from app.m02_test.models import AuthorityRow, EventRoleRow, MembershipRow, ResourceRow
 from app.m02_test.principal import SyntheticPrincipal
 from app.m02_test.typed_ref import BareIdError, TypedRef, parse_typed_ref, reject_bare_id
@@ -313,13 +313,26 @@ def find_authority(
     raise AuthzDenied("authority_missing", "no valid authority")
 
 
+def _coerce_resource_ref(resource_ref: TypedRef | dict[str, Any] | None) -> TypedRef:
+    if resource_ref is None:
+        raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
+    if isinstance(resource_ref, TypedRef):
+        return resource_ref
+    try:
+        return parse_typed_ref(resource_ref)
+    except BareIdError as exc:
+        raise AuthzDenied("invalid_typed_ref", str(exc)) from exc
+    except Exception as exc:
+        raise AuthzDenied("invalid_typed_ref", str(exc)) from exc
+
+
 def authorize_resource_read(
     session: Session,
     *,
     actor: TypedRef | None = None,
     actor_payload: Any = None,
     principal: SyntheticPrincipal | None = None,
-    resource_local_id: str,
+    resource_ref: TypedRef | dict[str, Any],
     resource_tenant_hint: str | None = None,
     event_id: str | None = None,
     organization_issuer: str | None = None,
@@ -328,9 +341,10 @@ def authorize_resource_read(
 ) -> ResourceRow:
     """Full server-side check for reading a synthetic resource.
 
+    Lookup requires the full TypedRef (issuer + entity_type + local_id + tenant_id).
     Resources are queried strictly within the actor/principal tenant.
-    Missing and foreign-tenant resources share the same external denial.
-    Membership is checked against the **resource owning organization**.
+    Missing, colliding-issuer, and foreign-tenant resources share the same
+    external denial. Membership is checked against the **resource owning organization**.
     """
     if principal is not None:
         actor_ref = principal.actor
@@ -348,25 +362,28 @@ def authorize_resource_read(
         raise AuthzDenied("unauthenticated", "actor/principal required")
 
     assert_issuer_tenant_present(actor_ref)
+    ref = _coerce_resource_ref(resource_ref)
 
-    # Hint that points outside principal tenant → uniform denial (no cross-tenant probe).
-    if resource_tenant_hint is not None and resource_tenant_hint != actor_ref.tenant_id:
+    # Ref tenant or hint that points outside principal tenant → uniform denial.
+    if ref.tenant_id != actor_ref.tenant_id:
+        raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
+    if resource_tenant_hint is not None and (
+        resource_tenant_hint != actor_ref.tenant_id or resource_tenant_hint != ref.tenant_id
+    ):
         raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
 
-    # Query ONLY within principal tenant — never reveal foreign existence.
+    # Query ONLY by full TypedRef within principal tenant — never reveal foreign existence.
     resource = (
         session.query(ResourceRow)
         .filter(
-            ResourceRow.local_id == str(resource_local_id),
+            ResourceRow.issuer == ref.issuer,
+            ResourceRow.entity_type == ref.entity_type,
+            ResourceRow.local_id == ref.normalized_local_id(),
             ResourceRow.tenant_id == actor_ref.tenant_id,
         )
         .one_or_none()
     )
     if resource is None:
-        raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
-
-    if actor_ref.issuer != resource.issuer:
-        # Same uniform external code to avoid leaking org/issuer details.
         raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
 
     # Membership against the resource's owning organization (not principal's default org).
@@ -397,7 +414,7 @@ def authorize_resource_read(
         at=at,
     )
 
-    resource_ref = TypedRef(
+    matched_ref = TypedRef(
         issuer=resource.issuer,
         entity_type=resource.entity_type,
         local_id=resource.local_id,
@@ -408,7 +425,7 @@ def authorize_resource_read(
         actor_ref,
         action="read_resource",
         tenant_id=resource.tenant_id,
-        resource=resource_ref,
+        resource=matched_ref,
         require_basis=True,
         require_explicit_resource_scope=True,
         at=at,
@@ -453,7 +470,12 @@ def shared_local_id_grants_no_access(session: Session, local_id: int | str) -> A
         authorize_resource_read(
             session,
             actor_payload={"user_id": local_id},
-            resource_local_id=str(local_id),
+            resource_ref=TypedRef(
+                issuer=ISSUER_A,
+                entity_type="document_id",
+                local_id=str(local_id),
+                tenant_id=TENANT_A,
+            ),
         )
     except AuthzDenied as exc:
         return AuthzDecision(False, exc.code, exc.message)

@@ -189,7 +189,7 @@ def read_resource(
         resource = authorize_resource_read(
             session,
             principal=principal,
-            resource_local_id=body.resource_local_id,
+            resource_ref=body.resource_ref,
             resource_tenant_hint=body.resource_tenant_id,
             event_id=body.event_id,
         )

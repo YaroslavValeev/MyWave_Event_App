@@ -21,9 +21,12 @@ from app.m02_test.constants import (
     EVENT_ID,
     ISSUER_A,
     ISSUER_A2,
+    ISSUER_ALT,
+    ISSUER_B,
     ORG_A2_LOCAL_ID,
     OTHER_EVENT_ID,
     RESOURCE_A2_LOCAL_ID,
+    RESOURCE_ALT_LOCAL_ID,
     RESOURCE_A_LOCAL_ID,
     RESOURCE_B_LOCAL_ID,
     TENANT_A,
@@ -58,14 +61,29 @@ def _actor_a() -> TypedRef:
     return user_ref(ISSUER_A, TENANT_A, USER_A_LOCAL_ID)
 
 
+def _resource_ref(
+    local_id=RESOURCE_A_LOCAL_ID,
+    issuer=ISSUER_A,
+    tenant_id=TENANT_A,
+    entity_type="document_id",
+) -> TypedRef:
+    return TypedRef(
+        issuer=issuer,
+        entity_type=entity_type,
+        local_id=local_id,
+        tenant_id=tenant_id,
+    )
+
+
 def test_positive_resource_read_same_tenant(m02_session: Session):
     resource = authorize_resource_read(
         m02_session,
         actor_payload=_actor_a().as_dict(),
-        resource_local_id=RESOURCE_A_LOCAL_ID,
+        resource_ref=_resource_ref(),
         at=NOW,
     )
     assert resource.tenant_id == TENANT_A
+    assert resource.issuer == ISSUER_A
     assert resource.organization_local_id == str(COLLIDING_LOCAL_ID)
 
 
@@ -74,12 +92,56 @@ def test_same_tenant_two_orgs_member_of_org1_denied_org2_resource(m02_session: S
         authorize_resource_read(
             m02_session,
             actor_payload=_actor_a().as_dict(),
-            resource_local_id=RESOURCE_A2_LOCAL_ID,
+            resource_ref=_resource_ref(local_id=RESOURCE_A2_LOCAL_ID),
             at=NOW,
         )
-    # Issuer differs (A vs A2) → uniform access_denied, or membership_missing
-    # if issuer matched somehow.
+    # Same issuer ISSUER_A, different owning org → membership_missing.
     assert exc.value.code == "membership_missing"
+
+
+def test_typed_ref_disambiguates_same_local_id_different_issuers(m02_session: Session):
+    """Same local_id + tenant, different issuers: lookup is by full TypedRef."""
+    resource = authorize_resource_read(
+        m02_session,
+        actor_payload=_actor_a().as_dict(),
+        resource_ref=_resource_ref(issuer=ISSUER_A, local_id=RESOURCE_A_LOCAL_ID),
+        at=NOW,
+    )
+    assert resource.issuer == ISSUER_A
+    assert resource.local_id == RESOURCE_A_LOCAL_ID
+    assert resource.title == "Synthetic Doc Alpha"
+
+    with pytest.raises(AuthzDenied) as exc:
+        authorize_resource_read(
+            m02_session,
+            actor_payload=_actor_a().as_dict(),
+            resource_ref=_resource_ref(
+                issuer=ISSUER_ALT,
+                local_id=RESOURCE_ALT_LOCAL_ID,
+            ),
+            at=NOW,
+        )
+    # Alt resource exists but actor A has no authority on it — must not return RESOURCE_A.
+    assert exc.value.code in {
+        "access_denied",
+        "authority_missing",
+        "authority_resource_mismatch",
+    }
+
+
+def test_wrong_issuer_typed_ref_does_not_return_colliding_resource(m02_session: Session):
+    with pytest.raises(AuthzDenied) as exc:
+        authorize_resource_read(
+            m02_session,
+            actor_payload=_actor_a().as_dict(),
+            resource_ref=_resource_ref(
+                issuer="m02-test-issuer-unknown",
+                local_id=RESOURCE_A_LOCAL_ID,
+            ),
+            at=NOW,
+        )
+    assert exc.value.code == "access_denied"
+    assert exc.value.message == "access denied"
 
 
 def test_document_scoped_authority_not_global_for_resolve(m02_session: Session):
@@ -127,7 +189,11 @@ def test_cross_tenant_uniform_access_denied(m02_session: Session):
         authorize_resource_read(
             m02_session,
             actor_payload=_actor_a().as_dict(),
-            resource_local_id=RESOURCE_B_LOCAL_ID,
+            resource_ref=_resource_ref(
+                local_id=RESOURCE_B_LOCAL_ID,
+                issuer=ISSUER_B,
+                tenant_id=TENANT_B,
+            ),
             resource_tenant_hint=TENANT_B,
             at=NOW,
         )
@@ -141,7 +207,7 @@ def test_missing_resource_same_code_as_cross_tenant(m02_session: Session):
         authorize_resource_read(
             m02_session,
             actor_payload=_actor_a().as_dict(),
-            resource_local_id="nope",
+            resource_ref=_resource_ref(local_id="nope"),
             at=NOW,
         )
     except AuthzDenied as exc:
@@ -150,7 +216,11 @@ def test_missing_resource_same_code_as_cross_tenant(m02_session: Session):
         authorize_resource_read(
             m02_session,
             actor_payload=_actor_a().as_dict(),
-            resource_local_id=RESOURCE_B_LOCAL_ID,
+            resource_ref=_resource_ref(
+                local_id=RESOURCE_B_LOCAL_ID,
+                issuer=ISSUER_B,
+                tenant_id=TENANT_B,
+            ),
             resource_tenant_hint=TENANT_B,
             at=NOW,
         )
@@ -164,7 +234,7 @@ def test_client_event_id_mismatch_denied(m02_session: Session):
         authorize_resource_read(
             m02_session,
             actor_payload=_actor_a().as_dict(),
-            resource_local_id=RESOURCE_A_LOCAL_ID,
+            resource_ref=_resource_ref(),
             event_id=OTHER_EVENT_ID,
             at=NOW,
         )
@@ -176,7 +246,7 @@ def test_missing_issuer_or_tenant_rejected(m02_session: Session):
         authorize_resource_read(
             m02_session,
             actor_payload={"user_id": "7"},
-            resource_local_id=RESOURCE_A_LOCAL_ID,
+            resource_ref=_resource_ref(),
             at=NOW,
         )
     assert exc.value.code == "bare_id_rejected"
@@ -328,7 +398,7 @@ def test_full_stack_denies_when_membership_revoked(m02_session: Session):
         authorize_resource_read(
             m02_session,
             actor_payload=actor.as_dict(),
-            resource_local_id=RESOURCE_A_LOCAL_ID,
+            resource_ref=_resource_ref(),
             at=NOW,
         )
     assert exc.value.code == "membership_revoked"
@@ -352,7 +422,7 @@ def test_full_stack_denies_when_event_role_wrong_on_read(m02_session: Session):
         authorize_resource_read(
             m02_session,
             actor_payload=actor.as_dict(),
-            resource_local_id=RESOURCE_A_LOCAL_ID,
+            resource_ref=_resource_ref(),
             at=NOW,
         )
     assert exc.value.code == "event_role_wrong_event"

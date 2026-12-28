@@ -9,6 +9,9 @@ COLLIDING_LOCAL_ID = "7"
 
 ISSUER_A = "m02-test-issuer-a"
 ISSUER_B = "m02-test-issuer-b"
+# Alternate issuer in TENANT_A used to prove TypedRef disambiguation when
+# local_id collides with RESOURCE_A_LOCAL_ID.
+ISSUER_ALT = "m02-test-issuer-alt"
 # Second org inside TENANT_A shares issuer A but a distinct organization_id.
 # (Proves membership is bound to owning organization_id, not merely tenant.)
 ISSUER_A2 = ISSUER_A
@@ -36,6 +39,8 @@ CREDENTIAL_B = "m02-synth-cred-beta-fixture-only"
 RESOURCE_A_LOCAL_ID = "res-a-0001"
 RESOURCE_A2_LOCAL_ID = "res-a2-0001"
 RESOURCE_B_LOCAL_ID = "res-b-0001"
+# Same local_id as RESOURCE_A, different issuer, same tenant — TypedRef collision fixture.
+RESOURCE_ALT_LOCAL_ID = RESOURCE_A_LOCAL_ID
 
 # Explicit authority scope for resolve_mapping (not a document resource).
 RESOLVE_MAPPING_SCOPE_LOCAL_ID = "scope:resolve_mapping"

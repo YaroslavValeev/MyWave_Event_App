@@ -54,7 +54,8 @@ class ResolveResponse(BaseModel):
 class ResourceReadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    resource_local_id: str = Field(..., min_length=1)
+    resource_ref: TypedRef
+    # Optional hint: must match principal tenant and resource_ref.tenant_id.
     resource_tenant_id: str | None = None
     event_id: str | None = None
     actor: dict[str, Any] | None = None

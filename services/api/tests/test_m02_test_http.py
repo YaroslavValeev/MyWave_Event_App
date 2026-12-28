@@ -12,9 +12,11 @@ from app.m02_test.constants import (
     CREDENTIAL_B,
     EVENT_ID,
     ISSUER_A,
+    ISSUER_ALT,
     ISSUER_B,
     OTHER_EVENT_ID,
     RESOURCE_A2_LOCAL_ID,
+    RESOURCE_ALT_LOCAL_ID,
     RESOURCE_A_LOCAL_ID,
     RESOURCE_B_LOCAL_ID,
     TENANT_A,
@@ -40,6 +42,20 @@ def _actor_b() -> dict:
         "entity_type": "user_id",
         "local_id": USER_B_LOCAL_ID,
         "tenant_id": TENANT_B,
+    }
+
+
+def _resource_ref(
+    local_id=RESOURCE_A_LOCAL_ID,
+    issuer=ISSUER_A,
+    tenant_id=TENANT_A,
+    entity_type="document_id",
+) -> dict:
+    return {
+        "issuer": issuer,
+        "entity_type": entity_type,
+        "local_id": local_id,
+        "tenant_id": tenant_id,
     }
 
 
@@ -125,7 +141,7 @@ def test_expired_session_token_401(m02_client: TestClient):
     resp = m02_client.post(
         "/m02-test/resources/read",
         headers=headers,
-        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+        json={"resource_ref": _resource_ref()},
     )
     assert resp.status_code == 401
 
@@ -137,7 +153,7 @@ def test_revoked_session_token_401(m02_client: TestClient):
     resp = m02_client.post(
         "/m02-test/resources/read",
         headers=headers,
-        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+        json={"resource_ref": _resource_ref()},
     )
     assert resp.status_code == 401
 
@@ -145,7 +161,7 @@ def test_revoked_session_token_401(m02_client: TestClient):
 def test_unauthenticated_resource_read_401(m02_client: TestClient):
     resp = m02_client.post(
         "/m02-test/resources/read",
-        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+        json={"resource_ref": _resource_ref()},
     )
     assert resp.status_code == 401
 
@@ -154,7 +170,7 @@ def test_http_positive_resource_read_org_a(m02_client: TestClient, headers_a: di
     resp = m02_client.post(
         "/m02-test/resources/read",
         headers=headers_a,
-        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+        json={"resource_ref": _resource_ref()},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["tenant_id"] == TENANT_A
@@ -164,7 +180,13 @@ def test_http_positive_resource_read_org_b(m02_client: TestClient, headers_b: di
     resp = m02_client.post(
         "/m02-test/resources/read",
         headers=headers_b,
-        json={"resource_local_id": RESOURCE_B_LOCAL_ID},
+        json={
+            "resource_ref": _resource_ref(
+                local_id=RESOURCE_B_LOCAL_ID,
+                issuer=ISSUER_B,
+                tenant_id=TENANT_B,
+            )
+        },
     )
     assert resp.status_code == 200, resp.text
 
@@ -176,7 +198,11 @@ def test_session_a_cannot_spoof_actor_b_in_body(m02_client: TestClient, headers_
         json={
             "actor": _actor_b(),
             "requester_tenant_id": TENANT_B,
-            "resource_local_id": RESOURCE_B_LOCAL_ID,
+            "resource_ref": _resource_ref(
+                local_id=RESOURCE_B_LOCAL_ID,
+                issuer=ISSUER_B,
+                tenant_id=TENANT_B,
+            ),
             "resource_tenant_id": TENANT_B,
         },
     )
@@ -189,13 +215,17 @@ def test_uniform_denial_missing_vs_cross_tenant(m02_client: TestClient, headers_
     missing = m02_client.post(
         "/m02-test/resources/read",
         headers=headers_a,
-        json={"resource_local_id": "does-not-exist-xyz"},
+        json={"resource_ref": _resource_ref(local_id="does-not-exist-xyz")},
     )
     foreign = m02_client.post(
         "/m02-test/resources/read",
         headers=headers_a,
         json={
-            "resource_local_id": RESOURCE_B_LOCAL_ID,
+            "resource_ref": _resource_ref(
+                local_id=RESOURCE_B_LOCAL_ID,
+                issuer=ISSUER_B,
+                tenant_id=TENANT_B,
+            ),
             "resource_tenant_id": TENANT_B,
         },
     )
@@ -212,10 +242,54 @@ def test_same_tenant_org1_cannot_read_org2_resource(
     resp = m02_client.post(
         "/m02-test/resources/read",
         headers=headers_a,
-        json={"resource_local_id": RESOURCE_A2_LOCAL_ID},
+        json={"resource_ref": _resource_ref(local_id=RESOURCE_A2_LOCAL_ID)},
     )
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "membership_missing"
+
+
+def test_http_typed_ref_disambiguates_colliding_local_id(
+    m02_client: TestClient, headers_a: dict
+):
+    ok = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers_a,
+        json={"resource_ref": _resource_ref()},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["issuer"] == ISSUER_A
+    assert ok.json()["title"] == "Synthetic Doc Alpha"
+
+    wrong = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers_a,
+        json={
+            "resource_ref": _resource_ref(
+                local_id=RESOURCE_ALT_LOCAL_ID,
+                issuer=ISSUER_ALT,
+            )
+        },
+    )
+    assert wrong.status_code == 403
+    assert "title" not in wrong.json()
+    assert wrong.json()["error"]["code"] in {
+        "access_denied",
+        "authority_missing",
+        "authority_resource_mismatch",
+    }
+
+    unknown = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers_a,
+        json={
+            "resource_ref": _resource_ref(
+                local_id=RESOURCE_A_LOCAL_ID,
+                issuer="m02-test-issuer-unknown",
+            )
+        },
+    )
+    assert unknown.status_code == 403
+    assert unknown.json()["error"]["code"] == "access_denied"
 
 
 def test_session_a_cannot_resolve_org_b_mapping(m02_client: TestClient, headers_a: dict):
@@ -242,7 +316,7 @@ def test_session_a_cannot_swap_event_id(m02_client: TestClient, headers_a: dict)
         "/m02-test/resources/read",
         headers=headers_a,
         json={
-            "resource_local_id": RESOURCE_A_LOCAL_ID,
+            "resource_ref": _resource_ref(),
             "event_id": OTHER_EVENT_ID,
         },
     )
@@ -401,7 +475,7 @@ def test_http_membership_revoked_403(m02_client: TestClient, headers_a: dict):
     resp = m02_client.post(
         "/m02-test/resources/read",
         headers=headers_a,
-        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+        json={"resource_ref": _resource_ref()},
     )
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "membership_revoked"

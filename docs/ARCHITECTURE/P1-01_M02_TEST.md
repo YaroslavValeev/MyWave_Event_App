@@ -9,7 +9,7 @@
 
 Построить **изолированный** тестовый контур идентичности и авторизации, который доказывает:
 
-1. Коллизия `local_id = 7` у двух организаций **не** означает общий доступ.
+1. Коллизия `local_id = "7"` у двух организаций **не** означает общий доступ.
 2. Bare ID (`user_id = 7` без `issuer` + `tenant_id`) **никогда** не принимается для resolve/access.
 3. `person_id` не выдаётся без подтверждённого линка.
 4. Mapping и authz строго tenant-scoped; cross-tenant → HTTP 403.
@@ -33,7 +33,7 @@
 {
   "issuer": "m02-test-issuer-a",
   "entity_type": "organization_id",
-  "local_id": 7,
+  "local_id": "7",
   "tenant_id": "m02-test-tenant-a"
 }
 ```
@@ -68,7 +68,7 @@ TypedRef различны → данные не пересекаются.
 |------|----------|
 | Bare ID `user_id=7` | 400/403 `bare_id_rejected` |
 | Shared/common ID без TypedRef | нет доступа |
-| Org A actor → Org B resource | HTTP 403 `cross_tenant_denied` |
+| Org A actor → Org B resource | HTTP 403 `access_denied` |
 | Source tenant ≠ principal tenant (P1-02) | 403 `access_denied` (без утечки существования) |
 | Missing / mismatched issuer\|tenant | отказ |
 | Нет membership | 403 `membership_missing` |
@@ -94,7 +94,8 @@ TypedRef различны → данные не пересекаются.
 ```bash
 cd services/api
 python -m pytest tests/test_m02_test_schemas.py tests/test_m02_test_id_collision.py \
-  tests/test_m02_test_authz.py tests/test_m02_test_http.py -q
+  tests/test_m02_test_authz.py tests/test_m02_test_http.py \
+  tests/test_m02_test_isolation.py -q
 python -m pytest -q
 ```
 

@@ -168,6 +168,11 @@ def _assert_confirmation_evidence(
             "confirmation_evidence_missing",
             "confirmation_evidence_id is required for confirmed mappings",
         )
+    if not row.mapping_id or not str(row.mapping_id).strip():
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            "mapping_id is required for confirmed mappings",
+        )
 
     evidence = (
         session.query(ConfirmationEvidenceRow)
@@ -194,10 +199,51 @@ def _assert_confirmation_evidence(
             "confirmation_evidence_invalid",
             f"confirmation evidence status is {evidence.status}",
         )
+
+    if not evidence.mapping_id or evidence.mapping_id != row.mapping_id:
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            "confirmation evidence is not bound to this mapping_id",
+        )
+    if not (
+        evidence.source_issuer == row.issuer
+        and evidence.source_entity_type == row.entity_type
+        and evidence.source_local_id == row.local_id
+        and evidence.source_tenant_id == row.tenant_id
+        and evidence.target_issuer == row.target_issuer
+        and evidence.target_entity_type == row.target_entity_type
+        and evidence.target_local_id == row.target_local_id
+        and evidence.target_tenant_id == row.target_tenant_id
+    ):
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            "confirmation evidence TypedRef pair does not match mapping",
+        )
+
+    if evidence.issued_at is None:
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            "confirmation evidence issued_at is required",
+        )
+    issued_at = evidence.issued_at
+    if issued_at.tzinfo is None:
+        # SQLite may drop tzinfo; treat stored values as UTC rather than reject seed.
+        issued_at = issued_at.replace(tzinfo=timezone.utc)
+    if issued_at > moment:
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            "confirmation evidence issued_at must not be in the future",
+        )
+
     if evidence.valid_to is not None:
         vt = evidence.valid_to if evidence.valid_to.tzinfo else evidence.valid_to.replace(
             tzinfo=timezone.utc
         )
+        if issued_at > vt:
+            raise MappingStatusError(
+                "confirmation_evidence_invalid",
+                "confirmation evidence issued_at must be <= valid_to",
+            )
         if moment > vt:
             raise MappingStatusError(
                 "confirmation_evidence_expired",
