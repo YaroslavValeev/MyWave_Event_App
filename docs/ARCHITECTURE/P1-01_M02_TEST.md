@@ -3,7 +3,7 @@
 **Источник:** FVLS-ECO-ADR-001 v0.2.3  
 **Задача:** `P1-01` / `M02-TEST`  
 **Дата:** 2026-12-28  
-**Статус:** реализация в feature-ветке (не production)
+**Статус:** принято как изолированный прототип ID; серверная авторизация ужесточена в **P1-02** (см. `P1-02_REPORT.md`)
 
 ## Цель
 
@@ -69,14 +69,18 @@ TypedRef различны → данные не пересекаются.
 | Bare ID `user_id=7` | 400/403 `bare_id_rejected` |
 | Shared/common ID без TypedRef | нет доступа |
 | Org A actor → Org B resource | HTTP 403 `cross_tenant_denied` |
-| `requester_tenant_id` ≠ source.tenant_id | 403 `tenant_scope_denied` |
+| Source tenant ≠ principal tenant (P1-02) | 403 `access_denied` (без утечки существования) |
 | Missing / mismatched issuer\|tenant | отказ |
 | Нет membership | 403 `membership_missing` |
 | Revoked / inactive membership | 403 |
 | Authority/membership expired | 403 `authority_expired` |
 | Authority/membership not yet valid | 403 `authority_not_yet_valid` |
+| Client `event_id` ≠ resource event (P1-02) | 403 `event_id_mismatch` |
 | Event role другого event | 403 `event_role_wrong_event` |
-| `person_id` при `link_status=pending` | 403 `person_id_unconfirmed` |
+| `person_id` / mapping без confirmed+evidence (P1-02) | 403 `link_not_confirmed` / `confirmation_evidence_missing` |
+
+> **P1-02:** HTTP больше не доверяет `actor` / `requester_tenant_id` из body.
+> Идентичность — только `Authorization: Bearer` (server-issued session).
 
 ## Расположение артефактов
 

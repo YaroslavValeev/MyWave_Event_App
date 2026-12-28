@@ -1,4 +1,13 @@
-"""TypedRef contract and bare-ID rejection for M02-TEST."""
+"""TypedRef contract and bare-ID rejection for M02-TEST.
+
+Pydantic ↔ JSON Schema parity rules (P1-02):
+- ``local_id`` may be a non-boolean ``int`` or a non-empty ``str`` (max 128).
+  Python ``bool`` is a subclass of ``int`` and MUST be rejected (no ``True``→``1``).
+- Lookup keys canonicalize via ``normalized_local_id()`` = ``str(local_id)``.
+  Therefore int ``7`` and str ``"7"`` intentionally share one canonical key;
+  this is documented and tested (not a silent accidental collision).
+- ``issuer`` / ``tenant_id``: non-empty after strip, max 128, no whitespace-only.
+"""
 
 from __future__ import annotations
 
@@ -8,16 +17,51 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.m02_test.constants import ENTITY_TYPES
 
+_LOCAL_ID_MAX = 128
+_ISSUER_TENANT_MAX = 128
+
+
+def _reject_bool(value: Any, field_name: str) -> None:
+    # bool is a subclass of int — must reject before any int coercion.
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must not be a boolean")
+
+
+def _validate_issuer_or_tenant(value: str, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    if value != value.strip():
+        raise ValueError(f"{field_name} must not have leading/trailing whitespace")
+    if not value.strip():
+        raise ValueError(f"{field_name} must be non-empty")
+    if len(value) > _ISSUER_TENANT_MAX:
+        raise ValueError(f"{field_name} must be at most {_ISSUER_TENANT_MAX} characters")
+    # Disallow pure whitespace / control-only after strip already covered;
+    # also reject embedded newlines for schema parity with pattern-ish intent.
+    if any(ch.isspace() for ch in value):
+        # Allow internal spaces only if we want — review asked for whitespace-only
+        # rejection. Internal spaces in issuer IDs are unusual; reject any whitespace.
+        raise ValueError(f"{field_name} must not contain whitespace")
+    return value
+
 
 class TypedRef(BaseModel):
     """Canonical typed reference: issuer + entity_type + local_id + tenant_id."""
 
     model_config = ConfigDict(extra="forbid")
 
-    issuer: str = Field(..., min_length=1, max_length=128)
+    issuer: str = Field(..., min_length=1, max_length=_ISSUER_TENANT_MAX)
     entity_type: str = Field(..., min_length=1, max_length=64)
     local_id: str | int
-    tenant_id: str = Field(..., min_length=1, max_length=128)
+    tenant_id: str = Field(..., min_length=1, max_length=_ISSUER_TENANT_MAX)
+
+    @field_validator("issuer", "tenant_id", mode="before")
+    @classmethod
+    def _issuer_tenant(cls, value: Any, info) -> str:  # type: ignore[no-untyped-def]
+        _reject_bool(value, info.field_name)
+        if not isinstance(value, str):
+            raise ValueError(f"{info.field_name} must be a string")
+        return _validate_issuer_or_tenant(value, info.field_name)
 
     @field_validator("entity_type")
     @classmethod
@@ -26,14 +70,31 @@ class TypedRef(BaseModel):
             raise ValueError(f"unknown entity_type: {value}")
         return value
 
-    @field_validator("local_id")
+    @field_validator("local_id", mode="before")
     @classmethod
-    def _non_empty_local_id(cls, value: str | int) -> str | int:
-        if isinstance(value, str) and not value.strip():
-            raise ValueError("local_id must be non-empty")
-        return value
+    def _strict_local_id(cls, value: Any) -> str | int:
+        _reject_bool(value, "local_id")
+        if isinstance(value, int):
+            # Canonical decimal form length check (no leading zeros concern for int).
+            as_str = str(value)
+            if len(as_str) > _LOCAL_ID_MAX:
+                raise ValueError(f"local_id must be at most {_LOCAL_ID_MAX} characters")
+            return value
+        if isinstance(value, str):
+            if not value.strip():
+                raise ValueError("local_id must be non-empty")
+            if len(value) > _LOCAL_ID_MAX:
+                raise ValueError(f"local_id must be at most {_LOCAL_ID_MAX} characters")
+            return value
+        raise ValueError("local_id must be a string or integer (not boolean)")
 
     def normalized_local_id(self) -> str:
+        """Canonical lookup key form.
+
+        Explicit policy (P1-02): int ``7`` and str ``\"7\"`` normalize to the
+        same key ``\"7\"``. Callers that need type-preserving equality must
+        compare ``local_id`` directly, not the normalized key.
+        """
         return str(self.local_id)
 
     def key(self) -> tuple[str, str, str, str]:
@@ -124,7 +185,7 @@ def parse_typed_ref(payload: Any) -> TypedRef:
 
 
 class ActorContext(BaseModel):
-    """Request actor identity for authz checks."""
+    """Request actor identity for authz checks (service-layer only)."""
 
     model_config = ConfigDict(extra="forbid")
 

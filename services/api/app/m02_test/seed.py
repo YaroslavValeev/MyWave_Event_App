@@ -289,7 +289,67 @@ def seed_m02_test_contour(session: Session, *, now: datetime | None = None) -> d
                 valid_from=past,
                 valid_to=future,
             ),
+            AuthorityRow(
+                actor_issuer=actor_b.issuer,
+                actor_entity_type=actor_b.entity_type,
+                actor_local_id=actor_b.normalized_local_id(),
+                actor_tenant_id=actor_b.tenant_id,
+                action="resolve_mapping",
+                basis="m02-test-policy:mapping-resolve",
+                tenant_id=TENANT_B,
+                valid_from=past,
+                valid_to=future,
+            ),
+            AuthorityRow(
+                actor_issuer=actor_b.issuer,
+                actor_entity_type=actor_b.entity_type,
+                actor_local_id=actor_b.normalized_local_id(),
+                actor_tenant_id=actor_b.tenant_id,
+                action="read_resource",
+                basis="m02-test-policy:org-member-read",
+                tenant_id=TENANT_B,
+                resource_issuer=ISSUER_B,
+                resource_entity_type="document_id",
+                resource_local_id="shared-local-7",
+                resource_tenant_id=TENANT_B,
+                valid_from=past,
+                valid_to=future,
+            ),
         ]
+    )
+
+    # Confirmed status WITHOUT evidence — must be rejected by resolution.
+    session.add(
+        IdMappingRow(
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="link-confirmed-no-evidence",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="person_id",
+            target_local_id="person-no-evidence-001",
+            target_tenant_id=TENANT_A,
+            link_status="confirmed",
+            confirmed_by=None,
+            confirmed_at=None,
+        )
+    )
+
+    # Revoked mapping (tenant A).
+    session.add(
+        IdMappingRow(
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="link-revoked-user",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_A,
+            target_entity_type="person_id",
+            target_local_id="person-revoked-001",
+            target_tenant_id=TENANT_A,
+            link_status="revoked",
+            confirmed_by="m02-test-operator",
+            confirmed_at=past,
+        )
     )
 
     session.flush()

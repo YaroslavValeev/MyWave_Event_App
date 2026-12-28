@@ -1,4 +1,13 @@
-"""Server-side authorization for the isolated M02-TEST contour."""
+"""Server-side authorization for the isolated M02-TEST contour (P1-02).
+
+Hardening vs P1-01:
+- Event is always derived from the protected resource; client ``event_id`` is
+  only a matching filter (mismatch → deny).
+- Event role must be in the allowed set for the requested action.
+- Membership must belong to the specific organization (issuer + local_id + tenant).
+- Authority requires non-empty basis, matching action, resource scope, and
+  validity window.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +18,16 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.m02_test.models import AuthorityRow, EventRoleRow, MembershipRow, ResourceRow
+from app.m02_test.principal import SyntheticPrincipal
 from app.m02_test.typed_ref import BareIdError, TypedRef, parse_typed_ref, reject_bare_id
+
+# Action → roles that are allowed to perform it (not merely "any role exists").
+ACTION_ALLOWED_ROLES: dict[str, frozenset[str]] = {
+    "read_resource": frozenset({"organizer", "judge", "operator", "viewer"}),
+    "resolve_mapping": frozenset({"organizer", "operator"}),
+    "read_person": frozenset({"organizer", "operator"}),
+    "manage_event": frozenset({"organizer"}),
+}
 
 
 class AuthzDenied(PermissionError):
@@ -79,22 +97,29 @@ def find_active_membership(
     actor: TypedRef,
     *,
     organization_tenant_id: str,
+    organization_issuer: str | None = None,
+    organization_local_id: str | None = None,
     at: datetime | None = None,
 ) -> MembershipRow:
+    """Require active membership bound to the specific org (when provided)."""
     moment = _now(at)
-    rows = (
-        session.query(MembershipRow)
-        .filter(
-            MembershipRow.actor_issuer == actor.issuer,
-            MembershipRow.actor_entity_type == actor.entity_type,
-            MembershipRow.actor_local_id == actor.normalized_local_id(),
-            MembershipRow.actor_tenant_id == actor.tenant_id,
-            MembershipRow.tenant_id == organization_tenant_id,
-        )
-        .all()
+    q = session.query(MembershipRow).filter(
+        MembershipRow.actor_issuer == actor.issuer,
+        MembershipRow.actor_entity_type == actor.entity_type,
+        MembershipRow.actor_local_id == actor.normalized_local_id(),
+        MembershipRow.actor_tenant_id == actor.tenant_id,
+        MembershipRow.tenant_id == organization_tenant_id,
     )
+    if organization_issuer is not None:
+        q = q.filter(MembershipRow.organization_issuer == organization_issuer)
+    if organization_local_id is not None:
+        q = q.filter(MembershipRow.organization_local_id == str(organization_local_id))
+    if organization_tenant_id is not None:
+        q = q.filter(MembershipRow.organization_tenant_id == organization_tenant_id)
+
+    rows = q.all()
     if not rows:
-        raise AuthzDenied("membership_missing", "no membership for actor in tenant")
+        raise AuthzDenied("membership_missing", "no membership for actor in organization/tenant")
 
     for row in rows:
         if row.status == "revoked":
@@ -105,16 +130,12 @@ def find_active_membership(
             continue
         return row
 
-    # Distinguish revoked / inactive / expired for clearer negatives.
     statuses = {r.status for r in rows}
-    if statuses == {"revoked"} or "revoked" in statuses and all(
-        r.status == "revoked" for r in rows
-    ):
+    if statuses == {"revoked"} or ("revoked" in statuses and all(r.status == "revoked" for r in rows)):
         raise AuthzDenied("membership_revoked", "membership is revoked")
     if all(r.status != "active" for r in rows):
         raise AuthzDenied("membership_inactive", "membership is not active")
 
-    # Active but outside validity window.
     for row in rows:
         if row.status == "active":
             vf = row.valid_from if row.valid_from.tzinfo else row.valid_from.replace(
@@ -138,8 +159,10 @@ def find_event_role(
     *,
     event_id: str,
     tenant_id: str,
+    action: str | None = None,
     at: datetime | None = None,
 ) -> EventRoleRow:
+    """Require a valid event role; if ``action`` given, role must be allowed for it."""
     moment = _now(at)
     rows = (
         session.query(EventRoleRow)
@@ -162,9 +185,23 @@ def find_event_role(
             "event role exists only for a different event",
         )
 
+    allowed_roles = ACTION_ALLOWED_ROLES.get(action) if action else None
+
     for row in matching:
-        if _in_window(row.valid_from, row.valid_to, moment):
-            return row
+        if not _in_window(row.valid_from, row.valid_to, moment):
+            continue
+        if allowed_roles is not None and row.role not in allowed_roles:
+            continue
+        return row
+
+    # Distinguish role-not-allowed vs validity window.
+    if allowed_roles is not None:
+        in_window = [r for r in matching if _in_window(r.valid_from, r.valid_to, moment)]
+        if in_window and all(r.role not in allowed_roles for r in in_window):
+            raise AuthzDenied(
+                "event_role_not_allowed",
+                f"event role not allowed for action {action}",
+            )
 
     for row in matching:
         if row.valid_from is not None:
@@ -190,6 +227,7 @@ def find_authority(
     action: str,
     tenant_id: str,
     resource: TypedRef | None = None,
+    require_basis: bool = True,
     at: datetime | None = None,
 ) -> AuthorityRow:
     moment = _now(at)
@@ -210,6 +248,8 @@ def find_authority(
 
     candidates: list[AuthorityRow] = []
     for row in rows:
+        if require_basis and (not row.basis or not str(row.basis).strip()):
+            continue
         if resource is not None and row.resource_local_id is not None:
             if not (
                 row.resource_issuer == resource.issuer
@@ -218,10 +258,27 @@ def find_authority(
                 and row.resource_tenant_id == resource.tenant_id
             ):
                 continue
+        elif resource is not None and row.resource_local_id is None:
+            # Tenant-wide authority (no resource scope) is acceptable for
+            # actions like resolve_mapping; for resource-scoped reads prefer
+            # matching resource when any scoped rows exist.
+            pass
         candidates.append(row)
 
     if not candidates:
-        raise AuthzDenied("authority_missing", f"no authority for action {action}")
+        # Distinguish missing basis vs wrong resource.
+        if require_basis and rows and all(not (r.basis and str(r.basis).strip()) for r in rows):
+            raise AuthzDenied("authority_basis_missing", "authority basis/ground is required")
+        raise AuthzDenied(
+            "authority_resource_mismatch",
+            f"no authority for action {action} on this resource",
+        )
+
+    # Prefer resource-scoped matches when resource is specified.
+    if resource is not None:
+        scoped = [r for r in candidates if r.resource_local_id is not None]
+        if scoped:
+            candidates = scoped
 
     for row in candidates:
         if _in_window(row.valid_from, row.valid_to, moment):
@@ -246,27 +303,39 @@ def find_authority(
 def authorize_resource_read(
     session: Session,
     *,
-    actor_payload: Any,
+    actor: TypedRef | None = None,
+    actor_payload: Any = None,
+    principal: SyntheticPrincipal | None = None,
     resource_local_id: str,
     resource_tenant_hint: str | None = None,
     event_id: str | None = None,
+    organization_issuer: str | None = None,
+    organization_local_id: str | None = None,
     at: datetime | None = None,
 ) -> ResourceRow:
     """Full server-side check for reading a synthetic resource.
 
-    Enforces: TypedRef completeness, tenant match, membership, event_role,
-    and authority validity. A shared/common local_id alone grants NO access.
+    Prefer ``principal`` (server-issued). ``actor_payload`` retained for
+    unit-level service tests only — HTTP layer must not pass client actor.
     """
-    actor = require_typed_actor(actor_payload)
-    assert_issuer_tenant_present(actor)
+    if principal is not None:
+        actor_ref = principal.actor
+        organization_issuer = organization_issuer or principal.organization_issuer
+        organization_local_id = organization_local_id or principal.organization_local_id
+    elif actor is not None:
+        actor_ref = actor
+    elif actor_payload is not None:
+        actor_ref = require_typed_actor(actor_payload)
+        if isinstance(actor_payload, dict) and set(actor_payload.keys()) <= {
+            "local_id",
+            "user_id",
+            "id",
+        }:
+            raise AuthzDenied("shared_id_no_access", "shared/common ID alone grants no access")
+    else:
+        raise AuthzDenied("unauthenticated", "actor/principal required")
 
-    # Common/bare local id alone — deliberately insufficient.
-    if isinstance(actor_payload, dict) and set(actor_payload.keys()) <= {
-        "local_id",
-        "user_id",
-        "id",
-    }:
-        raise AuthzDenied("shared_id_no_access", "shared/common ID alone grants no access")
+    assert_issuer_tenant_present(actor_ref)
 
     q = session.query(ResourceRow).filter(ResourceRow.local_id == str(resource_local_id))
     if resource_tenant_hint:
@@ -276,8 +345,7 @@ def authorize_resource_read(
     if not resources:
         raise AuthzDenied("resource_not_found", "resource not found in scope")
 
-    # If multiple tenants share the same local_id, pick only actor's tenant.
-    same_tenant = [r for r in resources if r.tenant_id == actor.tenant_id]
+    same_tenant = [r for r in resources if r.tenant_id == actor_ref.tenant_id]
     if not same_tenant:
         raise AuthzDenied(
             "cross_tenant_denied",
@@ -285,10 +353,9 @@ def authorize_resource_read(
         )
     resource = same_tenant[0]
 
-    assert_tenant_match(actor, resource.tenant_id)
+    assert_tenant_match(actor_ref, resource.tenant_id)
 
-    # Issuer on resource must align with actor's org issuer for this contour.
-    if actor.issuer != resource.issuer:
+    if actor_ref.issuer != resource.issuer:
         raise AuthzDenied(
             "issuer_mismatch",
             "issuer mismatch between actor and resource",
@@ -296,17 +363,27 @@ def authorize_resource_read(
 
     find_active_membership(
         session,
-        actor,
+        actor_ref,
         organization_tenant_id=resource.tenant_id,
+        organization_issuer=organization_issuer or resource.issuer,
+        organization_local_id=organization_local_id,
         at=at,
     )
 
-    target_event = event_id or resource.event_id
+    # Event ALWAYS from the protected resource. Client event_id is a filter only.
+    resource_event = resource.event_id
+    if event_id is not None and event_id != resource_event:
+        raise AuthzDenied(
+            "event_id_mismatch",
+            "client event_id does not match the protected resource event",
+        )
+
     find_event_role(
         session,
-        actor,
-        event_id=target_event,
+        actor_ref,
+        event_id=resource_event,
         tenant_id=resource.tenant_id,
+        action="read_resource",
         at=at,
     )
 
@@ -318,14 +395,41 @@ def authorize_resource_read(
     )
     find_authority(
         session,
-        actor,
+        actor_ref,
         action="read_resource",
         tenant_id=resource.tenant_id,
         resource=resource_ref,
+        require_basis=True,
         at=at,
     )
 
     return resource
+
+
+def authorize_resolve_mapping(
+    session: Session,
+    principal: SyntheticPrincipal,
+    *,
+    at: datetime | None = None,
+) -> None:
+    """Require membership + resolve_mapping authority for the principal's tenant."""
+    find_active_membership(
+        session,
+        principal.actor,
+        organization_tenant_id=principal.tenant_id,
+        organization_issuer=principal.organization_issuer,
+        organization_local_id=principal.organization_local_id,
+        at=at,
+    )
+    find_authority(
+        session,
+        principal.actor,
+        action="resolve_mapping",
+        tenant_id=principal.tenant_id,
+        resource=None,
+        require_basis=True,
+        at=at,
+    )
 
 
 def shared_local_id_grants_no_access(session: Session, local_id: int | str) -> AuthzDecision:

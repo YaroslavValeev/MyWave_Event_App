@@ -1,4 +1,4 @@
-"""P1-01 M02-TEST: membership / event_role / authority enforcement."""
+"""P1-02 M02-TEST: membership / event_role / authority enforcement."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from app.m02_test.authz import (
     shared_local_id_grants_no_access,
 )
 from app.m02_test.constants import (
+    COLLIDING_LOCAL_ID,
     EVENT_ID,
     ISSUER_A,
     OTHER_EVENT_ID,
@@ -36,7 +37,7 @@ NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
 
 @pytest.fixture()
 def m02_session():
-    engine = create_m02_test_engine("sqlite://")
+    engine = create_m02_test_engine("sqlite:///:memory:")
     init_m02_test_db(engine)
     factory = make_session_factory(engine)
     session = factory()
@@ -58,6 +59,8 @@ def test_positive_resource_read_same_tenant(m02_session: Session):
         m02_session,
         actor_payload=_actor_a().as_dict(),
         resource_local_id=RESOURCE_A_LOCAL_ID,
+        organization_issuer=ISSUER_A,
+        organization_local_id=str(COLLIDING_LOCAL_ID),
         at=NOW,
     )
     assert resource.tenant_id == TENANT_A
@@ -82,8 +85,46 @@ def test_cross_tenant_access_denied(m02_session: Session):
     assert exc.value.code == "cross_tenant_denied"
 
 
+def test_client_event_id_mismatch_denied(m02_session: Session):
+    """Client event_id is a filter only — must match resource.event_id."""
+    with pytest.raises(AuthzDenied) as exc:
+        authorize_resource_read(
+            m02_session,
+            actor_payload=_actor_a().as_dict(),
+            resource_local_id=RESOURCE_A_LOCAL_ID,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
+            event_id=OTHER_EVENT_ID,
+            at=NOW,
+        )
+    assert exc.value.code == "event_id_mismatch"
+
+
+def test_resource_event_used_not_client_override(m02_session: Session):
+    """Even if actor has role on OTHER_EVENT, resource event still governs."""
+    actor = _actor_a()
+    add_event_role(
+        m02_session,
+        actor=actor,
+        event_id=OTHER_EVENT_ID,
+        valid_from=NOW - timedelta(days=1),
+        valid_to=NOW + timedelta(days=1),
+    )
+    m02_session.commit()
+    with pytest.raises(AuthzDenied) as exc:
+        authorize_resource_read(
+            m02_session,
+            actor_payload=actor.as_dict(),
+            resource_local_id=RESOURCE_A_LOCAL_ID,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
+            event_id=OTHER_EVENT_ID,
+            at=NOW,
+        )
+    assert exc.value.code == "event_id_mismatch"
+
+
 def test_issuer_mismatch_denied(m02_session: Session):
-    # Actor claims issuer B while carrying tenant A identity fields inconsistently.
     bad = {
         "issuer": "m02-test-issuer-b",
         "entity_type": "user_id",
@@ -122,6 +163,22 @@ def test_membership_missing(m02_session: Session):
             m02_session,
             stranger,
             organization_tenant_id=TENANT_A,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
+            at=NOW,
+        )
+    assert exc.value.code == "membership_missing"
+
+
+def test_membership_wrong_organization(m02_session: Session):
+    actor = _actor_a()
+    with pytest.raises(AuthzDenied) as exc:
+        find_active_membership(
+            m02_session,
+            actor,
+            organization_tenant_id=TENANT_A,
+            organization_issuer=ISSUER_A,
+            organization_local_id="wrong-org-id",
             at=NOW,
         )
     assert exc.value.code == "membership_missing"
@@ -129,7 +186,6 @@ def test_membership_missing(m02_session: Session):
 
 def test_membership_revoked(m02_session: Session):
     actor = user_ref(ISSUER_A, TENANT_A, "u-revoked")
-    # Remove any chance of seed membership; add revoked only.
     add_negative_membership(m02_session, actor=actor, status="revoked")
     m02_session.commit()
     with pytest.raises(AuthzDenied) as exc:
@@ -137,6 +193,8 @@ def test_membership_revoked(m02_session: Session):
             m02_session,
             actor,
             organization_tenant_id=TENANT_A,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
             at=NOW,
         )
     assert exc.value.code == "membership_revoked"
@@ -151,6 +209,8 @@ def test_membership_inactive(m02_session: Session):
             m02_session,
             actor,
             organization_tenant_id=TENANT_A,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
             at=NOW,
         )
     assert exc.value.code == "membership_inactive"
@@ -171,6 +231,8 @@ def test_membership_expired(m02_session: Session):
             m02_session,
             actor,
             organization_tenant_id=TENANT_A,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
             at=NOW,
         )
     assert exc.value.code == "authority_expired"
@@ -191,6 +253,8 @@ def test_membership_not_yet_valid(m02_session: Session):
             m02_session,
             actor,
             organization_tenant_id=TENANT_A,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
             at=NOW,
         )
     assert exc.value.code == "authority_not_yet_valid"
@@ -204,9 +268,33 @@ def test_event_role_wrong_event(m02_session: Session):
             actor,
             event_id=OTHER_EVENT_ID,
             tenant_id=TENANT_A,
+            action="read_resource",
             at=NOW,
         )
     assert exc.value.code == "event_role_wrong_event"
+
+
+def test_event_role_not_allowed_for_action(m02_session: Session):
+    actor = user_ref(ISSUER_A, TENANT_A, "u-viewer-only")
+    add_event_role(
+        m02_session,
+        actor=actor,
+        event_id=EVENT_ID,
+        role="viewer",
+        valid_from=NOW - timedelta(days=1),
+        valid_to=NOW + timedelta(days=1),
+    )
+    m02_session.commit()
+    with pytest.raises(AuthzDenied) as exc:
+        find_event_role(
+            m02_session,
+            actor,
+            event_id=EVENT_ID,
+            tenant_id=TENANT_A,
+            action="manage_event",
+            at=NOW,
+        )
+    assert exc.value.code == "event_role_not_allowed"
 
 
 def test_event_role_expired(m02_session: Session):
@@ -225,6 +313,7 @@ def test_event_role_expired(m02_session: Session):
             actor,
             event_id=EVENT_ID,
             tenant_id=TENANT_A,
+            action="read_resource",
             at=NOW,
         )
     assert exc.value.code == "authority_expired"
@@ -246,6 +335,7 @@ def test_event_role_not_yet_valid(m02_session: Session):
             actor,
             event_id=EVENT_ID,
             tenant_id=TENANT_A,
+            action="read_resource",
             at=NOW,
         )
     assert exc.value.code == "authority_not_yet_valid"
@@ -295,8 +385,67 @@ def test_authority_not_yet_valid(m02_session: Session):
     assert exc.value.code == "authority_not_yet_valid"
 
 
+def test_authority_wrong_action(m02_session: Session):
+    actor = _actor_a()
+    with pytest.raises(AuthzDenied) as exc:
+        find_authority(
+            m02_session,
+            actor,
+            action="manage_event",
+            tenant_id=TENANT_A,
+            at=NOW,
+        )
+    assert exc.value.code == "authority_missing"
+
+
+def test_authority_wrong_resource(m02_session: Session):
+    actor = _actor_a()
+    wrong = TypedRef(
+        issuer=ISSUER_A,
+        entity_type="document_id",
+        local_id="res-does-not-exist",
+        tenant_id=TENANT_A,
+    )
+    with pytest.raises(AuthzDenied) as exc:
+        find_authority(
+            m02_session,
+            actor,
+            action="read_resource",
+            tenant_id=TENANT_A,
+            resource=wrong,
+            at=NOW,
+        )
+    assert exc.value.code in {"authority_resource_mismatch", "authority_missing"}
+
+
+def test_authority_empty_basis_rejected(m02_session: Session):
+    actor = user_ref(ISSUER_A, TENANT_A, "u-no-basis")
+    row = AuthorityRow(
+        actor_issuer=actor.issuer,
+        actor_entity_type=actor.entity_type,
+        actor_local_id=actor.normalized_local_id(),
+        actor_tenant_id=actor.tenant_id,
+        action="read_resource",
+        basis="   ",
+        tenant_id=TENANT_A,
+        valid_from=NOW - timedelta(days=1),
+        valid_to=NOW + timedelta(days=1),
+    )
+    m02_session.add(row)
+    m02_session.commit()
+    with pytest.raises(AuthzDenied) as exc:
+        find_authority(
+            m02_session,
+            actor,
+            action="read_resource",
+            tenant_id=TENANT_A,
+            require_basis=True,
+            at=NOW,
+        )
+    assert exc.value.code == "authority_basis_missing"
+
+
 def test_full_stack_denies_when_event_role_wrong_on_read(m02_session: Session):
-    # Wipe seeded event role for actor_a and attach wrong-event role only.
     actor = _actor_a()
     m02_session.query(EventRoleRow).filter(
         EventRoleRow.actor_local_id == actor.normalized_local_id(),
@@ -315,6 +464,8 @@ def test_full_stack_denies_when_event_role_wrong_on_read(m02_session: Session):
             m02_session,
             actor_payload=actor.as_dict(),
             resource_local_id=RESOURCE_A_LOCAL_ID,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
             at=NOW,
         )
     assert exc.value.code == "event_role_wrong_event"
@@ -332,6 +483,8 @@ def test_full_stack_denies_when_membership_revoked(m02_session: Session):
             m02_session,
             actor_payload=actor.as_dict(),
             resource_local_id=RESOURCE_A_LOCAL_ID,
+            organization_issuer=ISSUER_A,
+            organization_local_id=str(COLLIDING_LOCAL_ID),
             at=NOW,
         )
     assert exc.value.code == "membership_revoked"

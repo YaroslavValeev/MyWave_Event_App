@@ -1,4 +1,4 @@
-"""P1-01 M02-TEST: Org A / Org B local_id=7 collision and mapping isolation."""
+"""P1-02 M02-TEST: Org A / Org B local_id=7 collision and mapping isolation."""
 
 from __future__ import annotations
 
@@ -13,9 +13,10 @@ from app.m02_test.constants import (
     TENANT_B,
 )
 from app.m02_test.db import create_m02_test_engine, init_m02_test_db, make_session_factory
-from app.m02_test.models import OrganizationRow, OrganizationTenantLinkRow
+from app.m02_test.models import IdMappingRow, OrganizationRow, OrganizationTenantLinkRow
 from app.m02_test.resolution import (
     MappingNotFoundError,
+    MappingStatusError,
     PersonIdProtectionError,
     TenantScopeError,
     expose_person_id,
@@ -27,7 +28,7 @@ from app.m02_test.typed_ref import BareIdError, parse_typed_ref
 
 @pytest.fixture()
 def m02_session():
-    engine = create_m02_test_engine("sqlite://")
+    engine = create_m02_test_engine("sqlite:///:memory:")
     init_m02_test_db(engine)
     factory = make_session_factory(engine)
     session = factory()
@@ -84,13 +85,15 @@ def test_resolve_org_mapping_tenant_scoped(m02_session: Session):
 
 
 def test_resolve_does_not_leak_other_tenant_mapping(m02_session: Session):
-    # Ask for Org A ref but with Org B tenant — denied, no leak.
-    with pytest.raises(TenantScopeError):
+    # Ask for Org A ref but with Org B tenant — uniform denial, no leak.
+    with pytest.raises(TenantScopeError) as exc:
         resolve_mapping(
             m02_session,
             source=org_ref(ISSUER_A, TENANT_A).as_dict(),
             requester_tenant_id=TENANT_B,
         )
+    assert exc.value.code == "access_denied"
+    assert exc.value.message == "access denied"
 
 
 def test_resolve_with_wrong_issuer_tenant_pair(m02_session: Session):
@@ -117,6 +120,21 @@ def test_bare_id_rejected_for_resolution(m02_session: Session):
         )
 
 
+def test_pending_link_rejected_by_default(m02_session: Session):
+    with pytest.raises(MappingStatusError) as exc:
+        resolve_mapping(
+            m02_session,
+            source={
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-pending-user",
+                "tenant_id": TENANT_A,
+            },
+            requester_tenant_id=TENANT_A,
+        )
+    assert exc.value.code == "link_not_confirmed"
+
+
 def test_person_id_not_exposed_when_pending(m02_session: Session):
     result = resolve_mapping(
         m02_session,
@@ -127,10 +145,61 @@ def test_person_id_not_exposed_when_pending(m02_session: Session):
             "tenant_id": TENANT_A,
         },
         requester_tenant_id=TENANT_A,
+        require_confirmed=False,
     )
     assert result.link_status == "pending"
     with pytest.raises(PersonIdProtectionError):
         expose_person_id(result)
+
+
+def test_confirmed_without_evidence_rejected(m02_session: Session):
+    with pytest.raises(MappingStatusError) as exc:
+        resolve_mapping(
+            m02_session,
+            source={
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-confirmed-no-evidence",
+                "tenant_id": TENANT_A,
+            },
+            requester_tenant_id=TENANT_A,
+        )
+    assert exc.value.code == "confirmation_evidence_missing"
+
+
+def test_cross_tenant_target_forbidden(m02_session: Session):
+    from datetime import datetime, timezone
+
+    # Inject a malicious mapping with target in another tenant.
+    m02_session.add(
+        IdMappingRow(
+            issuer=ISSUER_A,
+            entity_type="user_id",
+            local_id="cross-tenant-target",
+            tenant_id=TENANT_A,
+            target_issuer=ISSUER_B,
+            target_entity_type="person_id",
+            target_local_id="leaked-person",
+            target_tenant_id=TENANT_B,
+            link_status="confirmed",
+            confirmed_by="m02-test-operator",
+            confirmed_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+    )
+    m02_session.commit()
+
+    with pytest.raises(TenantScopeError) as exc:
+        resolve_mapping(
+            m02_session,
+            source={
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "cross-tenant-target",
+                "tenant_id": TENANT_A,
+            },
+            requester_tenant_id=TENANT_A,
+        )
+    assert exc.value.code == "access_denied"
 
 
 def test_person_id_exposed_when_confirmed(m02_session: Session):
