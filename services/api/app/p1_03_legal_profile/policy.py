@@ -8,6 +8,7 @@ from app.p1_03_legal_profile.constants import (
     ACTIVE_STATUS,
     AUTHORIZED_SIGNER_ROLES,
     CONSENT_REQUIRED_BASES,
+    INDEPENDENT_STATUSES,
     REAL_PII_MARKERS,
 )
 from app.p1_03_legal_profile.errors import (
@@ -25,7 +26,47 @@ from app.p1_03_legal_profile.errors import (
     RealPiiForbidden,
     RevokedAuthority,
     RevokedProfile,
+    StatusMatrixDenied,
 )
+
+# Explicit required-status matrix per action. Empty mapping = no five-status
+# confirmation requirement (metadata read still blocks REVOKED commit_state).
+_FIVE_ACTIVE = {
+    "registration_status": frozenset({ACTIVE_STATUS}),
+    "accreditation_status": frozenset({ACTIVE_STATUS}),
+    "authority_status": frozenset({ACTIVE_STATUS}),
+    "pd_operator_status": frozenset({ACTIVE_STATUS}),
+    "technical_activation_status": frozenset({ACTIVE_STATUS}),
+}
+
+ACTION_STATUS_MATRIX: dict[str, dict[str, frozenset[str]]] = {
+    "read_profile_metadata": {},
+    "authorize_processing": dict(_FIVE_ACTIVE),
+    "transfer_or_disclose": dict(_FIVE_ACTIVE),
+    "execute_synthetic_action": dict(_FIVE_ACTIVE),
+}
+
+
+def assert_action_status_matrix(profile: LegalProfile, action: str) -> None:
+    """Enforce independent five-status confirmation for the given action.
+
+    UNKNOWN / DRAFT / REVOKED (and any non-allowed value) are blocked wherever
+    the matrix requires confirmation. Statuses never collapse into each other.
+    """
+    if action not in ACTION_STATUS_MATRIX:
+        raise AllowlistDenied(f"unknown action for status matrix: {action!r}")
+    required = ACTION_STATUS_MATRIX[action]
+    if not required:
+        return
+    for field in INDEPENDENT_STATUSES:
+        allowed = required.get(field)
+        if allowed is None:
+            continue
+        actual = getattr(profile, field)
+        if actual not in allowed:
+            raise StatusMatrixDenied(
+                f"{action} requires {field} in {sorted(allowed)}, got {actual!r}"
+            )
 from app.p1_03_legal_profile.schemas import ConsentVersion, LegalProfile, ServerScope
 
 

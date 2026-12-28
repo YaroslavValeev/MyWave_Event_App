@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from pydantic import ValidationError
 
+from sqlalchemy import select
+
 from app.p1_03_legal_profile.constants import (
     CONSENT_ID_A,
     CONSENT_VERSION_A,
@@ -21,6 +23,7 @@ from app.p1_03_legal_profile.constants import (
     PURPOSE_EVENT_OPS,
     RECIPIENT_ORG_A,
     RECIPIENT_ORG_B,
+    SIGNER_A,
     SUBJECT_A,
     SUBJECT_B,
     TENANT_A,
@@ -43,16 +46,19 @@ from app.p1_03_legal_profile.errors import (
     OrgLegalEntityMismatch,
     RevokedAuthority,
     RevokedProfile,
+    StatusMatrixDenied,
 )
 from app.p1_03_legal_profile.fixtures import (
     make_consent,
     make_evidence,
+    make_fully_active_contract_profile,
     make_fully_active_synthetic_profile,
     make_profile,
     make_signer,
     prepare_session,
     scope_a,
 )
+from app.p1_03_legal_profile.models import AuthorityRegistryRow
 from app.p1_03_legal_profile.registry import break_entity_link, revoke_evidence
 from app.p1_03_legal_profile.schemas import EvidenceRef, ServerScope
 from app.p1_03_legal_profile.store import (
@@ -87,7 +93,7 @@ def session():
 
 def test_official_release_forbidden_even_when_fully_active(session):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises(OfficialReleaseForbidden):
         request_official_release(session, profile.profile_id)
 
@@ -111,7 +117,7 @@ def test_consent_required_when_basis_is_consent():
 
 def test_transfer_without_consent_on_consent_basis_denied(session):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises(ConsentRequired):
         transfer_or_disclose(
             session,
@@ -124,7 +130,7 @@ def test_transfer_without_consent_on_consent_basis_denied(session):
 def test_client_spoofed_consent_object_ignored_missing_store(session):
     """Never trust client consent — missing store row → ConsentNotFound."""
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises(ConsentNotFound):
         authorize_processing(
             session,
@@ -138,7 +144,7 @@ def test_client_spoofed_consent_object_ignored_missing_store(session):
 @pytest.mark.parametrize("status", ["DRAFT", "UNKNOWN", "EXPIRED", "REVOKED"])
 def test_inactive_consent_statuses_rejected(session, status):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     now = datetime.now(timezone.utc)
     consent = make_consent(status=status)
     if status == "EXPIRED":
@@ -169,7 +175,7 @@ def test_inactive_consent_statuses_rejected(session, status):
 
 def test_expired_consent_expires_at_denied(session):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     now = datetime.now(timezone.utc)
     store_consent(
         session,
@@ -191,7 +197,7 @@ def test_expired_consent_expires_at_denied(session):
 
 def test_foreign_consent_reuse_denied(session):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     # Store a consent bound to wrong tenant
     store_consent(session, make_consent(tenant_id=TENANT_B, organization_id=ORG_B))
     with pytest.raises(ForeignConsentReuse):
@@ -206,7 +212,7 @@ def test_foreign_consent_reuse_denied(session):
 
 def test_foreign_consent_purpose_and_subject(session):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     store_consent(session, make_consent(purpose=PURPOSE_AUDIT))
     with pytest.raises(ForeignConsentReuse):
         authorize_processing(
@@ -223,7 +229,7 @@ def test_foreign_consent_purpose_and_subject(session):
 @pytest.mark.parametrize("status", ["UNKNOWN", "DRAFT"])
 def test_unknown_and_draft_authority_rejected_for_processing(session, status):
     profile = make_profile(signer_authority=make_signer(status=status))
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises(InactiveAuthority):
         authorize_processing(session, profile.profile_id, scope=scope_a())
 
@@ -237,21 +243,21 @@ def test_expired_signer_authority_denied(session):
             valid_to=now - timedelta(days=1),
         )
     )
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises((ExpiredAuthority, InactiveAuthority)):
         authorize_processing(session, profile.profile_id, scope=scope_a(), now=now)
 
 
 def test_revoked_signer_authority_denied(session):
     profile = make_profile(signer_authority=make_signer(status="REVOKED"))
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises(RevokedAuthority):
         authorize_processing(session, profile.profile_id, scope=scope_a())
 
 
 def test_metadata_read_allowed_with_draft_authority(session):
     profile = make_profile(signer_authority=make_signer(status="DRAFT"))
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     meta = read_profile_metadata(session, profile.profile_id, scope=scope_a())
     assert meta.signer_authority.status == "DRAFT"
 
@@ -281,7 +287,7 @@ def test_unknown_legal_entity_rejected_at_schema():
 def test_revoked_evidence_cannot_activate(session):
     revoke_evidence(session, EVIDENCE_CHARTER_A)
     with pytest.raises(EvidenceRejected):
-        commit_profile(session, make_profile())
+        commit_profile(session, make_profile(), scope=scope_a())
 
 
 def test_broken_entity_link_rejected(session):
@@ -293,7 +299,7 @@ def test_broken_entity_link_rejected(session):
         tenant_id=TENANT_A,
     )
     with pytest.raises(EntityLinkRejected):
-        commit_profile(session, make_profile())
+        commit_profile(session, make_profile(), scope=scope_a())
 
 
 # --- Scope / recipients / lifecycle -------------------------------------------------
@@ -304,14 +310,14 @@ def test_expired_profile_window_denied(session):
         valid_from=now - timedelta(days=10),
         valid_to=now - timedelta(days=1),
     )
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises(ExpiredProfile):
         authorize_processing(session, profile.profile_id, scope=scope_a(), now=now)
 
 
 def test_cross_tenant_denied(session):
     profile = make_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     foreign = ServerScope(tenant_id=TENANT_B, organization_id=ORG_B)
     with pytest.raises(CrossTenantDenied):
         read_profile_metadata(session, profile.profile_id, scope=foreign)
@@ -319,7 +325,7 @@ def test_cross_tenant_denied(session):
 
 def test_org_mismatch_denied(session):
     profile = make_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     # Same tenant allowlist but wrong org — ServerScope forbids ORG_B with TENANT_A
     # Use scope with TENANT_A + ORG_A but pass mismatched via authorize after...
     with pytest.raises(OrgLegalEntityMismatch):
@@ -331,8 +337,8 @@ def test_org_mismatch_denied(session):
 
 
 def test_disallowed_recipient_denied(session):
-    profile = make_profile(allowed_recipients=[RECIPIENT_ORG_A])
-    commit_profile(session, profile)
+    profile = make_fully_active_contract_profile(allowed_recipients=[RECIPIENT_ORG_A])
+    commit_profile(session, profile, scope=scope_a())
     with pytest.raises(DisallowedRecipient):
         transfer_or_disclose(
             session,
@@ -344,7 +350,7 @@ def test_disallowed_recipient_denied(session):
 
 def test_revocation_stops_access_but_preserves_audit(session):
     profile = make_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     revoke_profile(
         session,
         profile.profile_id,
@@ -368,7 +374,7 @@ def test_revocation_stops_access_but_preserves_audit(session):
 
 def test_consent_revocation_stops_use(session):
     profile = make_fully_active_synthetic_profile()
-    commit_profile(session, profile)
+    commit_profile(session, profile, scope=scope_a())
     store_consent(session, make_consent(status="SYNTHETIC_ACTIVE"))
     revoke_consent(session, CONSENT_ID_A, CONSENT_VERSION_A, scope=scope_a())
     with pytest.raises((RevokedProfile, ConsentInactive)):
@@ -379,3 +385,76 @@ def test_consent_revocation_stops_use(session):
             consent_id=CONSENT_ID_A,
             consent_version=CONSENT_VERSION_A,
         )
+
+
+def _authority_a(session):
+    row = session.scalars(
+        select(AuthorityRegistryRow).where(
+            AuthorityRegistryRow.signer_id == SIGNER_A,
+            AuthorityRegistryRow.organization_id == ORG_A,
+        )
+    ).first()
+    assert row is not None
+    return row
+
+
+def test_expired_live_registry_window_denied_at_authorize(session):
+    profile = make_fully_active_contract_profile()
+    commit_profile(session, profile, scope=scope_a())
+    now = datetime.now(timezone.utc)
+    auth = _authority_a(session)
+    auth.valid_to = now - timedelta(minutes=1)
+    session.flush()
+    with pytest.raises(ExpiredAuthority):
+        authorize_processing(session, profile.profile_id, scope=scope_a(), now=now)
+
+
+def test_live_registry_role_mismatch_denied_at_authorize(session):
+    profile = make_fully_active_contract_profile()
+    commit_profile(session, profile, scope=scope_a())
+    auth = _authority_a(session)
+    auth.role = "SYNTHETIC_PD_OFFICER"
+    session.flush()
+    with pytest.raises(InactiveAuthority):
+        authorize_processing(session, profile.profile_id, scope=scope_a())
+
+
+def test_live_registry_tenant_mismatch_denied_at_authorize(session):
+    profile = make_fully_active_contract_profile()
+    commit_profile(session, profile, scope=scope_a())
+    auth = _authority_a(session)
+    auth.tenant_id = TENANT_B
+    session.flush()
+    with pytest.raises(EntityLinkRejected):
+        authorize_processing(session, profile.profile_id, scope=scope_a())
+
+
+def test_revoked_live_registry_authority_denied_at_authorize(session):
+    profile = make_fully_active_contract_profile()
+    commit_profile(session, profile, scope=scope_a())
+    auth = _authority_a(session)
+    auth.status = "REVOKED"
+    session.flush()
+    with pytest.raises(EntityLinkRejected):
+        authorize_processing(session, profile.profile_id, scope=scope_a())
+
+
+def test_five_unknown_statuses_cannot_authorize_or_disclose(session):
+    profile = make_profile()  # 5× UNKNOWN, CONTRACT
+    commit_profile(session, profile, scope=scope_a())
+    with pytest.raises(StatusMatrixDenied):
+        authorize_processing(session, profile.profile_id, scope=scope_a())
+    with pytest.raises(StatusMatrixDenied):
+        transfer_or_disclose(
+            session,
+            profile.profile_id,
+            scope=scope_a(),
+            recipient=RECIPIENT_ORG_A,
+        )
+
+
+def test_commit_rejects_cross_tenant_scope(session):
+    profile = make_profile()
+    foreign = ServerScope(tenant_id=TENANT_B, organization_id=ORG_B)
+    with pytest.raises(CrossTenantDenied):
+        commit_profile(session, profile, scope=foreign)

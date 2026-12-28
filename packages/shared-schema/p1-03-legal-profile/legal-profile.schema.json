@@ -101,12 +101,36 @@
         {
           "not": {
             "enum": [
-              "P0D",
-              "PT0S",
+              "P0Y0M0DT0H0M0S",
               "P0Y",
               "P0M",
               "P0W",
+              "P0D",
+              "PT0H0M0S",
               "P0DT0S",
+              "PT0S",
+              "PT0H",
+              "PT0M",
+              "P0DT0H0M0S",
+              "P0Y0M0D",
+              "P0Y0M0W0D",
+              "P0Y0M",
+              "P0Y0D",
+              "P0M0D",
+              "P0W0D",
+              "PT0H0M",
+              "PT0H0S",
+              "PT0M0S",
+              "P0DT0H",
+              "P0DT0M",
+              "P0DT0H0M",
+              "P0DT0H0S",
+              "P0DT0M0S",
+              "P0Y0M0DT0S",
+              "P0Y0M0W0DT0H0M0S",
+              "P0YT0H0M0S",
+              "P0MT0S",
+              "P0WT0S",
               0
             ]
           }

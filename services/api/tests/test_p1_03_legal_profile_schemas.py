@@ -17,7 +17,11 @@ from app.p1_03_legal_profile.constants import (
     REAL_PII_MARKERS,
 )
 from app.p1_03_legal_profile.fixtures import make_profile
-from app.p1_03_legal_profile.schemas import LegalProfile, is_valid_strict_id
+from app.p1_03_legal_profile.schemas import (
+    LegalProfile,
+    is_valid_strict_id,
+    is_zero_iso8601_duration,
+)
 
 SCHEMA_DIR = (
     Path(__file__).resolve().parents[3]
@@ -119,12 +123,45 @@ def test_official_release_forbidden_const_true():
     assert props["is_synthetic"]["const"] is True
 
 
+ZERO_RETENTION_VARIANTS = [
+    "P0Y0M0DT0H0M0S",
+    "P0Y",
+    "P0M",
+    "P0W",
+    "P0D",
+    "PT0H0M0S",
+    "P0DT0S",
+    "PT0S",
+    "PT0H",
+    "PT0M",
+    "P0DT0H0M0S",
+    "P0Y0M0D",
+    0,
+]
+
+
 def test_retention_schema_forbids_p0d():
     props = _load("legal-profile.schema.json")["properties"]["retention_period"]
     assert "allOf" in props
     not_clause = props["allOf"][1]["not"]["enum"]
-    assert "P0D" in not_clause
+    for variant in ZERO_RETENTION_VARIANTS:
+        assert variant in not_clause
     assert 0 in not_clause
+
+
+@pytest.mark.parametrize("variant", ZERO_RETENTION_VARIANTS)
+def test_jsonschema_rejects_compound_zero_durations(variant):
+    payload = _base_payload(retention_period=variant)
+    assert json_schema_accepts_profile(payload) is False
+    assert pydantic_accepts_profile(payload) is False
+    if isinstance(variant, str):
+        assert is_zero_iso8601_duration(variant) is True
+
+
+def test_nonzero_duration_not_classified_as_zero():
+    assert is_zero_iso8601_duration("P365D") is False
+    assert is_zero_iso8601_duration("P0DT1H") is False
+    assert is_zero_iso8601_duration("PT1S") is False
 
 
 def test_valid_profile_accepted_by_both():
@@ -175,6 +212,9 @@ PARITY_CASES = [
     {"name": "retention_p0d", "patch": {"retention_period": "P0D"}, "accept": False},
     {"name": "retention_pt0s", "patch": {"retention_period": "PT0S"}, "accept": False},
     {"name": "retention_zero_days", "patch": {"retention_period": 0}, "accept": False},
+    {"name": "retention_compound_zero", "patch": {"retention_period": "P0Y0M0DT0H0M0S"}, "accept": False},
+    {"name": "retention_p0y", "patch": {"retention_period": "P0Y"}, "accept": False},
+    {"name": "retention_pt0h", "patch": {"retention_period": "PT0H"}, "accept": False},
     {"name": "retention_p365d", "patch": {"retention_period": "P365D"}, "accept": True},
 ]
 
