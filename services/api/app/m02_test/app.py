@@ -13,7 +13,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.errors import http_exception_handler, validation_exception_handler
 from app.m02_test.db import create_m02_test_engine, init_m02_test_db, make_session_factory
-from app.m02_test.router import router
+from app.m02_test.principal import AuthenticationError, SessionStore
+from app.m02_test.router import authentication_error_handler, router
 from app.m02_test.seed import seed_m02_test_contour
 
 
@@ -31,18 +32,20 @@ async def lifespan(application: FastAPI):
     yield
 
 
-def create_m02_test_app(*, database_url: str = "sqlite://") -> FastAPI:
+def create_m02_test_app(*, database_url: str = "sqlite:///:memory:") -> FastAPI:
     engine = create_m02_test_engine(database_url)
     session_factory = make_session_factory(engine)
 
     application = FastAPI(
         title="M02-TEST Contour",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
     application.state.engine = engine
     application.state.session_factory = session_factory
+    application.state.session_store = SessionStore()
     application.add_exception_handler(StarletteHTTPException, http_exception_handler)
     application.add_exception_handler(RequestValidationError, validation_exception_handler)
+    application.add_exception_handler(AuthenticationError, authentication_error_handler)
     application.include_router(router)
     return application

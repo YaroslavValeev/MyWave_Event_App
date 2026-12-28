@@ -9,12 +9,12 @@
       "additionalProperties": false,
       "required": ["issuer", "local_id", "display_name"],
       "properties": {
-        "issuer": { "type": "string", "minLength": 1 },
+        "issuer": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\s]+$" },
         "local_id": {
-          "oneOf": [
-            { "type": "string", "minLength": 1 },
-            { "type": "integer" }
-          ]
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\s]+$"
         },
         "display_name": { "type": "string", "minLength": 1, "maxLength": 200 }
       }
@@ -24,7 +24,7 @@
       "additionalProperties": false,
       "required": ["tenant_id", "display_name"],
       "properties": {
-        "tenant_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenant_id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\s]+$" },
         "display_name": { "type": "string", "minLength": 1, "maxLength": 200 }
       }
     },
@@ -40,10 +40,10 @@
       "properties": {
         "organization_issuer": { "type": "string", "minLength": 1 },
         "organization_local_id": {
-          "oneOf": [
-            { "type": "string", "minLength": 1 },
-            { "type": "integer" }
-          ]
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\s]+$"
         },
         "tenant_id": { "type": "string", "minLength": 1 },
         "relation": {
@@ -54,7 +54,7 @@
       }
     },
     "CollisionFixture": {
-      "description": "Both Org A and Org B use local_id=7 under different issuers/tenants.",
+      "description": "Both Org A and Org B use local_id=\"7\" under different issuers/tenants.",
       "type": "object",
       "required": ["org_a", "org_b"],
       "properties": {
@@ -64,7 +64,7 @@
           "properties": {
             "issuer": { "const": "m02-test-issuer-a" },
             "entity_type": { "const": "organization_id" },
-            "local_id": { "const": 7 },
+            "local_id": { "const": "7" },
             "tenant_id": { "const": "m02-test-tenant-a" }
           }
         },
@@ -74,7 +74,7 @@
           "properties": {
             "issuer": { "const": "m02-test-issuer-b" },
             "entity_type": { "const": "organization_id" },
-            "local_id": { "const": 7 },
+            "local_id": { "const": "7" },
             "tenant_id": { "const": "m02-test-tenant-b" }
           }
         }

@@ -12,17 +12,34 @@ from app.m02_test.typed_ref import TypedRef
 class TypedRefBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    issuer: str = Field(..., min_length=1)
+    issuer: str = Field(..., min_length=1, max_length=128)
     entity_type: str = Field(..., min_length=1)
-    local_id: str | int
-    tenant_id: str = Field(..., min_length=1)
+    local_id: str
+    tenant_id: str = Field(..., min_length=1, max_length=128)
+
+
+class SessionIssueRequest(BaseModel):
+    """Synthetic login: TypedRef + possession credential (not TypedRef alone)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    actor: dict[str, Any]
+    credential: str = Field(..., min_length=1)
+
+
+class SessionIssueResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    actor: TypedRef
+    tenant_id: str
 
 
 class ResolveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: dict[str, Any]
-    requester_tenant_id: str = Field(..., min_length=1)
+    actor: dict[str, Any] | None = None
+    requester_tenant_id: str | None = None
 
 
 class ResolveResponse(BaseModel):
@@ -37,10 +54,11 @@ class ResolveResponse(BaseModel):
 class ResourceReadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    actor: dict[str, Any]
     resource_local_id: str = Field(..., min_length=1)
     resource_tenant_id: str | None = None
     event_id: str | None = None
+    actor: dict[str, Any] | None = None
+    requester_tenant_id: str | None = None
 
 
 class ResourceReadResponse(BaseModel):

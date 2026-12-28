@@ -1,24 +1,47 @@
-"""Standalone test-only FastAPI router for M02-TEST (not mounted on main app)."""
+"""Standalone test-only FastAPI router for M02-TEST (not mounted on main app).
+
+P1-02: all protected endpoints require a server-issued Bearer principal.
+Client-supplied ``actor`` / ``requester_tenant_id`` are ignored.
+"""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.m02_test.authz import AuthzDenied, authorize_resource_read
+from app.m02_test.authz import (
+    AuthzDenied,
+    authorize_resolve_mapping,
+    authorize_resource_read,
+)
 from app.m02_test.constants import COLLIDING_LOCAL_ID, EVENT_ID, ISSUER_A, ISSUER_B, TENANT_A, TENANT_B
 from app.m02_test.models import OrganizationRow
+from app.m02_test.principal import (
+    AuthenticationError,
+    SyntheticPrincipal,
+    get_session_store,
+    issue_principal_session,
+    require_principal,
+)
 from app.m02_test.resolution import (
     MappingNotFoundError,
+    MappingStatusError,
     PersonIdProtectionError,
     TenantScopeError,
     expose_person_id,
     resolve_mapping,
 )
-from app.m02_test.schemas import ResolveRequest, ResolveResponse, ResourceReadRequest, ResourceReadResponse
+from app.m02_test.schemas import (
+    ResolveRequest,
+    ResolveResponse,
+    ResourceReadRequest,
+    ResourceReadResponse,
+    SessionIssueRequest,
+    SessionIssueResponse,
+)
 from app.m02_test.typed_ref import BareIdError, TypedRef
 
 
@@ -50,6 +73,35 @@ def health() -> dict[str, str]:
     return {"status": "ok", "contour": "M02-TEST", "event_id": EVENT_ID}
 
 
+@router.post("/auth/session", response_model=None)
+def issue_session(
+    body: SessionIssueRequest,
+    request: Request,
+    session: Session = Depends(get_m02_session),
+) -> SessionIssueResponse | JSONResponse:
+    """Issue a session only with TypedRef + possession credential."""
+    store = get_session_store(request)
+    try:
+        token, principal = issue_principal_session(
+            session,
+            store,
+            actor_payload=body.actor,
+            credential=body.credential,
+        )
+    except BareIdError as exc:
+        return _error(400, "bare_id_rejected", str(exc))
+    except AuthenticationError as exc:
+        return _error(401, exc.code, exc.message)
+    except Exception as exc:  # ValidationError etc.
+        return _error(400, "invalid_typed_ref", str(exc))
+
+    return SessionIssueResponse(
+        access_token=token,
+        actor=principal.actor,
+        tenant_id=principal.tenant_id,
+    )
+
+
 @router.get("/orgs/collision")
 def org_collision(session: Session = Depends(get_m02_session)) -> dict[str, Any]:
     """Show Org A and Org B both with local_id=7 as distinct TypedRefs."""
@@ -61,12 +113,11 @@ def org_collision(session: Session = Depends(get_m02_session)) -> dict[str, Any]
     tenant_by_issuer = {ISSUER_A: TENANT_A, ISSUER_B: TENANT_B}
     refs = []
     for row in rows:
-        local: str | int = int(row.local_id) if row.local_id.isdigit() else row.local_id
         refs.append(
             TypedRef(
                 issuer=row.issuer,
                 entity_type="organization_id",
-                local_id=local,
+                local_id=row.local_id,
                 tenant_id=tenant_by_issuer[row.issuer],
             ).as_dict()
         )
@@ -81,20 +132,31 @@ def org_collision(session: Session = Depends(get_m02_session)) -> dict[str, Any]
 @router.post("/resolve", response_model=None)
 def resolve_id(
     body: ResolveRequest,
+    principal: Annotated[SyntheticPrincipal, Depends(require_principal)],
     session: Session = Depends(get_m02_session),
 ) -> ResolveResponse | JSONResponse:
+    # NOTE: body.actor / body.requester_tenant_id are intentionally ignored.
+    # Tenant and actor are taken exclusively from the server-issued principal.
     try:
+        authorize_resolve_mapping(session, principal)
         result = resolve_mapping(
             session,
             source=body.source,
-            requester_tenant_id=body.requester_tenant_id,
+            requester_tenant_id=principal.tenant_id,
+            require_confirmed=True,
         )
+    except AuthenticationError as exc:
+        return _error(401, exc.code, exc.message)
+    except AuthzDenied as exc:
+        return _error(403, exc.code, exc.message)
     except BareIdError as exc:
         return _error(400, "bare_id_rejected", str(exc))
     except TenantScopeError as exc:
-        return _error(403, "tenant_scope_denied", str(exc))
+        return _error(403, exc.code, exc.message)
+    except MappingStatusError as exc:
+        return _error(403, exc.code, exc.message)
     except MappingNotFoundError as exc:
-        return _error(404, "mapping_not_found", str(exc))
+        return _error(404, exc.code, exc.message)
 
     involves_person = (
         result.target.entity_type == "person_id" or result.source.entity_type == "person_id"
@@ -104,7 +166,7 @@ def resolve_id(
         try:
             person = expose_person_id(result)
         except PersonIdProtectionError as exc:
-            return _error(403, "person_id_unconfirmed", str(exc))
+            return _error(403, exc.code, exc.message)
 
     return ResolveResponse(
         source=result.source,
@@ -119,17 +181,22 @@ def resolve_id(
 @router.post("/resources/read", response_model=None)
 def read_resource(
     body: ResourceReadRequest,
+    principal: Annotated[SyntheticPrincipal, Depends(require_principal)],
     session: Session = Depends(get_m02_session),
 ) -> ResourceReadResponse | JSONResponse:
+    # NOTE: body.actor is intentionally ignored (impersonation surface for negatives).
     try:
         resource = authorize_resource_read(
             session,
-            actor_payload=body.actor,
+            principal=principal,
             resource_local_id=body.resource_local_id,
             resource_tenant_hint=body.resource_tenant_id,
             event_id=body.event_id,
         )
+    except AuthenticationError as exc:
+        return _error(401, exc.code, exc.message)
     except AuthzDenied as exc:
+        # Preserve uniform access_denied; other authz codes stay specific.
         return _error(403, exc.code, exc.message)
     except BareIdError as exc:
         return _error(400, "bare_id_rejected", str(exc))
@@ -142,3 +209,9 @@ def read_resource(
         title=resource.title,
         event_id=resource.event_id,
     )
+
+
+# Exception handler hook for AuthenticationError raised from Depends().
+# FastAPI converts dependency exceptions unless we register a handler on the app.
+def authentication_error_handler(_request: Request, exc: AuthenticationError) -> JSONResponse:
+    return _error(401, exc.code, exc.message)

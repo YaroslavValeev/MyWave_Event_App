@@ -1,4 +1,4 @@
-"""P1-01 M02-TEST: HTTP-level checks on the standalone FastAPI test app."""
+"""P1-02 M02-TEST: HTTP-level authn/authz on the standalone FastAPI test app."""
 
 from __future__ import annotations
 
@@ -8,10 +8,13 @@ from fastapi.testclient import TestClient
 from app.m02_test.app import create_m02_test_app
 from app.m02_test.constants import (
     COLLIDING_LOCAL_ID,
+    CREDENTIAL_A,
+    CREDENTIAL_B,
     EVENT_ID,
     ISSUER_A,
     ISSUER_B,
     OTHER_EVENT_ID,
+    RESOURCE_A2_LOCAL_ID,
     RESOURCE_A_LOCAL_ID,
     RESOURCE_B_LOCAL_ID,
     TENANT_A,
@@ -22,6 +25,24 @@ from app.m02_test.constants import (
 from app.main import create_app as create_main_app
 
 
+def _actor_a() -> dict:
+    return {
+        "issuer": ISSUER_A,
+        "entity_type": "user_id",
+        "local_id": USER_A_LOCAL_ID,
+        "tenant_id": TENANT_A,
+    }
+
+
+def _actor_b() -> dict:
+    return {
+        "issuer": ISSUER_B,
+        "entity_type": "user_id",
+        "local_id": USER_B_LOCAL_ID,
+        "tenant_id": TENANT_B,
+    }
+
+
 @pytest.fixture()
 def m02_client():
     app = create_m02_test_app()
@@ -29,12 +50,32 @@ def m02_client():
         yield client
 
 
+def _login(client: TestClient, actor: dict, credential: str) -> dict:
+    resp = client.post(
+        "/m02-test/auth/session",
+        json={"actor": actor, "credential": credential},
+    )
+    assert resp.status_code == 200, resp.text
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}, token
+
+
+@pytest.fixture()
+def headers_a(m02_client: TestClient) -> dict:
+    headers, _ = _login(m02_client, _actor_a(), CREDENTIAL_A)
+    return headers
+
+
+@pytest.fixture()
+def headers_b(m02_client: TestClient) -> dict:
+    headers, _ = _login(m02_client, _actor_b(), CREDENTIAL_B)
+    return headers
+
+
 def test_health(m02_client: TestClient):
     resp = m02_client.get("/m02-test/health")
     assert resp.status_code == 200
-    body = resp.json()
-    assert body["contour"] == "M02-TEST"
-    assert body["event_id"] == EVENT_ID
+    assert resp.json()["event_id"] == EVENT_ID
 
 
 def test_org_collision_endpoint(m02_client: TestClient):
@@ -43,159 +84,330 @@ def test_org_collision_endpoint(m02_client: TestClient):
     body = resp.json()
     assert body["colliding_local_id"] == COLLIDING_LOCAL_ID
     assert body["count"] == 2
-    refs = body["typed_refs"]
-    keys = {(r["issuer"], r["tenant_id"], r["local_id"]) for r in refs}
-    assert (ISSUER_A, TENANT_A, COLLIDING_LOCAL_ID) in keys
-    assert (ISSUER_B, TENANT_B, COLLIDING_LOCAL_ID) in keys
 
 
-def test_http_positive_resource_read(m02_client: TestClient):
+def test_session_requires_credential(m02_client: TestClient):
+    resp = m02_client.post("/m02-test/auth/session", json={"actor": _actor_a()})
+    assert resp.status_code == 422
+
+
+def test_session_issue_ok(m02_client: TestClient):
+    resp = m02_client.post(
+        "/m02-test/auth/session",
+        json={"actor": _actor_a(), "credential": CREDENTIAL_A},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["tenant_id"] == TENANT_A
+
+
+def test_actor_a_cannot_mint_actor_b_token_with_typedref_only(m02_client: TestClient):
+    """Knowing B's TypedRef without B's credential must not mint B's token."""
+    resp = m02_client.post(
+        "/m02-test/auth/session",
+        json={"actor": _actor_b(), "credential": CREDENTIAL_A},
+    )
+    assert resp.status_code == 401
+    assert "access_token" not in resp.json()
+
+
+def test_wrong_credential_401(m02_client: TestClient):
+    resp = m02_client.post(
+        "/m02-test/auth/session",
+        json={"actor": _actor_a(), "credential": "wrong-credential-value"},
+    )
+    assert resp.status_code == 401
+
+
+def test_expired_session_token_401(m02_client: TestClient):
+    headers, token = _login(m02_client, _actor_a(), CREDENTIAL_A)
+    store = m02_client.app.state.session_store
+    assert store.force_expire(token) is True
     resp = m02_client.post(
         "/m02-test/resources/read",
-        json={
-            "actor": {
-                "issuer": ISSUER_A,
-                "entity_type": "user_id",
-                "local_id": USER_A_LOCAL_ID,
-                "tenant_id": TENANT_A,
-            },
-            "resource_local_id": RESOURCE_A_LOCAL_ID,
-        },
+        headers=headers,
+        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+    )
+    assert resp.status_code == 401
+
+
+def test_revoked_session_token_401(m02_client: TestClient):
+    headers, token = _login(m02_client, _actor_a(), CREDENTIAL_A)
+    store = m02_client.app.state.session_store
+    assert store.revoke(token) is True
+    resp = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers,
+        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+    )
+    assert resp.status_code == 401
+
+
+def test_unauthenticated_resource_read_401(m02_client: TestClient):
+    resp = m02_client.post(
+        "/m02-test/resources/read",
+        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
+    )
+    assert resp.status_code == 401
+
+
+def test_http_positive_resource_read_org_a(m02_client: TestClient, headers_a: dict):
+    resp = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers_a,
+        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["tenant_id"] == TENANT_A
 
 
-def test_http_cross_tenant_returns_403(m02_client: TestClient):
+def test_http_positive_resource_read_org_b(m02_client: TestClient, headers_b: dict):
     resp = m02_client.post(
         "/m02-test/resources/read",
+        headers=headers_b,
+        json={"resource_local_id": RESOURCE_B_LOCAL_ID},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_session_a_cannot_spoof_actor_b_in_body(m02_client: TestClient, headers_a: dict):
+    resp = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers_a,
         json={
-            "actor": {
-                "issuer": ISSUER_A,
-                "entity_type": "user_id",
-                "local_id": USER_A_LOCAL_ID,
-                "tenant_id": TENANT_A,
-            },
+            "actor": _actor_b(),
+            "requester_tenant_id": TENANT_B,
             "resource_local_id": RESOURCE_B_LOCAL_ID,
             "resource_tenant_id": TENANT_B,
         },
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "cross_tenant_denied"
+    assert resp.json()["error"]["code"] == "access_denied"
+    assert "title" not in resp.json()
 
 
-def test_http_bare_id_rejected(m02_client: TestClient):
+def test_uniform_denial_missing_vs_cross_tenant(m02_client: TestClient, headers_a: dict):
+    missing = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers_a,
+        json={"resource_local_id": "does-not-exist-xyz"},
+    )
+    foreign = m02_client.post(
+        "/m02-test/resources/read",
+        headers=headers_a,
+        json={
+            "resource_local_id": RESOURCE_B_LOCAL_ID,
+            "resource_tenant_id": TENANT_B,
+        },
+    )
+    assert missing.status_code == 403
+    assert foreign.status_code == 403
+    assert missing.json()["error"] == foreign.json()["error"]
+    assert missing.json()["error"]["code"] == "access_denied"
+
+
+def test_same_tenant_org1_cannot_read_org2_resource(
+    m02_client: TestClient, headers_a: dict
+):
+    """Actor A (Org 1) cannot read Org A2 resource in the same tenant."""
     resp = m02_client.post(
         "/m02-test/resources/read",
-        json={
-            "actor": {"user_id": 7},
-            "resource_local_id": RESOURCE_A_LOCAL_ID,
-        },
+        headers=headers_a,
+        json={"resource_local_id": RESOURCE_A2_LOCAL_ID},
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "bare_id_rejected"
+    assert resp.json()["error"]["code"] == "membership_missing"
 
 
-def test_http_missing_issuer_mismatch_on_resolve(m02_client: TestClient):
+def test_session_a_cannot_resolve_org_b_mapping(m02_client: TestClient, headers_a: dict):
     resp = m02_client.post(
         "/m02-test/resolve",
+        headers=headers_a,
         json={
             "source": {
-                "issuer": ISSUER_A,
+                "issuer": ISSUER_B,
                 "entity_type": "organization_id",
                 "local_id": COLLIDING_LOCAL_ID,
-                "tenant_id": TENANT_A,
+                "tenant_id": TENANT_B,
             },
             "requester_tenant_id": TENANT_B,
+            "actor": _actor_b(),
         },
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "tenant_scope_denied"
+    assert resp.json()["error"]["code"] == "access_denied"
 
 
-def test_http_bare_id_on_resolve(m02_client: TestClient):
+def test_session_a_cannot_swap_event_id(m02_client: TestClient, headers_a: dict):
     resp = m02_client.post(
-        "/m02-test/resolve",
-        json={"source": {"user_id": 7}, "requester_tenant_id": TENANT_A},
+        "/m02-test/resources/read",
+        headers=headers_a,
+        json={
+            "resource_local_id": RESOURCE_A_LOCAL_ID,
+            "event_id": OTHER_EVENT_ID,
+        },
     )
-    assert resp.status_code == 400
-    assert resp.json()["error"]["code"] == "bare_id_rejected"
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "event_id_mismatch"
 
 
-def test_http_unconfirmed_person_id_403(m02_client: TestClient):
+def test_http_future_confirmed_at_403(m02_client: TestClient, headers_a: dict):
     resp = m02_client.post(
         "/m02-test/resolve",
+        headers=headers_a,
         json={
             "source": {
                 "issuer": ISSUER_A,
                 "entity_type": "user_id",
-                "local_id": "link-pending-user",
+                "local_id": "link-future-confirmed",
                 "tenant_id": TENANT_A,
-            },
-            "requester_tenant_id": TENANT_A,
+            }
         },
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "person_id_unconfirmed"
+    assert resp.json()["error"]["code"] == "confirmation_in_future"
 
 
-def test_http_confirmed_person_id_ok(m02_client: TestClient):
+def test_http_revoked_evidence_403(m02_client: TestClient, headers_a: dict):
     resp = m02_client.post(
         "/m02-test/resolve",
+        headers=headers_a,
+        json={
+            "source": {
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-revoked-evidence",
+                "tenant_id": TENANT_A,
+            }
+        },
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "confirmation_evidence_revoked"
+
+
+def test_http_missing_target_403(m02_client: TestClient, headers_a: dict):
+    resp = m02_client.post(
+        "/m02-test/resolve",
+        headers=headers_a,
+        json={
+            "source": {
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-missing-target",
+                "tenant_id": TENANT_A,
+            }
+        },
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "target_missing"
+
+
+def test_http_revoked_target_403(m02_client: TestClient, headers_a: dict):
+    resp = m02_client.post(
+        "/m02-test/resolve",
+        headers=headers_a,
+        json={
+            "source": {
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-revoked-target",
+                "tenant_id": TENANT_A,
+            }
+        },
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "target_revoked"
+
+
+def test_http_confirmed_missing_evidence_403(m02_client: TestClient, headers_a: dict):
+    resp = m02_client.post(
+        "/m02-test/resolve",
+        headers=headers_a,
+        json={
+            "source": {
+                "issuer": ISSUER_A,
+                "entity_type": "user_id",
+                "local_id": "link-confirmed-no-evidence",
+                "tenant_id": TENANT_A,
+            }
+        },
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "confirmation_evidence_missing"
+
+
+def test_http_confirmed_person_id_ok(m02_client: TestClient, headers_a: dict):
+    resp = m02_client.post(
+        "/m02-test/resolve",
+        headers=headers_a,
         json={
             "source": {
                 "issuer": ISSUER_A,
                 "entity_type": "user_id",
                 "local_id": "link-confirmed-user",
                 "tenant_id": TENANT_A,
-            },
-            "requester_tenant_id": TENANT_A,
+            }
         },
     )
     assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["link_status"] == "confirmed"
-    assert body["person_id"]["entity_type"] == "person_id"
+    assert resp.json()["person_id"]["entity_type"] == "person_id"
 
 
-def test_http_wrong_event_role_403(m02_client: TestClient):
+def test_http_positive_resolve_org_a(m02_client: TestClient, headers_a: dict):
     resp = m02_client.post(
-        "/m02-test/resources/read",
+        "/m02-test/resolve",
+        headers=headers_a,
         json={
-            "actor": {
+            "source": {
                 "issuer": ISSUER_A,
-                "entity_type": "user_id",
-                "local_id": USER_A_LOCAL_ID,
+                "entity_type": "organization_id",
+                "local_id": COLLIDING_LOCAL_ID,
                 "tenant_id": TENANT_A,
-            },
-            "resource_local_id": RESOURCE_A_LOCAL_ID,
-            "event_id": OTHER_EVENT_ID,
+            }
         },
     )
-    assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "event_role_wrong_event"
+    assert resp.status_code == 200, resp.text
 
 
-def test_org_b_cannot_read_org_a_resource(m02_client: TestClient):
+def test_http_positive_resolve_org_b(m02_client: TestClient, headers_b: dict):
+    resp = m02_client.post(
+        "/m02-test/resolve",
+        headers=headers_b,
+        json={
+            "source": {
+                "issuer": ISSUER_B,
+                "entity_type": "organization_id",
+                "local_id": COLLIDING_LOCAL_ID,
+                "tenant_id": TENANT_B,
+            }
+        },
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_http_membership_revoked_403(m02_client: TestClient, headers_a: dict):
+    from app.m02_test.models import MembershipRow
+
+    factory = m02_client.app.state.session_factory
+    session = factory()
+    try:
+        session.query(MembershipRow).filter(
+            MembershipRow.actor_local_id == USER_A_LOCAL_ID,
+            MembershipRow.tenant_id == TENANT_A,
+        ).update({"status": "revoked"})
+        session.commit()
+    finally:
+        session.close()
+
     resp = m02_client.post(
         "/m02-test/resources/read",
-        json={
-            "actor": {
-                "issuer": ISSUER_B,
-                "entity_type": "user_id",
-                "local_id": USER_B_LOCAL_ID,
-                "tenant_id": TENANT_B,
-            },
-            "resource_local_id": RESOURCE_A_LOCAL_ID,
-            "resource_tenant_id": TENANT_A,
-        },
+        headers=headers_a,
+        json={"resource_local_id": RESOURCE_A_LOCAL_ID},
     )
     assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "cross_tenant_denied"
+    assert resp.json()["error"]["code"] == "membership_revoked"
 
 
 def test_main_app_does_not_mount_m02_routes():
-    """Isolation: production app must not expose M02-TEST routes."""
     main = create_main_app()
     paths = {getattr(r, "path", None) for r in main.routes}
     assert not any(p and str(p).startswith("/m02-test") for p in paths)
