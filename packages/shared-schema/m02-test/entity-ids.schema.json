@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/m02-test/entity-ids.json",
+  "title": "M02-TEST Entity ID Types",
+  "description": "Canonical entity_type values for the isolated M02-TEST contour. Each type is distinct; do not conflate person_id with user_id or organization_id with tenant_id.",
+  "definitions": {
+    "EntityType": {
+      "type": "string",
+      "enum": [
+        "person_id",
+        "user_id",
+        "athlete_id",
+        "club_id",
+        "organization_id",
+        "tenant_id",
+        "legal_entity_id",
+        "event_id",
+        "calendar_event_id",
+        "spot_id",
+        "installation_id",
+        "operator_id",
+        "document_id"
+      ]
+    },
+    "LocalId": {
+      "description": "Issuer-local opaque identifier. Never globally unique by itself.",
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 128 },
+        { "type": "integer" }
+      ]
+    },
+    "Issuer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Namespace that minted the local_id (e.g. m02-test-issuer-a)."
+    },
+    "TenantId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Tenant scope. Distinct from organization_id."
+    },
+    "BareIdRejected": {
+      "description": "Illustrative invalid shape: a bare numeric/string ID without issuer+tenant. Must never be accepted for resolution or access.",
+      "type": "object",
+      "required": ["user_id"],
+      "properties": {
+        "user_id": { "type": "integer" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

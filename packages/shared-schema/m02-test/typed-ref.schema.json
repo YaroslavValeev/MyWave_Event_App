@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/m02-test/typed-ref.json",
+  "title": "M02-TEST TypedRef",
+  "description": "Typed reference: identity is (issuer, entity_type, local_id, tenant_id). Bare IDs are invalid.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issuer", "entity_type", "local_id", "tenant_id"],
+  "properties": {
+    "issuer": {
+      "$ref": "entity-ids.schema.json#/definitions/Issuer"
+    },
+    "entity_type": {
+      "$ref": "entity-ids.schema.json#/definitions/EntityType"
+    },
+    "local_id": {
+      "$ref": "entity-ids.schema.json#/definitions/LocalId"
+    },
+    "tenant_id": {
+      "$ref": "entity-ids.schema.json#/definitions/TenantId"
+    }
+  },
+  "definitions": {
+    "TypedRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issuer", "entity_type", "local_id", "tenant_id"],
+      "properties": {
+        "issuer": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entity_type": {
+          "type": "string",
+          "enum": [
+            "person_id",
+            "user_id",
+            "athlete_id",
+            "club_id",
+            "organization_id",
+            "tenant_id",
+            "legal_entity_id",
+            "event_id",
+            "calendar_event_id",
+            "spot_id",
+            "installation_id",
+            "operator_id",
+            "document_id"
+          ]
+        },
+        "local_id": {
+          "oneOf": [
+            { "type": "string", "minLength": 1, "maxLength": 128 },
+            { "type": "integer" }
+          ]
+        },
+        "tenant_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    }
+  }
+}
