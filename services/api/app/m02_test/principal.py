@@ -1,22 +1,23 @@
 """Server-issued synthetic principal / session for M02-TEST.
 
-TypedRef is an identifier, not a credential. HTTP handlers must derive
-``actor`` and ``tenant_id`` strictly from a server-verified session token
-(``Authorization: Bearer …``). Client-supplied actor/tenant fields are ignored.
+TypedRef is an identifier, not a credential. Session issuance requires a
+separate synthetic possession secret per seeded account. HTTP handlers derive
+``actor`` / ``tenant_id`` only from a server-verified Bearer token.
 """
 
 from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app.m02_test.constants import COLLIDING_LOCAL_ID
-from app.m02_test.models import MembershipRow
+from app.m02_test.constants import COLLIDING_LOCAL_ID, SESSION_TTL_SECONDS
+from app.m02_test.models import MembershipRow, SyntheticAccountRow
 from app.m02_test.typed_ref import TypedRef, parse_typed_ref
 
 _bearer = HTTPBearer(auto_error=False)
@@ -45,24 +46,68 @@ class SyntheticPrincipal:
         return self.organization_local_id
 
 
+@dataclass
+class _SessionRecord:
+    principal: SyntheticPrincipal
+    expires_at: datetime
+    revoked: bool = False
+
+
 class SessionStore:
-    """Opaque token → principal registry (process-local, synthetic only)."""
+    """Opaque token → principal registry with expiry and revoke."""
 
-    def __init__(self) -> None:
-        self._sessions: dict[str, SyntheticPrincipal] = {}
+    def __init__(self, *, default_ttl_seconds: int = SESSION_TTL_SECONDS) -> None:
+        self._sessions: dict[str, _SessionRecord] = {}
+        self._default_ttl_seconds = default_ttl_seconds
 
-    def issue(self, principal: SyntheticPrincipal) -> str:
+    def issue(
+        self,
+        principal: SyntheticPrincipal,
+        *,
+        ttl_seconds: int | None = None,
+        now: datetime | None = None,
+    ) -> str:
+        moment = now or datetime.now(timezone.utc)
+        ttl = self._default_ttl_seconds if ttl_seconds is None else ttl_seconds
         token = secrets.token_urlsafe(32)
-        self._sessions[token] = principal
+        self._sessions[token] = _SessionRecord(
+            principal=principal,
+            expires_at=moment + timedelta(seconds=ttl),
+            revoked=False,
+        )
         return token
 
-    def get(self, token: str) -> SyntheticPrincipal | None:
+    def get(self, token: str, *, now: datetime | None = None) -> SyntheticPrincipal | None:
         if not token:
             return None
-        return self._sessions.get(token)
+        record = self._sessions.get(token)
+        if record is None:
+            return None
+        if record.revoked:
+            return None
+        moment = now or datetime.now(timezone.utc)
+        expires = record.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if moment > expires:
+            return None
+        return record.principal
 
-    def revoke(self, token: str) -> None:
-        self._sessions.pop(token, None)
+    def revoke(self, token: str) -> bool:
+        record = self._sessions.get(token)
+        if record is None:
+            return False
+        record.revoked = True
+        return True
+
+    def force_expire(self, token: str, *, at: datetime | None = None) -> bool:
+        """Test helper: mark session as already expired."""
+        record = self._sessions.get(token)
+        if record is None:
+            return False
+        moment = at or (datetime.now(timezone.utc) - timedelta(seconds=1))
+        record.expires_at = moment
+        return True
 
     def clear(self) -> None:
         self._sessions.clear()
@@ -76,18 +121,42 @@ def get_session_store(request: Request) -> SessionStore:
     return store
 
 
+def _credential_matches(stored: str, provided: str) -> bool:
+    if not stored or not provided:
+        return False
+    return secrets.compare_digest(stored.encode("utf-8"), provided.encode("utf-8"))
+
+
 def issue_principal_session(
     session: Session,
     store: SessionStore,
     *,
     actor_payload: object,
+    credential: str,
+    ttl_seconds: int | None = None,
 ) -> tuple[str, SyntheticPrincipal]:
-    """Validate synthetic actor exists with membership, then issue a session.
+    """Issue a session only when TypedRef + possession credential match a seeded account."""
+    if not credential or not str(credential).strip():
+        raise AuthenticationError("credential_required", "synthetic credential is required")
 
-    Login may select which seeded synthetic account to assume (test harness).
-    After issuance, identity is bound to the token and cannot be overridden.
-    """
     actor = parse_typed_ref(actor_payload)
+
+    account = (
+        session.query(SyntheticAccountRow)
+        .filter(
+            SyntheticAccountRow.actor_issuer == actor.issuer,
+            SyntheticAccountRow.actor_entity_type == actor.entity_type,
+            SyntheticAccountRow.actor_local_id == actor.normalized_local_id(),
+            SyntheticAccountRow.actor_tenant_id == actor.tenant_id,
+        )
+        .one_or_none()
+    )
+    if account is None or not _credential_matches(account.credential, credential):
+        # Uniform denial — do not reveal whether TypedRef exists.
+        raise AuthenticationError(
+            "authentication_failed",
+            "invalid synthetic credentials",
+        )
 
     membership = (
         session.query(MembershipRow)
@@ -103,8 +172,8 @@ def issue_principal_session(
     )
     if membership is None:
         raise AuthenticationError(
-            "unknown_principal",
-            "synthetic principal not found or has no active membership",
+            "authentication_failed",
+            "invalid synthetic credentials",
         )
 
     principal = SyntheticPrincipal(
@@ -113,7 +182,7 @@ def issue_principal_session(
         organization_issuer=membership.organization_issuer,
         organization_local_id=membership.organization_local_id or str(COLLIDING_LOCAL_ID),
     )
-    token = store.issue(principal)
+    token = store.issue(principal, ttl_seconds=ttl_seconds)
     return token, principal
 
 
@@ -121,11 +190,11 @@ def require_principal(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)] = None,
 ) -> SyntheticPrincipal:
-    """FastAPI dependency: require a valid Bearer session token."""
+    """FastAPI dependency: require a valid, non-expired, non-revoked Bearer token."""
     store = get_session_store(request)
     if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
         raise AuthenticationError("unauthenticated", "Authorization Bearer token required")
     principal = store.get(credentials.credentials)
     if principal is None:
-        raise AuthenticationError("invalid_session", "unknown or expired session token")
+        raise AuthenticationError("invalid_session", "unknown, expired, or revoked session token")
     return principal

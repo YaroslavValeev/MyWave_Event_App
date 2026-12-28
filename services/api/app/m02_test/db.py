@@ -1,14 +1,12 @@
-"""Isolated in-memory / synthetic-temp SQLite engine for M02-TEST only.
+"""Isolated in-memory SQLite engine for M02-TEST only.
 
-P1-02: ``create_m02_test_engine`` must NEVER accept arbitrary SQLAlchemy URLs
-or arbitrary SQLite file paths. Only:
+P1-02 delta: ``create_m02_test_engine`` accepts **ONLY** in-memory SQLite
+(``sqlite://`` / ``sqlite:///:memory:``). Arbitrary URLs, query-param marker
+bypasses, pre-existing paths, and symlinks are rejected **before** connect.
 
-* in-memory SQLite (``sqlite://``, ``sqlite:///:memory:``) with StaticPool, or
-* file SQLite inside a unique temporary directory whose path contains the
-  explicit synthetic marker ``m02_test_synthetic_``.
-
-Real database URLs (postgresql, mysql, arbitrary sqlite paths) are rejected
-**before** any connection attempt.
+File-based SQLite — if ever needed — is created exclusively via
+``create_m02_test_file_engine()``, which internally calls ``tempfile.mkdtemp``
+and never accepts a caller-supplied URL/path.
 """
 
 from __future__ import annotations
@@ -18,6 +16,7 @@ import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
@@ -33,94 +32,37 @@ SYNTHETIC_DB_MARKER = "m02_test_synthetic_"
 
 _MEMORY_URLS = frozenset({"sqlite://", "sqlite:///:memory:"})
 
-_FORBIDDEN_SCHEMES = (
-    "postgresql",
-    "postgres",
-    "mysql",
-    "mariadb",
-    "oracle",
-    "mssql",
-    "cockroachdb",
-)
-
 
 class UnsafeDatabaseUrlError(ValueError):
-    """Raised when a non-synthetic / real database URL is supplied."""
-
-
-def _is_allowed_file_sqlite(url: str) -> bool:
-    """Allow only sqlite file URLs under a synthetic temp marker path."""
-    if not url.startswith("sqlite:///"):
-        return False
-    # sqlite:////absolute or sqlite:///relative
-    raw = url[len("sqlite:///") :]
-    if raw in {"", ":memory:"}:
-        return False
-    path = Path(raw).resolve()
-    parts = path.parts
-    # Require the synthetic marker somewhere in the absolute path.
-    if not any(SYNTHETIC_DB_MARKER in part for part in parts):
-        return False
-    # Must live under the system temp directory.
-    tmp = Path(tempfile.gettempdir()).resolve()
-    try:
-        path.relative_to(tmp)
-    except ValueError:
-        return False
-    return True
+    """Raised when a non-memory / real database URL is supplied."""
 
 
 def validate_m02_test_database_url(url: str) -> str:
-    """Validate URL without connecting. Raises ``UnsafeDatabaseUrlError``."""
+    """Allow only exact in-memory SQLite URLs. Reject everything else before connect."""
     if not isinstance(url, str) or not url.strip():
         raise UnsafeDatabaseUrlError("database URL is required")
 
     normalized = url.strip()
-    lower = normalized.lower()
-
-    for scheme in _FORBIDDEN_SCHEMES:
-        if lower.startswith(f"{scheme}:") or lower.startswith(f"{scheme}+"):
-            raise UnsafeDatabaseUrlError(
-                f"real database URL rejected before connect: {scheme}"
-            )
-
     if normalized in _MEMORY_URLS:
         return normalized
 
-    if lower.startswith("sqlite:"):
-        if _is_allowed_file_sqlite(normalized):
-            return normalized
-        raise UnsafeDatabaseUrlError(
-            "sqlite file URL rejected: only in-memory or "
-            f"temp path containing {SYNTHETIC_DB_MARKER!r} is allowed"
-        )
-
+    # Explicitly reject query-string / fragment marker bypasses and any file URL.
     raise UnsafeDatabaseUrlError(
-        f"unsupported database URL rejected before connect: {normalized!r}"
+        "only in-memory SQLite is allowed "
+        f"(got {normalized!r}); use create_m02_test_file_engine() for file DBs"
     )
 
 
-def make_synthetic_temp_sqlite_url() -> str:
-    """Create a unique temp directory with synthetic marker; return sqlite URL."""
-    base = tempfile.mkdtemp(prefix=f"{SYNTHETIC_DB_MARKER}")
-    db_path = os.path.join(base, "m02_test.sqlite")
-    # Absolute path form for SQLAlchemy.
-    return f"sqlite:///{db_path}"
-
-
 def create_m02_test_engine(url: str = "sqlite:///:memory:") -> Engine:
-    """Create an engine that is never shared with the main app DB.
-
-    Rejects unsafe URLs before any ``create_engine`` / connect attempt.
-    """
+    """Create an in-memory engine. Never accepts file/real URLs."""
     safe_url = validate_m02_test_database_url(url)
 
-    connect_args: dict = {"check_same_thread": False}
-    engine_kwargs: dict = {"future": True}
-    if safe_url in _MEMORY_URLS:
-        engine_kwargs["poolclass"] = StaticPool
-
-    engine = create_engine(safe_url, connect_args=connect_args, **engine_kwargs)
+    engine = create_engine(
+        safe_url,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
 
     @event.listens_for(engine, "connect")
     def _fk_on(dbapi_connection, _connection_record):  # type: ignore[no-untyped-def]
@@ -128,6 +70,43 @@ def create_m02_test_engine(url: str = "sqlite:///:memory:") -> Engine:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
+    return engine
+
+
+def create_m02_test_file_engine() -> Engine:
+    """Create file SQLite inside a brand-new controlled temp directory.
+
+    Callers cannot supply a path/URL. The directory is created here via
+    ``tempfile.mkdtemp`` with the synthetic marker prefix.
+    """
+    base = tempfile.mkdtemp(prefix=SYNTHETIC_DB_MARKER)
+    # Refuse to proceed if somehow not a fresh directory we own.
+    base_path = Path(base).resolve()
+    if not base_path.is_dir():
+        raise UnsafeDatabaseUrlError("synthetic temp directory missing")
+    if SYNTHETIC_DB_MARKER not in base_path.name:
+        raise UnsafeDatabaseUrlError("synthetic temp marker missing")
+
+    db_path = base_path / "m02_test.sqlite"
+    # Guard: do not follow a pre-planted symlink as the DB file.
+    if db_path.exists() or db_path.is_symlink():
+        raise UnsafeDatabaseUrlError("refusing pre-existing or symlink DB path")
+
+    url = f"sqlite:///{db_path}"
+    engine = create_engine(
+        url,
+        connect_args={"check_same_thread": False},
+        future=True,
+    )
+
+    @event.listens_for(engine, "connect")
+    def _fk_on(dbapi_connection, _connection_record):  # type: ignore[no-untyped-def]
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    # Stash path for tests/cleanup.
+    engine._m02_test_db_dir = str(base_path)  # type: ignore[attr-defined]
     return engine
 
 

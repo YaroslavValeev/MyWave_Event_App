@@ -1,98 +1,64 @@
 # P1-02 — M02-TEST server principal & authorization hardening
 
-**Источник:** Dot review PR #27 (`bbea4430`) + BACKLOG P1-02  
+**Источник:** Dot review PR #27 (`bbea4430`) + Dot review PR #28 (`184e946e`)  
 **Задача:** `P1-02` / `M02-TEST` identity & authz  
 **Дата:** 2026-12-28  
-**Статус:** draft PR (не merge / не deploy)
+**Статус:** draft PR #28 (не merge / не deploy); 5 дельт Dot закрыты
 
 ## Цель
 
-Закрыть **все 5 блокеров** приёмки P1-01 и выполнить критерии P1-02:
+Закрыть блокеры P1-01 и **5 дельт** Dot по SHA `184e946e` (APPROVE WITH CHANGES → закрытие HOLD).
 
-1. Server-issued synthetic principal (TypedRef ≠ credential)
-2. Resource-derived event + strict membership / event_role / authority
-3. Strict tenant-scoped resolution + non-disclosure
-4. Strict DB isolation (in-memory / synthetic temp only)
-5. Pydantic ↔ JSON Schema parity
-
-**Вне скоупа:** P1-03 (legal profile), mount на main FastAPI, CHAMP-04 / CHECKLIST-01.
+**Вне скоупа:** P1-03, mount на main FastAPI, CHAMP-04 / CHECKLIST-01.
 
 ---
 
-## 1. Закрытие блокеров P1-01
+## 1. Пять дельт Dot (закрыты)
 
-| # | Блокер Dot | Исправление |
-|---|------------|-------------|
-| 1 | Доверие к `actor` / `requester_tenant_id` из HTTP body; resolve без principal | `POST /m02-test/auth/session` выдаёт opaque Bearer; `actor`/`tenant` только из `SessionStore`. Body spoof-поля **игнорируются**. Resolve требует principal + membership + `resolve_mapping` authority. |
-| 2 | `target_event = event_id or resource.event_id`; любая роль; слабая org-связь | Event всегда из `resource.event_id`; client `event_id` — только matching filter (`event_id_mismatch`). `ACTION_ALLOWED_ROLES`. Membership привязан к `organization_issuer` + `organization_local_id` + tenant. Authority: basis, action, resource, window. |
-| 3 | Target tenant не проверялся; confirmed без evidence; oracle | Target tenant == requester; reject pending/revoked; `confirmed_by`+`confirmed_at` обязательны; cross-tenant → единый `access_denied` (403). |
-| 4 | `create_m02_test_engine` принимал произвольный URL | `validate_m02_test_database_url` до connect: только `sqlite://` / `:memory:` или temp path с маркером `m02_test_synthetic_`. |
-| 5 | bool→int, 129 chars, 7 vs "7", пустые issuer/tenant | Strict validators + schema maxLength/pattern; канон ключа `str(local_id)` **явно** задокументирован. |
+| # | Дельта | Исправление |
+|---|--------|-------------|
+| 1 | `/auth/session` mint по TypedRef без proof of possession | Требуется `credential` на seeded `SyntheticAccountRow`; A не может получить токен B. SessionStore: expiry + revoke → 401. |
+| 2 | Resource не привязан к org; resolve authority с `resource=None` глобален; unknown action | `ResourceRow.organization_*`; membership vs owning org; same-tenant Org1/Org2 тест; resolve требует явный scope `scope:resolve_mapping`; `action_unknown` default-deny. |
+| 3 | `resource_not_found` vs `cross_tenant_denied` oracle; evidence/future/target | Query только в tenant principal → единый `access_denied`; `ConfirmationEvidenceRow`; reject future `confirmed_at`; target registry active/revoked/missing. |
+| 4 | URL bypass (query marker / preexisting dir) | `create_m02_test_engine` — **только** in-memory; file DB только через `create_m02_test_file_engine()` (внутренний `mkdtemp`). Негативы: query, preexisting, symlink — отказ **до** connect. |
+| 5 | Pydantic↔Schema: `"   "`, `7.0`, 129-digit int | Canonical `local_id` = **string only**; shared `PARITY_CASES` table — Pydantic и JSON Schema согласны на каждом кейсе. |
 
 ---
 
-## 2. Дизайн principal / authz / schema
+## 2. Дизайн (кратко)
 
 ### Principal
+- `POST /m02-test/auth/session` `{ actor, credential }`
+- Opaque Bearer + TTL + revoke
+- TypedRef ≠ credential
 
-- `app.m02_test.principal.SessionStore` — opaque token → `SyntheticPrincipal`
-- `SyntheticPrincipal`: `actor: TypedRef`, `tenant_id`, `organization_issuer`, `organization_local_id`
-- Login (`/auth/session`) — тестовый выбор seeded-аккаунта; после выдачи identity неизменяема
-- Unauthenticated / unknown token → **HTTP 401**
-
-### Authorization
-
-- `authorize_resource_read(principal=…)` — HTTP path
-- `authorize_resolve_mapping(principal)` — membership + `resolve_mapping` authority
-- Event from resource; role must be in `ACTION_ALLOWED_ROLES[action]`
+### Authz
+- Event from resource; client `event_id` = filter
+- Membership vs **resource owning organization**
+- Authority: basis + window + action + **explicit resource/scope**
+- Unknown action → deny
 
 ### Resolution
-
-- Source tenant + target tenant must equal principal tenant
-- `require_confirmed=True` by default
-- Uniform `TenantScopeError(code=access_denied)` — no existence oracle
+- Source+target tenant; confirmed + evidence + active target
+- Uniform cross-tenant denial
 
 ### DB
+- Memory only via `create_m02_test_engine`
+- Optional file via dedicated helper only
 
-- Allowed: `sqlite://`, `sqlite:///:memory:`, `sqlite:////tmp/.../m02_test_synthetic_.../file.sqlite`
-- Rejected before connect: postgresql/mysql/arbitrary sqlite paths
-
-### TypedRef canonicalization
-
-```
-normalized_local_id() = str(local_id)
-# int 7 and str "7" → same key "7" (explicit policy, tested)
-# bool True/False → ValidationError (no coercion to 1/0)
-```
+### TypedRef
+- `local_id`: string 1..128, no whitespace
+- Reject bool / int / float
 
 ---
 
-## 3. Матрица тестов
+## 3. Проверка
 
-### HTTP negatives (Session A)
-
-| Сценарий | Ожидание |
-|----------|----------|
-| Нет Bearer / invalid token | 401 |
-| Body `actor`=Org B, read B resource | 403 `cross_tenant_denied`, без утечки title |
-| Resolve Org B mapping (+ spoof tenant) | 403 `access_denied` |
-| `event_id` = OTHER_EVENT | 403 `event_id_mismatch` |
-| Pending / revoked / confirmed-без-evidence | 403 |
-| Membership revoked | 403 `membership_revoked` |
-| Authority / event_role removed | 403 |
-
-### HTTP positives
-
-| Org | Resource read | Resolve org mapping |
-|-----|---------------|---------------------|
-| A | 200 tenant A | 200 target tenant A |
-| B | 200 tenant B | 200 target tenant B |
-
-### Schema / DB
-
-- bool local_id, 129-char ID, empty/whitespace issuer/tenant — reject
-- int 7 vs str "7" — same canonical key (documented)
-- postgresql / arbitrary sqlite — `UnsafeDatabaseUrlError` before connect
+```bash
+cd services/api
+python -m pytest tests/test_m02_test_*.py -q   # 110 passed
+python -m pytest -q                           # full suite
+```
 
 ---
 
@@ -100,30 +66,10 @@ normalized_local_id() = str(local_id)
 
 | Путь | Роль |
 |------|------|
-| `services/api/app/m02_test/principal.py` | Session store + Depends |
-| `services/api/app/m02_test/{router,schemas,authz,resolution,db,typed_ref}.py` | Hardened contour |
-| `services/api/tests/test_m02_test_*.py` | Tests |
-| `packages/shared-schema/m02-test/` | Schema parity |
+| `services/api/app/m02_test/principal.py` | Credential login + session TTL/revoke |
+| `services/api/app/m02_test/{authz,resolution,db,models,seed,typed_ref,router,schemas}.py` | Hardened contour |
+| `services/api/tests/test_m02_test_*.py` | Negatives + positives |
+| `packages/shared-schema/m02-test/` | String-only LocalId parity |
 | `docs/ARCHITECTURE/P1-02_REPORT.md` | Этот отчёт |
 
-**Не тронуто:** `services/api/app/{db,main,api/router,models}.py`, `conftest.py`, P1-03.
-
----
-
-## 5. Проверка
-
-```bash
-cd services/api
-python -m pytest tests/test_m02_test_*.py -q
-python -m pytest -q
-```
-
-Ожидание: 100% pass; main app не монтирует `/m02-test`.
-
----
-
-## 6. Риски / ограничения
-
-- Session store process-local (достаточно для синтетического контура).
-- `/auth/session` — test-harness login, не production IdP.
-- M02-TEST остаётся **изолированным** прототипом; не production auth.
+**Не тронуто:** main app, P1-03, `#26` / CHECKLIST-01.

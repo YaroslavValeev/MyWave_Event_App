@@ -79,11 +79,14 @@ def issue_session(
     request: Request,
     session: Session = Depends(get_m02_session),
 ) -> SessionIssueResponse | JSONResponse:
-    """Issue a server-side synthetic session for a seeded test account."""
+    """Issue a session only with TypedRef + possession credential."""
     store = get_session_store(request)
     try:
         token, principal = issue_principal_session(
-            session, store, actor_payload=body.actor
+            session,
+            store,
+            actor_payload=body.actor,
+            credential=body.credential,
         )
     except BareIdError as exc:
         return _error(400, "bare_id_rejected", str(exc))
@@ -110,12 +113,11 @@ def org_collision(session: Session = Depends(get_m02_session)) -> dict[str, Any]
     tenant_by_issuer = {ISSUER_A: TENANT_A, ISSUER_B: TENANT_B}
     refs = []
     for row in rows:
-        local: str | int = int(row.local_id) if row.local_id.isdigit() else row.local_id
         refs.append(
             TypedRef(
                 issuer=row.issuer,
                 entity_type="organization_id",
-                local_id=local,
+                local_id=row.local_id,
                 tenant_id=tenant_by_issuer[row.issuer],
             ).as_dict()
         )
@@ -194,6 +196,7 @@ def read_resource(
     except AuthenticationError as exc:
         return _error(401, exc.code, exc.message)
     except AuthzDenied as exc:
+        # Preserve uniform access_denied; other authz codes stay specific.
         return _error(403, exc.code, exc.message)
     except BareIdError as exc:
         return _error(400, "bare_id_rejected", str(exc))

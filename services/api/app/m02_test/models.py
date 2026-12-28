@@ -49,6 +49,63 @@ class OrganizationTenantLinkRow(M02TestBase):
     relation: Mapped[str] = mapped_column(String(32), nullable=False, default="owns")
 
 
+class SyntheticAccountRow(M02TestBase):
+    """Seeded synthetic login account: TypedRef + possession credential."""
+
+    __tablename__ = "m02_test_synthetic_accounts"
+    __table_args__ = (
+        UniqueConstraint(
+            "actor_issuer",
+            "actor_entity_type",
+            "actor_local_id",
+            "actor_tenant_id",
+            name="uq_m02_synth_account",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    actor_issuer: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_local_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    actor_tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    # Synthetic fixture credential (not a production secret).
+    credential: Mapped[str] = mapped_column(String(256), nullable=False)
+
+
+class ConfirmationEvidenceRow(M02TestBase):
+    """Synthetic confirmation evidence referenced by confirmed mappings."""
+
+    __tablename__ = "m02_test_confirmation_evidence"
+
+    evidence_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+
+
+class EntityRegistryRow(M02TestBase):
+    """Registry of synthetic entities that may appear as mapping targets."""
+
+    __tablename__ = "m02_test_entity_registry"
+    __table_args__ = (
+        UniqueConstraint(
+            "issuer",
+            "entity_type",
+            "local_id",
+            "tenant_id",
+            name="uq_m02_entity_registry",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    issuer: Mapped[str] = mapped_column(String(128), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    local_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+
+
 class IdMappingRow(M02TestBase):
     __tablename__ = "m02_test_id_mappings"
     __table_args__ = (
@@ -75,6 +132,7 @@ class IdMappingRow(M02TestBase):
     link_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     confirmed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    confirmation_evidence_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
 class MembershipRow(M02TestBase):
@@ -135,7 +193,7 @@ class AuthorityRow(M02TestBase):
 
 
 class ResourceRow(M02TestBase):
-    """Synthetic protected resource (no PII)."""
+    """Synthetic protected resource bound to a specific organization (no PII)."""
 
     __tablename__ = "m02_test_resources"
     __table_args__ = (
@@ -152,5 +210,8 @@ class ResourceRow(M02TestBase):
     entity_type: Mapped[str] = mapped_column(String(64), nullable=False, default="document_id")
     local_id: Mapped[str] = mapped_column(String(128), nullable=False)
     tenant_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    # Owning organization (membership must match these, not merely tenant).
+    organization_issuer: Mapped[str] = mapped_column(String(128), nullable=False)
+    organization_local_id: Mapped[str] = mapped_column(String(128), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     event_id: Mapped[str] = mapped_column(String(128), nullable=False)

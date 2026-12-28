@@ -2,32 +2,18 @@
 
 Изолированный синтетический контур идентичности для FVLS-ECO-ADR-001 v0.2.3.
 
-**Не** часть production SoT Champ App. Только контракты для негативных/позитивных тестов
-коллизий `local_id`, TypedRef и tenant-scoped mapping.
+**Не** часть production SoT Champ App.
 
-## Файлы
+## Canonical TypedRef (P1-02)
 
-| Файл | Назначение |
-|------|------------|
-| `entity-ids.schema.json` | Различие типов ID (`person_id` … `document_id`) |
-| `typed-ref.schema.json` | `TypedRef`: `{ issuer, entity_type, local_id, tenant_id }` |
-| `id-mapping.schema.json` | Таблица маппинга + статусы линка |
-| `organization-tenant.schema.json` | Org ≠ Tenant + link table |
-| `access-control.schema.json` | `membership`, `event_role`, `authority` |
+`local_id` — **только строка** (1..128, без whitespace).  
+Отклоняются: `bool`, `int`, `float` (в т.ч. `7.0`), whitespace-only, длина > 128.
 
-## Event ID контура
-
-`m02-test-evt-0001` (синтетический).
-
-## P1-02 parity rules (TypedRef)
-
-- `local_id`: `string` (1..128) **или** `integer`; **не** boolean (`true`/`false`).
-- Канонический lookup-ключ: `str(local_id)` — int `7` и str `"7"` **намеренно** один ключ.
-- `issuer` / `tenant_id`: non-empty, max 128, без whitespace.
+Коллизия Org A/B: оба используют `local_id = "7"` при разных `issuer`/`tenant_id`.
 
 ## Запреты
 
-- Bare ID (`user_id = 7` без `issuer`/`tenant_id`) — невалиден.
-- `person_id` не выдаётся без `link_status = confirmed` + `confirmed_by` + `confirmed_at`.
+- Bare ID без `issuer`/`tenant_id` — невалиден.
+- `person_id` без confirmed + evidence + active target — не выдаётся.
 - Mapping всегда tenant-scoped (source **и** target).
-- TypedRef — идентификатор, не credential; HTTP-identity — только server-issued Bearer.
+- TypedRef — идентификатор, не credential; `/auth/session` требует отдельный synthetic credential.

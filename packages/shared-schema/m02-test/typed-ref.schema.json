@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mywave.local/schemas/m02-test/typed-ref.json",
   "title": "M02-TEST TypedRef",
-  "description": "Typed reference: identity is (issuer, entity_type, local_id, tenant_id). Bare IDs are invalid. local_id must not be boolean. int 7 and str \"7\" share one canonical lookup key via str(local_id).",
+  "description": "Typed reference. local_id is string-only (parity with Pydantic). Bare IDs invalid.",
   "type": "object",
   "additionalProperties": false,
   "required": ["issuer", "entity_type", "local_id", "tenant_id"],
@@ -51,17 +51,10 @@
           ]
         },
         "local_id": {
-          "oneOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            },
-            {
-              "type": "integer"
-            }
-          ],
-          "description": "Booleans are not integers in JSON Schema (true/false rejected). Pydantic must also reject bool."
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\s]+$"
         },
         "tenant_id": {
           "type": "string",

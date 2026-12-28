@@ -1,12 +1,10 @@
 """Server-side authorization for the isolated M02-TEST contour (P1-02).
 
-Hardening vs P1-01:
-- Event is always derived from the protected resource; client ``event_id`` is
-  only a matching filter (mismatch → deny).
-- Event role must be in the allowed set for the requested action.
-- Membership must belong to the specific organization (issuer + local_id + tenant).
-- Authority requires non-empty basis, matching action, resource scope, and
-  validity window.
+Deltas:
+- Resource bound to organization; membership checked against resource owner org.
+- Query resources only within principal tenant; uniform external denial.
+- resolve_mapping authority must match explicit scope resource (not resource=None).
+- Default-deny for unrecognized actions.
 """
 
 from __future__ import annotations
@@ -17,6 +15,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.m02_test.constants import RESOLVE_MAPPING_SCOPE_LOCAL_ID
 from app.m02_test.models import AuthorityRow, EventRoleRow, MembershipRow, ResourceRow
 from app.m02_test.principal import SyntheticPrincipal
 from app.m02_test.typed_ref import BareIdError, TypedRef, parse_typed_ref, reject_bare_id
@@ -28,6 +27,12 @@ ACTION_ALLOWED_ROLES: dict[str, frozenset[str]] = {
     "read_person": frozenset({"organizer", "operator"}),
     "manage_event": frozenset({"organizer"}),
 }
+
+KNOWN_ACTIONS = frozenset(ACTION_ALLOWED_ROLES.keys())
+
+# Uniform external denial — no existence oracle for foreign/missing resources.
+UNIFORM_ACCESS_DENIED_CODE = "access_denied"
+UNIFORM_ACCESS_DENIED_MESSAGE = "access denied"
 
 
 class AuthzDenied(PermissionError):
@@ -72,16 +77,8 @@ def require_typed_actor(actor_payload: Any) -> TypedRef:
         return parse_typed_ref(actor_payload)
     except BareIdError as exc:
         raise AuthzDenied("bare_id_rejected", str(exc)) from exc
-    except Exception as exc:  # pydantic ValidationError etc.
+    except Exception as exc:
         raise AuthzDenied("invalid_typed_ref", str(exc)) from exc
-
-
-def assert_tenant_match(actor: TypedRef, resource_tenant_id: str) -> None:
-    if actor.tenant_id != resource_tenant_id:
-        raise AuthzDenied(
-            "cross_tenant_denied",
-            "cross-tenant access denied: actor tenant does not own the resource",
-        )
 
 
 def assert_issuer_tenant_present(actor: TypedRef) -> None:
@@ -90,6 +87,16 @@ def assert_issuer_tenant_present(actor: TypedRef) -> None:
             "issuer_tenant_required",
             "issuer and tenant_id are required",
         )
+
+
+def resolve_mapping_scope_ref(*, issuer: str, tenant_id: str) -> TypedRef:
+    """Explicit authority resource scope required for resolve_mapping."""
+    return TypedRef(
+        issuer=issuer,
+        entity_type="document_id",
+        local_id=RESOLVE_MAPPING_SCOPE_LOCAL_ID,
+        tenant_id=tenant_id,
+    )
 
 
 def find_active_membership(
@@ -162,7 +169,6 @@ def find_event_role(
     action: str | None = None,
     at: datetime | None = None,
 ) -> EventRoleRow:
-    """Require a valid event role; if ``action`` given, role must be allowed for it."""
     moment = _now(at)
     rows = (
         session.query(EventRoleRow)
@@ -194,7 +200,6 @@ def find_event_role(
             continue
         return row
 
-    # Distinguish role-not-allowed vs validity window.
     if allowed_roles is not None:
         in_window = [r for r in matching if _in_window(r.valid_from, r.valid_to, moment)]
         if in_window and all(r.role not in allowed_roles for r in in_window):
@@ -228,8 +233,19 @@ def find_authority(
     tenant_id: str,
     resource: TypedRef | None = None,
     require_basis: bool = True,
+    require_explicit_resource_scope: bool = False,
     at: datetime | None = None,
 ) -> AuthorityRow:
+    # Default-deny unrecognized actions.
+    if action not in KNOWN_ACTIONS:
+        raise AuthzDenied("action_unknown", f"unrecognized action denied by default: {action}")
+
+    if require_explicit_resource_scope and resource is None:
+        raise AuthzDenied(
+            "authority_scope_required",
+            "explicit authority resource scope is required",
+        )
+
     moment = _now(at)
     rows = (
         session.query(AuthorityRow)
@@ -250,7 +266,12 @@ def find_authority(
     for row in rows:
         if require_basis and (not row.basis or not str(row.basis).strip()):
             continue
-        if resource is not None and row.resource_local_id is not None:
+
+        if require_explicit_resource_scope or resource is not None:
+            # Must match the provided resource/scope exactly.
+            # Document-scoped rows must NOT act as global when resource=None.
+            if resource is None or row.resource_local_id is None:
+                continue
             if not (
                 row.resource_issuer == resource.issuer
                 and row.resource_entity_type == resource.entity_type
@@ -258,27 +279,19 @@ def find_authority(
                 and row.resource_tenant_id == resource.tenant_id
             ):
                 continue
-        elif resource is not None and row.resource_local_id is None:
-            # Tenant-wide authority (no resource scope) is acceptable for
-            # actions like resolve_mapping; for resource-scoped reads prefer
-            # matching resource when any scoped rows exist.
-            pass
+        else:
+            # Unscoped lookup: only authorities with no resource binding.
+            if row.resource_local_id is not None:
+                continue
         candidates.append(row)
 
     if not candidates:
-        # Distinguish missing basis vs wrong resource.
         if require_basis and rows and all(not (r.basis and str(r.basis).strip()) for r in rows):
             raise AuthzDenied("authority_basis_missing", "authority basis/ground is required")
         raise AuthzDenied(
             "authority_resource_mismatch",
-            f"no authority for action {action} on this resource",
+            f"no authority for action {action} on this resource/scope",
         )
-
-    # Prefer resource-scoped matches when resource is specified.
-    if resource is not None:
-        scoped = [r for r in candidates if r.resource_local_id is not None]
-        if scoped:
-            candidates = scoped
 
     for row in candidates:
         if _in_window(row.valid_from, row.valid_to, moment):
@@ -315,13 +328,12 @@ def authorize_resource_read(
 ) -> ResourceRow:
     """Full server-side check for reading a synthetic resource.
 
-    Prefer ``principal`` (server-issued). ``actor_payload`` retained for
-    unit-level service tests only — HTTP layer must not pass client actor.
+    Resources are queried strictly within the actor/principal tenant.
+    Missing and foreign-tenant resources share the same external denial.
+    Membership is checked against the **resource owning organization**.
     """
     if principal is not None:
         actor_ref = principal.actor
-        organization_issuer = organization_issuer or principal.organization_issuer
-        organization_local_id = organization_local_id or principal.organization_local_id
     elif actor is not None:
         actor_ref = actor
     elif actor_payload is not None:
@@ -337,40 +349,38 @@ def authorize_resource_read(
 
     assert_issuer_tenant_present(actor_ref)
 
-    q = session.query(ResourceRow).filter(ResourceRow.local_id == str(resource_local_id))
-    if resource_tenant_hint:
-        q = q.filter(ResourceRow.tenant_id == resource_tenant_hint)
-    resources = q.all()
+    # Hint that points outside principal tenant → uniform denial (no cross-tenant probe).
+    if resource_tenant_hint is not None and resource_tenant_hint != actor_ref.tenant_id:
+        raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
 
-    if not resources:
-        raise AuthzDenied("resource_not_found", "resource not found in scope")
-
-    same_tenant = [r for r in resources if r.tenant_id == actor_ref.tenant_id]
-    if not same_tenant:
-        raise AuthzDenied(
-            "cross_tenant_denied",
-            "cross-tenant access denied: resource belongs to another tenant",
+    # Query ONLY within principal tenant — never reveal foreign existence.
+    resource = (
+        session.query(ResourceRow)
+        .filter(
+            ResourceRow.local_id == str(resource_local_id),
+            ResourceRow.tenant_id == actor_ref.tenant_id,
         )
-    resource = same_tenant[0]
-
-    assert_tenant_match(actor_ref, resource.tenant_id)
+        .one_or_none()
+    )
+    if resource is None:
+        raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
 
     if actor_ref.issuer != resource.issuer:
-        raise AuthzDenied(
-            "issuer_mismatch",
-            "issuer mismatch between actor and resource",
-        )
+        # Same uniform external code to avoid leaking org/issuer details.
+        raise AuthzDenied(UNIFORM_ACCESS_DENIED_CODE, UNIFORM_ACCESS_DENIED_MESSAGE)
 
+    # Membership against the resource's owning organization (not principal's default org).
+    owning_issuer = resource.organization_issuer
+    owning_local_id = resource.organization_local_id
     find_active_membership(
         session,
         actor_ref,
         organization_tenant_id=resource.tenant_id,
-        organization_issuer=organization_issuer or resource.issuer,
-        organization_local_id=organization_local_id,
+        organization_issuer=owning_issuer,
+        organization_local_id=owning_local_id,
         at=at,
     )
 
-    # Event ALWAYS from the protected resource. Client event_id is a filter only.
     resource_event = resource.event_id
     if event_id is not None and event_id != resource_event:
         raise AuthzDenied(
@@ -400,6 +410,7 @@ def authorize_resource_read(
         tenant_id=resource.tenant_id,
         resource=resource_ref,
         require_basis=True,
+        require_explicit_resource_scope=True,
         at=at,
     )
 
@@ -412,7 +423,7 @@ def authorize_resolve_mapping(
     *,
     at: datetime | None = None,
 ) -> None:
-    """Require membership + resolve_mapping authority for the principal's tenant."""
+    """Require membership + explicitly scoped resolve_mapping authority."""
     find_active_membership(
         session,
         principal.actor,
@@ -421,19 +432,23 @@ def authorize_resolve_mapping(
         organization_local_id=principal.organization_local_id,
         at=at,
     )
+    scope = resolve_mapping_scope_ref(
+        issuer=principal.organization_issuer,
+        tenant_id=principal.tenant_id,
+    )
     find_authority(
         session,
         principal.actor,
         action="resolve_mapping",
         tenant_id=principal.tenant_id,
-        resource=None,
+        resource=scope,
         require_basis=True,
+        require_explicit_resource_scope=True,
         at=at,
     )
 
 
 def shared_local_id_grants_no_access(session: Session, local_id: int | str) -> AuthzDecision:
-    """Demonstrate that a bare/common local_id grants no access."""
     try:
         authorize_resource_read(
             session,

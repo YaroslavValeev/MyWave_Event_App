@@ -1,30 +1,28 @@
 """Tenant-scoped ID mapping resolution for M02-TEST (P1-02 hardened).
 
 - Source and target tenants must both match the requester tenant.
-- Unconfirmed / revoked / rejected links are rejected.
-- ``confirmed`` requires both ``confirmed_by`` and ``confirmed_at``.
-- Cross-tenant existence oracle: consistent denial without leaking whether a
-  record exists in another tenant.
+- Confirmed requires confirmed_by, confirmed_at (not in the future), and a
+  valid active ConfirmationEvidenceRow reference.
+- Target must exist in EntityRegistry with status active (not missing/revoked).
+- Cross-tenant existence oracle: consistent denial without leaking existence.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.m02_test.models import IdMappingRow
+from app.m02_test.models import ConfirmationEvidenceRow, EntityRegistryRow, IdMappingRow
 from app.m02_test.typed_ref import BareIdError, TypedRef, parse_typed_ref, reject_bare_id
 
-# Uniform denial code/message used for cross-tenant non-disclosure.
 SAFE_DENIAL_CODE = "access_denied"
 SAFE_DENIAL_MESSAGE = "access denied"
 
 
 class MappingNotFoundError(LookupError):
-    """Mapping absent in the requester's tenant (safe to expose as 404)."""
-
     def __init__(self, message: str = "no mapping for typed ref in this tenant") -> None:
         super().__init__(message)
         self.code = "mapping_not_found"
@@ -32,12 +30,6 @@ class MappingNotFoundError(LookupError):
 
 
 class TenantScopeError(PermissionError):
-    """Raised when resolution would leak another tenant's link.
-
-    Always uses a uniform message so callers cannot distinguish
-    "exists elsewhere" from other cross-tenant denials.
-    """
-
     def __init__(
         self,
         message: str = SAFE_DENIAL_MESSAGE,
@@ -50,8 +42,6 @@ class TenantScopeError(PermissionError):
 
 
 class PersonIdProtectionError(PermissionError):
-    """Raised when person_id is requested without a confirmed link."""
-
     def __init__(self, message: str = "person_id must not be issued without confirmed link") -> None:
         super().__init__(message)
         self.code = "person_id_unconfirmed"
@@ -59,8 +49,6 @@ class PersonIdProtectionError(PermissionError):
 
 
 class MappingStatusError(PermissionError):
-    """Unconfirmed / revoked / incomplete confirmation evidence."""
-
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
@@ -74,6 +62,15 @@ class MappingResult:
     link_status: str
     confirmed_by: str | None
     confirmed_at: str | None
+    confirmation_evidence_id: str | None = None
+
+
+def _now(at: datetime | None = None) -> datetime:
+    if at is not None:
+        if at.tzinfo is None:
+            return at.replace(tzinfo=timezone.utc)
+        return at
+    return datetime.now(timezone.utc)
 
 
 def _row_to_result(row: IdMappingRow) -> MappingResult:
@@ -96,10 +93,44 @@ def _row_to_result(row: IdMappingRow) -> MappingResult:
         link_status=row.link_status,
         confirmed_by=row.confirmed_by,
         confirmed_at=confirmed_at,
+        confirmation_evidence_id=row.confirmation_evidence_id,
     )
 
 
-def _assert_confirmation_evidence(row: IdMappingRow) -> None:
+def _assert_target_active(session: Session, row: IdMappingRow) -> None:
+    target = (
+        session.query(EntityRegistryRow)
+        .filter(
+            EntityRegistryRow.issuer == row.target_issuer,
+            EntityRegistryRow.entity_type == row.target_entity_type,
+            EntityRegistryRow.local_id == row.target_local_id,
+            EntityRegistryRow.tenant_id == row.target_tenant_id,
+        )
+        .one_or_none()
+    )
+    if target is None:
+        raise MappingStatusError(
+            "target_missing",
+            "mapping target is missing from entity registry",
+        )
+    if target.status == "revoked":
+        raise MappingStatusError(
+            "target_revoked",
+            "mapping target is revoked",
+        )
+    if target.status != "active":
+        raise MappingStatusError(
+            "target_inactive",
+            f"mapping target status is {target.status}",
+        )
+
+
+def _assert_confirmation_evidence(
+    session: Session,
+    row: IdMappingRow,
+    *,
+    at: datetime | None = None,
+) -> None:
     status = row.link_status
     if status in {"pending", "rejected", "revoked"}:
         raise MappingStatusError(
@@ -122,6 +153,57 @@ def _assert_confirmation_evidence(row: IdMappingRow) -> None:
             "confirmed_at is required for confirmed mappings",
         )
 
+    moment = _now(at)
+    confirmed_at = row.confirmed_at
+    if confirmed_at.tzinfo is None:
+        confirmed_at = confirmed_at.replace(tzinfo=timezone.utc)
+    if confirmed_at > moment:
+        raise MappingStatusError(
+            "confirmation_in_future",
+            "confirmed_at must not be in the future",
+        )
+
+    if not row.confirmation_evidence_id or not str(row.confirmation_evidence_id).strip():
+        raise MappingStatusError(
+            "confirmation_evidence_missing",
+            "confirmation_evidence_id is required for confirmed mappings",
+        )
+
+    evidence = (
+        session.query(ConfirmationEvidenceRow)
+        .filter(ConfirmationEvidenceRow.evidence_id == row.confirmation_evidence_id)
+        .one_or_none()
+    )
+    if evidence is None:
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            "confirmation evidence record not found",
+        )
+    if evidence.tenant_id != row.tenant_id:
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            "confirmation evidence tenant mismatch",
+        )
+    if evidence.status == "revoked":
+        raise MappingStatusError(
+            "confirmation_evidence_revoked",
+            "confirmation evidence is revoked",
+        )
+    if evidence.status != "active":
+        raise MappingStatusError(
+            "confirmation_evidence_invalid",
+            f"confirmation evidence status is {evidence.status}",
+        )
+    if evidence.valid_to is not None:
+        vt = evidence.valid_to if evidence.valid_to.tzinfo else evidence.valid_to.replace(
+            tzinfo=timezone.utc
+        )
+        if moment > vt:
+            raise MappingStatusError(
+                "confirmation_evidence_expired",
+                "confirmation evidence has expired",
+            )
+
 
 def resolve_mapping(
     session: Session,
@@ -129,19 +211,14 @@ def resolve_mapping(
     source: Any,
     requester_tenant_id: str,
     require_confirmed: bool = True,
+    at: datetime | None = None,
 ) -> MappingResult:
-    """Resolve a mapping strictly within ``requester_tenant_id``.
-
-    Never returns links belonging to another tenant. Bare IDs are rejected.
-    Target tenant must also equal requester tenant (no cross-tenant targets).
-    """
     reject_bare_id(source)
     ref = parse_typed_ref(source)
 
     if not requester_tenant_id or not str(requester_tenant_id).strip():
         raise BareIdError("requester tenant_id is required")
 
-    # Source tenant must match requester — uniform denial (no existence leak).
     if ref.tenant_id != requester_tenant_id:
         raise TenantScopeError()
 
@@ -156,31 +233,21 @@ def resolve_mapping(
         .one_or_none()
     )
     if row is None:
-        # Probe whether a colliding key exists under another tenant — but NEVER
-        # reveal that fact. Always raise the same TenantScopeError OR a safe
-        # MappingNotFoundError consistently.
-        #
-        # Policy (P1-02): if the source TypedRef claims this tenant and no row
-        # exists here, return mapping_not_found (same for missing-elsewhere).
-        # Do not run a cross-tenant probe that changes the error class.
         raise MappingNotFoundError()
 
-    # Target tenant must match requester — forbid cross-tenant target mappings.
     if row.target_tenant_id != requester_tenant_id:
         raise TenantScopeError()
-
-    # Also require source row tenant == target tenant for defense in depth.
     if row.tenant_id != row.target_tenant_id:
         raise TenantScopeError()
 
     if require_confirmed:
-        _assert_confirmation_evidence(row)
+        _assert_confirmation_evidence(session, row, at=at)
+        _assert_target_active(session, row)
 
     return _row_to_result(row)
 
 
 def expose_person_id(result: MappingResult) -> TypedRef:
-    """Return person_id target only when link is confirmed with evidence."""
     if result.target.entity_type != "person_id" and result.source.entity_type != "person_id":
         return result.target
 
@@ -192,6 +259,8 @@ def expose_person_id(result: MappingResult) -> TypedRef:
         raise PersonIdProtectionError("confirmed_by required to expose person_id")
     if not result.confirmed_at:
         raise PersonIdProtectionError("confirmed_at required to expose person_id")
+    if not result.confirmation_evidence_id:
+        raise PersonIdProtectionError("confirmation_evidence_id required to expose person_id")
 
     if result.target.entity_type == "person_id":
         return result.target
