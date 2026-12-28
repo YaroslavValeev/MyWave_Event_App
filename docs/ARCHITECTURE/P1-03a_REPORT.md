@@ -5,7 +5,8 @@
 **Дата:** 2026-12-28  
 **Статус:** **DRAFT PR** (не merge / не deploy)  
 **Dot Round 2:** блокеры закрыты на `feature/p1-03a-approval-gate` (база `be51b7c8…`)  
-**Dot Round 3:** 4 оставшихся bypass закрыты на `feature/p1-03a-gate-fixes` (база `1c9e3cfadd729f2b63c3bf5d77116ef789cb7a75`)
+**Dot Round 3:** 4 оставшихся bypass закрыты на `feature/p1-03a-gate-fixes` (база `1c9e3cfadd729f2b63c3bf5d77116ef789cb7a75`)  
+**P1-04a:** отказ при открытой транзакции, точная привязка `authority_basis_id`, гонки на раздельных соединениях — см. [P1-04a_REPORT.md](P1-04a_REPORT.md)
 
 ## Exact base SHAs
 
