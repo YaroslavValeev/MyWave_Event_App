@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-03a-approval-gate/approval-request.json",
+  "title": "P1-03a Synthetic ApprovalRequest",
+  "description": "Isolated synthetic approval request. Official/network execution is out of scope.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "approval_id",
+    "tenant_id",
+    "organization_id",
+    "event_id",
+    "action_type",
+    "target_object_ref",
+    "target_object_version",
+    "artifact_sha256",
+    "payload_sha256",
+    "legal_profile_id",
+    "legal_profile_version",
+    "authority_basis_id",
+    "expires_at",
+    "initiator_principal_id",
+    "assigned_approver_principal_id",
+    "status",
+    "synthetic_marker",
+    "is_synthetic"
+  ],
+  "properties": {
+    "approval_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "organization_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "action_type": {
+      "type": "string",
+      "enum": ["SYNTHETIC_TRAINING_ARTIFACT_GENERATE"]
+    },
+    "target_object_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "target_object_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "artifact_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "payload_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "legal_profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "legal_profile_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "authority_basis_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "initiator_principal_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "assigned_approver_principal_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^\\S(.*\\S)?$"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["WAIT_OWNER", "APPROVED", "REWORK", "REJECTED", "EXPIRED"]
+    },
+    "consumed": { "type": "boolean" },
+    "executed": { "type": "boolean" },
+    "revoked": { "type": "boolean" },
+    "synthetic_marker": { "const": "SYNTHETIC" },
+    "is_synthetic": { "const": true }
+  }
+}
