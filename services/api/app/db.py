@@ -386,3 +386,23 @@ def check_db() -> bool:
         return True
     except Exception:
         return False
+
+
+def read_integration_stand_id() -> str | None:
+    """Return stand_id from integration_stand_meta when present (isolated stands only)."""
+    try:
+        engine = get_engine()
+        with engine.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT stand_id FROM integration_stand_meta "
+                    "WHERE stand_id IS NOT NULL AND trim(stand_id) != '' "
+                    "LIMIT 1"
+                )
+            ).fetchone()
+        if not row:
+            return None
+        value = str(row[0]).strip()
+        return value or None
+    except Exception:
+        return None
