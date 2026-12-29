@@ -29,7 +29,7 @@
 .revisionMeta {
   padding: 0.25rem 0.5rem;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--teal-mid) 10%, white);
+  background: color-mix(in srgb, var(--teal-mid) 10%, var(--staff-mix, white));
   color: var(--teal-deep);
   font-size: 0.85rem;
   white-space: nowrap;
@@ -76,13 +76,13 @@
 
 .official {
   border: 1px solid var(--success);
-  background: color-mix(in srgb, var(--success) 9%, white);
+  background: color-mix(in srgb, var(--success) 9%, var(--staff-mix, white));
   color: #08724f;
 }
 
 .unofficial {
   border: 1px solid var(--status-pending);
-  background: color-mix(in srgb, var(--status-pending) 10%, white);
+  background: color-mix(in srgb, var(--status-pending) 10%, var(--staff-mix, white));
   color: #8a4b08;
 }
 
@@ -95,8 +95,8 @@
   font-weight: 700;
   white-space: nowrap;
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 10%, white);
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, white);
+  background: color-mix(in srgb, var(--danger) 10%, var(--staff-mix, white));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--staff-mix, white));
 }
 
 .flaggedRow td {
@@ -128,3 +128,9 @@
 .error {
   color: var(--danger);
 }
+
+.official { color: var(--staff-success-text, #08724f); }
+.unofficial { color: var(--staff-warning-text, #8a4b08); }
+.revisionMeta { white-space: normal; overflow-wrap: anywhere; }
+
+.revisionMeta { color: var(--staff-light-text, var(--teal-deep)); }
