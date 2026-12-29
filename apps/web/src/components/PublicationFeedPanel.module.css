@@ -99,7 +99,7 @@
   object-fit: cover;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--teal-mid) 8%, white);
+  background: color-mix(in srgb, var(--teal-mid) 8%, var(--staff-mix, white));
 }
 
 .publicationList,
@@ -129,7 +129,7 @@
   padding: 0.15rem 0.55rem;
   border: 1px solid var(--status-pending);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--status-pending) 12%, white);
+  background: color-mix(in srgb, var(--status-pending) 12%, var(--staff-mix, white));
   color: #8a4b08;
   font-size: 0.78rem;
   font-weight: 700;
@@ -145,18 +145,18 @@
 
 .banner {
   border: 1px solid var(--status-pending);
-  background: color-mix(in srgb, var(--status-pending) 12%, white);
+  background: color-mix(in srgb, var(--status-pending) 12%, var(--staff-mix, white));
 }
 
 .success {
   border: 1px solid var(--success);
-  background: color-mix(in srgb, var(--success) 9%, white);
+  background: color-mix(in srgb, var(--success) 9%, var(--staff-mix, white));
   color: #08724f;
 }
 
 .error {
-  border: 1px solid color-mix(in srgb, var(--danger) 50%, white);
-  background: color-mix(in srgb, var(--danger) 7%, white);
+  border: 1px solid color-mix(in srgb, var(--danger) 50%, var(--staff-mix, white));
+  background: color-mix(in srgb, var(--danger) 7%, var(--staff-mix, white));
   color: var(--danger);
 }
 
@@ -172,3 +172,6 @@
     flex: 1 1 100%;
   }
 }
+
+.badge { color: var(--staff-warning-text, #8a4b08); }
+.success { color: var(--staff-success-text, #08724f); }

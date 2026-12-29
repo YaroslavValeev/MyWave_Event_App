@@ -138,3 +138,20 @@
     grid-template-columns: 1fr 1fr 1fr;
   }
 }
+
+/* Optional inherited staff palette; no effect on the public/light instance. */
+.wrap { background: var(--staff-mix, #eef7f6); border-color: var(--border); }
+.card { background: var(--staff-mix, #fffdf8); border-color: var(--border); min-width: 0; overflow-wrap: anywhere; }
+.hint { color: var(--mist); }
+.trainingBanner { color: var(--staff-warning-text, #9b2c2c); }
+.blockerList { color: var(--staff-warning-text, #5a3d1a); }
+.btn { min-height: 44px; background: var(--staff-action-bg, #126277); color: var(--staff-action-fg, #fff); }
+@media (max-width: 420px) {
+  .secondaryCards { display: block; }
+  .grid { gap: 0.45rem; }
+  .card p { font-size: 0.85rem; }
+  .card h3 { font-size: 0.88rem; }
+}
+@media (max-width: 320px) {
+  .grid { grid-template-columns: minmax(0,1fr); }
+}
