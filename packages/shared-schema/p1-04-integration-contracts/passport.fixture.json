@@ -2,7 +2,7 @@
   "producer": "event_app",
   "consumer": "calendar",
   "contract_id": "p1-04-event-app-calendar-knowledge",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "allowed_fields": [
     "typed_ref",
     "event_ref",

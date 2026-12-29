@@ -1,77 +1,188 @@
-"""Atomic preparation+outbox write, delivery, and inbox→projection processing."""
+"""Atomic preparation+outbox write, delivery, and inbox→projection processing.
+
+Ingestion (``receive_envelope`` / ``deliver_outbox_to_inbox``) owns its
+transaction: CONFLICT and DEAD_LETTER are committed before the denial is raised.
+Every other function joins the caller's transaction. A REJECTED status lost to a
+caller rollback is harmless there, because processing re-verifies from scratch.
+"""
 
 from __future__ import annotations
 
-import json
 import threading
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from app.p1_04_integration_contracts.authz import authorize_envelope, authorize_ref, resolve_contour
+from app.p1_04_integration_contracts.boundary import inbox_transaction
 from app.p1_04_integration_contracts.constants import (
-    ALLOWED_ISSUERS,
-    ALLOWED_TENANT_IDS,
-    CONFIRMATION_MODE_SIMULATED,
+    CONSUMER_CALENDAR,
+    CONTRACT_ACTIVE,
+    CONTRACT_ID,
+    CONTRACT_RETIRED,
+    CONTRACT_VERSION,
+    CONTRACT_VERSION_RETIRED,
+    DATE_VALIDITY_ACTIVE,
+    DATE_VALIDITY_REVOKED,
+    DATE_VALIDITY_SUPERSEDED,
     INBOX_CONFLICT,
     INBOX_PROCESSED,
     INBOX_RECEIVED,
     INBOX_REJECTED,
+    INBOX_STALE_IGNORED,
     OUTBOX_DEAD_LETTER,
     OUTBOX_DELIVERED,
     OUTBOX_PENDING,
+    PRODUCER_EVENT_APP,
     RETRY_MAX_ATTEMPTS,
-    SYNTHETIC_EVENT_ID,
     SYNTHETIC_MARKER,
-    VERIFICATION_VERIFIED,
 )
 from app.p1_04_integration_contracts.errors import (
-    ForeignIssuerDenied,
-    ForeignTenantDenied,
+    DeliveryFailed,
+    EnvelopeNotFound,
     IdempotencyConflict,
+    KnowledgeTemplateRejected,
     OutboxWriteAborted,
+    P104Error,
+    RevisionConflict,
     StaleRevisionIgnored,
 )
-from app.p1_04_integration_contracts.hashing import sha256_canonical
+from app.p1_04_integration_contracts.hashing import canonical_json
 from app.p1_04_integration_contracts.knowledge import resolve_template_ref
 from app.p1_04_integration_contracts.models import (
     CalendarProjectionRow,
+    ContractVersionRow,
     HumanConfirmationRow,
     InboxRow,
+    KnowledgeTemplateRow,
     OutboxRow,
     PreparationRow,
     ProjectionHistoryRow,
+    RevisionRevocationRow,
 )
-from app.p1_04_integration_contracts.passport import envelope_validator
-from app.p1_04_integration_contracts.schemas import (
-    HumanConfirmation,
-    IntegrationEnvelope,
-    reject_historical_m02_id,
+from app.p1_04_integration_contracts.projection import find_projection, projected_fields
+from app.p1_04_integration_contracts.schemas import IntegrationEnvelope, TypedRef
+from app.p1_04_integration_contracts.senders import SenderRegistry, authorize_sender
+from app.p1_04_integration_contracts.verification import (
+    assert_not_expired,
+    assert_payload_integrity,
+    assert_transportable,
+    envelope_metadata,
+    is_withdrawal,
+    latest_preparation_seq,
+    load_stored_envelope,
+    parse_envelope,
+    utc_now,
+    verify_inbox_message,
 )
 
 _WRITE_LOCK = threading.RLock()
 
 FailHook = Callable[[], None]
 
-
-def _now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _iso(dt: datetime) -> str:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+# What a transport may raise for a retryable attempt; anything else is a bug.
+TRANSIENT_DELIVERY_ERRORS = (DeliveryFailed, OSError, RuntimeError)
 
 
-def _assert_authz(tenant_id: str, issuer: str) -> None:
-    if tenant_id not in ALLOWED_TENANT_IDS:
-        raise ForeignTenantDenied(f"foreign tenant_id={tenant_id!r} rejected")
-    if issuer not in ALLOWED_ISSUERS:
-        raise ForeignIssuerDenied(f"foreign issuer={issuer!r} rejected")
+def seed_contract_registry(session: Session) -> None:
+    for version, status in (
+        (CONTRACT_VERSION, CONTRACT_ACTIVE),
+        (CONTRACT_VERSION_RETIRED, CONTRACT_RETIRED),
+    ):
+        if session.get(ContractVersionRow, (CONTRACT_ID, version)) is None:
+            session.add(
+                ContractVersionRow(
+                    contract_id=CONTRACT_ID,
+                    version=version,
+                    producer=PRODUCER_EVENT_APP,
+                    consumer=CONSUMER_CALENDAR,
+                    status=status,
+                )
+            )
+    session.flush()
+
+
+def set_contract_version_status(session: Session, version: str, status: str) -> None:
+    session.get_one(ContractVersionRow, (CONTRACT_ID, version)).status = status
+    session.flush()
+
+
+def revoke_revision(
+    session: Session, event_ref: TypedRef, revision_id: str, *, now: datetime | None = None
+) -> None:
+    """Withdraw one revision: undelivered, unprocessed and approved uses all stop.
+
+    Its dates leave the Calendar at once and whatever the state of Knowledge:
+    withdrawing a date must never depend on being allowed to propose one.
+    """
+    contour = resolve_contour(event_ref.tenant_id, event_ref.issuer)
+    authorize_ref(contour, event_ref, slot="event_ref", path="event_ref")
+    key = (event_ref.tenant_id, event_ref.issuer, event_ref.local_id, revision_id)
+    moment = now or utc_now()
+    if session.get(RevisionRevocationRow, key) is None:
+        session.add(
+            RevisionRevocationRow(
+                tenant_id=event_ref.tenant_id,
+                issuer=event_ref.issuer,
+                event_local_id=event_ref.local_id,
+                revision_id=revision_id,
+                revoked_at=moment,
+            )
+        )
+        session.flush()
+        projection = _current_projection(session, event_ref)
+        if projection is not None and projection.revision_id == revision_id:
+            _invalidate_projection(
+                session, projection, DATE_VALIDITY_REVOKED, note="revision_revoked", now=moment
+            )
+
+
+def _current_projection(session: Session, event_ref: TypedRef) -> CalendarProjectionRow | None:
+    """Call only after a flushed write: the write lock makes this read current."""
+    projection = find_projection(
+        session,
+        tenant_id=event_ref.tenant_id,
+        issuer=event_ref.issuer,
+        event_local_id=event_ref.local_id,
+    )
+    if projection is not None:
+        session.refresh(projection)
+    return projection
+
+
+def _invalidate_projection(
+    session: Session,
+    projection: CalendarProjectionRow,
+    validity: str,
+    *,
+    note: str,
+    now: datetime,
+) -> None:
+    """Mark projected dates as no longer valid; dates and history stay stored."""
+    projection.date_validity = validity
+    projection.updated_at = now
+    session.add(
+        ProjectionHistoryRow(
+            history_id=f"p1-04-hist-{uuid.uuid4().hex}",
+            event_local_id=projection.event_local_id,
+            revision_id=projection.revision_id,
+            revision_seq=projection.revision_seq,
+            envelope_id=projection.last_envelope_id,
+            starts_at=projection.starts_at,
+            ends_at=projection.ends_at,
+            date_validity=validity,
+            schedule_status=projection.schedule_status,
+            revocation_status=projection.revocation_status,
+            payload_sha256=projection.payload_sha256,
+            note=note,
+            created_at=now,
+        )
+    )
+    session.flush()
 
 
 def write_preparation_with_outbox(
@@ -79,42 +190,38 @@ def write_preparation_with_outbox(
     envelope: IntegrationEnvelope,
     *,
     fail_after_preparation: FailHook | None = None,
+    now: datetime | None = None,
 ) -> tuple[PreparationRow, OutboxRow]:
     """Atomic business write + outbox insert in ONE transaction.
 
     If ``fail_after_preparation`` raises, the caller must rollback — neither
-    preparation nor outbox row is committed.
+    preparation nor outbox row is committed. The same transaction marks older
+    projected dates SUPERSEDED, so they stop being valid before delivery.
     """
     with _WRITE_LOCK:
-        reject_historical_m02_id(envelope.event_ref.local_id, label="event_ref.local_id")
-        _assert_authz(envelope.tenant_id, envelope.issuer)
-
-        payload_dict = envelope.payload.model_dump(mode="json")
-        expected_sha = sha256_canonical(payload_dict)
-        if envelope.payload_sha256 != expected_sha:
-            # Recompute and require match for integrity.
-            raise ValueError(
-                f"payload_sha256 mismatch: envelope={envelope.payload_sha256} "
-                f"canonical={expected_sha}"
-            )
-
-        # JSON Schema validation (Draft202012) before persist.
-        envelope_validator().validate(envelope.model_dump(mode="json"))
+        moment = now or utc_now()
+        authorize_envelope(envelope)
+        assert_payload_integrity(envelope)
+        parse_envelope(envelope.model_dump(mode="json"))
+        metadata = envelope_metadata(envelope)
 
         existing_outbox = session.scalar(
             select(OutboxRow).where(OutboxRow.idempotency_key == envelope.idempotency_key)
         )
         if existing_outbox is not None:
-            if existing_outbox.payload_sha256 != envelope.payload_sha256:
+            if existing_outbox.identity_sha256 != metadata["identity_sha256"]:
                 raise IdempotencyConflict(
-                    "same idempotency_key with different payload SHA-256"
+                    "same idempotency_key with a different contract, route, revision or payload"
                 )
-            prep = session.get(PreparationRow, existing_outbox.preparation_id)
-            assert prep is not None
-            return prep, existing_outbox
+            return session.get_one(PreparationRow, existing_outbox.preparation_id), existing_outbox
+        if session.get(OutboxRow, envelope.envelope_id) is not None:
+            raise IdempotencyConflict("envelope_id already used with another idempotency_key")
+
+        assert_transportable(session, envelope, now=moment)
+        _resolve_knowledge(session, envelope)
+        _assert_revision_unused(session, envelope)
 
         preparation_id = f"p1-04-prep-{envelope.envelope_id}"
-        now = _now()
         prep = PreparationRow(
             preparation_id=preparation_id,
             tenant_id=envelope.tenant_id,
@@ -124,11 +231,11 @@ def write_preparation_with_outbox(
             revision_id=envelope.revision_id,
             revision_seq=envelope.revision_seq,
             version=envelope.version,
-            payload_json=json.dumps(payload_dict, separators=(",", ":"), sort_keys=True),
+            payload_json=canonical_json(envelope.payload.model_dump(mode="json")),
             payload_sha256=envelope.payload_sha256,
             synthetic_marker=SYNTHETIC_MARKER,
             is_synthetic=True,
-            created_at=now,
+            created_at=moment,
         )
         session.add(prep)
         session.flush()
@@ -137,27 +244,141 @@ def write_preparation_with_outbox(
             fail_after_preparation()
 
         outbox = OutboxRow(
-            envelope_id=envelope.envelope_id,
+            **metadata,
             preparation_id=preparation_id,
-            tenant_id=envelope.tenant_id,
-            issuer=envelope.issuer,
-            event_local_id=envelope.event_ref.local_id,
-            revision_seq=envelope.revision_seq,
-            idempotency_key=envelope.idempotency_key,
-            correlation_id=envelope.correlation_id,
-            payload_sha256=envelope.payload_sha256,
-            envelope_json=json.dumps(
-                envelope.model_dump(mode="json"), separators=(",", ":"), sort_keys=True
-            ),
             status=OUTBOX_PENDING,
             attempt_count=0,
             last_error=None,
-            created_at=now,
-            updated_at=now,
+            created_at=moment,
+            updated_at=moment,
         )
         session.add(outbox)
         session.flush()
+
+        projection = _current_projection(session, envelope.event_ref)
+        if (
+            projection is not None
+            and projection.revision_seq < envelope.revision_seq
+            and projection.date_validity == DATE_VALIDITY_ACTIVE
+        ):
+            _invalidate_projection(
+                session,
+                projection,
+                DATE_VALIDITY_SUPERSEDED,
+                note=f"superseded_by:{envelope.revision_id}",
+                now=moment,
+            )
         return prep, outbox
+
+
+def _resolve_knowledge(
+    session: Session, envelope: IntegrationEnvelope
+) -> KnowledgeTemplateRow | None:
+    """Knowledge backs proposed dates only; a withdrawal neither needs nor cites it."""
+    if is_withdrawal(envelope.payload):
+        return None
+    ref = envelope.payload.knowledge_template_ref
+    if ref is None:
+        raise KnowledgeTemplateRejected("proposed dates require a Knowledge template")
+    return resolve_template_ref(session, ref)
+
+
+def _assert_revision_unused(session: Session, envelope: IntegrationEnvelope) -> None:
+    prior = session.scalars(
+        select(PreparationRow).where(
+            PreparationRow.tenant_id == envelope.tenant_id,
+            PreparationRow.issuer == envelope.issuer,
+            PreparationRow.event_local_id == envelope.event_ref.local_id,
+            or_(
+                PreparationRow.revision_id == envelope.revision_id,
+                PreparationRow.revision_seq == envelope.revision_seq,
+            ),
+        )
+    ).first()
+    if prior is not None:
+        raise RevisionConflict(
+            f"revision {envelope.revision_id!r}/seq {envelope.revision_seq} already exists; "
+            "a revision is immutable, changed content needs a new one"
+        )
+
+
+def receive_envelope(
+    session: Session,
+    senders: SenderRegistry,
+    credential: str,
+    raw: dict[str, Any],
+    *,
+    now: datetime | None = None,
+) -> InboxRow:
+    """Consumer side: accept one message exactly as received from transport.
+
+    Sender, contour and digest are checked before the database is touched, so an
+    unauthorized message cannot quarantine anyone. Runs in its own transaction.
+    """
+    identity = senders.authenticate(credential)
+    envelope = parse_envelope(raw)
+    authorize_envelope(envelope)
+    authorize_sender(identity, envelope)
+    assert_payload_integrity(envelope)
+    with _WRITE_LOCK:
+        with inbox_transaction(session):
+            inbox, conflict = _accept(session, envelope, now=now or utc_now())
+        if conflict is not None:
+            raise conflict
+        return inbox
+
+
+def _accept(
+    session: Session, envelope: IntegrationEnvelope, *, now: datetime
+) -> tuple[InboxRow, IdempotencyConflict | None]:
+    """Store an authorized message, or quarantine the one it contradicts.
+
+    A byte-identical duplicate returns the stored row. A replay of a known key
+    with ANY difference marks the stored message CONFLICT, because the consumer
+    can no longer tell which of the two is authentic. The conflict is returned,
+    not raised: raising here would roll the quarantine back.
+    """
+    metadata = envelope_metadata(envelope)
+    existing = session.scalar(
+        select(InboxRow).where(InboxRow.idempotency_key == envelope.idempotency_key)
+    )
+    if existing is not None:
+        if existing.envelope_sha256 == metadata["envelope_sha256"]:
+            return existing, None
+        stream = ("tenant_id", "issuer", "event_local_id")
+        if any(getattr(existing, column) != metadata[column] for column in stream):
+            raise IdempotencyConflict("idempotency_key belongs to another stream")
+        existing.status = INBOX_CONFLICT
+        existing.rejection_code = IdempotencyConflict.code
+        session.flush()
+        return existing, IdempotencyConflict(
+            "replayed idempotency_key carries a different envelope"
+        )
+
+    assert_transportable(session, envelope, now=now)
+    same_revision = session.scalar(
+        select(InboxRow).where(
+            InboxRow.tenant_id == envelope.tenant_id,
+            InboxRow.issuer == envelope.issuer,
+            InboxRow.event_local_id == envelope.event_ref.local_id,
+            InboxRow.revision_id == envelope.revision_id,
+        )
+    )
+    if same_revision is not None:
+        raise RevisionConflict(
+            f"revision {envelope.revision_id!r} was already received in another message"
+        )
+    inbox = InboxRow(
+        **metadata,
+        inbox_id=f"p1-04-inbox-{envelope.envelope_id}",
+        status=INBOX_RECEIVED,
+        rejection_code=None,
+        created_at=now,
+        processed_at=None,
+    )
+    session.add(inbox)
+    session.flush()
+    return inbox, None
 
 
 def deliver_outbox_to_inbox(
@@ -165,89 +386,76 @@ def deliver_outbox_to_inbox(
     envelope_id: str,
     *,
     fail_hook: FailHook | None = None,
+    now: datetime | None = None,
 ) -> InboxRow | None:
-    """Delivery stage only — does not process into projection."""
+    """Delivery stage only — does not process into projection.
+
+    The relay reads Event App's own outbox, so it needs no sender credential.
+    Runs in its own transaction; a failed attempt is recorded before it raises.
+    """
     with _WRITE_LOCK:
-        outbox = session.get(OutboxRow, envelope_id)
-        if outbox is None:
-            return None
-
-        if outbox.status == OUTBOX_DELIVERED:
-            # Idempotent redelivery lookup.
-            existing = session.scalar(
-                select(InboxRow).where(InboxRow.envelope_id == envelope_id)
+        with inbox_transaction(session):
+            inbox, failure = _deliver(
+                session, envelope_id, fail_hook=fail_hook, now=now or utc_now()
             )
-            return existing
-
-        if outbox.status == OUTBOX_DEAD_LETTER:
-            return None
-
-        outbox.attempt_count += 1
-        outbox.updated_at = _now()
-
-        if fail_hook is not None:
-            try:
-                fail_hook()
-            except Exception as exc:
-                outbox.last_error = str(exc)
-                if outbox.attempt_count >= RETRY_MAX_ATTEMPTS:
-                    outbox.status = OUTBOX_DEAD_LETTER
-                session.flush()
-                raise
-
-        # Authz again before inbox write.
-        try:
-            _assert_authz(outbox.tenant_id, outbox.issuer)
-        except (ForeignTenantDenied, ForeignIssuerDenied):
-            outbox.status = OUTBOX_DEAD_LETTER
-            outbox.last_error = "authz_denied"
-            session.flush()
-            raise
-
-        existing = session.scalar(
-            select(InboxRow).where(InboxRow.idempotency_key == outbox.idempotency_key)
-        )
-        if existing is not None:
-            if existing.payload_sha256 != outbox.payload_sha256:
-                existing.status = INBOX_CONFLICT
-                session.flush()
-                raise IdempotencyConflict(
-                    "same idempotency_key with different payload SHA-256"
-                )
-            outbox.status = OUTBOX_DELIVERED
-            outbox.last_error = None
-            session.flush()
-            return existing
-
-        inbox = InboxRow(
-            inbox_id=f"p1-04-inbox-{envelope_id}",
-            envelope_id=envelope_id,
-            tenant_id=outbox.tenant_id,
-            issuer=outbox.issuer,
-            event_local_id=outbox.event_local_id,
-            revision_seq=outbox.revision_seq,
-            idempotency_key=outbox.idempotency_key,
-            payload_sha256=outbox.payload_sha256,
-            envelope_json=outbox.envelope_json,
-            status=INBOX_RECEIVED,
-            created_at=_now(),
-            processed_at=None,
-        )
-        session.add(inbox)
-        outbox.status = OUTBOX_DELIVERED
-        outbox.last_error = None
-        session.flush()
+        if failure is not None:
+            raise failure
         return inbox
 
 
-def redeliver_pending_outbox(session: Session) -> list[InboxRow]:
+def _deliver(
+    session: Session, envelope_id: str, *, fail_hook: FailHook | None, now: datetime
+) -> tuple[InboxRow | None, Exception | None]:
+    outbox = session.get(OutboxRow, envelope_id)
+    if outbox is None or outbox.status == OUTBOX_DEAD_LETTER:
+        return None, None
+    if outbox.status == OUTBOX_DELIVERED:
+        # Idempotent redelivery lookup.
+        return (
+            session.scalar(select(InboxRow).where(InboxRow.envelope_id == envelope_id)),
+            None,
+        )
+
+    outbox.attempt_count += 1
+    outbox.updated_at = now
+
+    if fail_hook is not None:
+        try:
+            fail_hook()
+        except TRANSIENT_DELIVERY_ERRORS as exc:
+            outbox.last_error = str(exc)
+            if outbox.attempt_count >= RETRY_MAX_ATTEMPTS:
+                outbox.status = OUTBOX_DEAD_LETTER
+            return None, exc
+
+    inbox = None
+    failure: P104Error | None = None
+    try:
+        envelope = load_stored_envelope(outbox, label="outbox")
+        authorize_envelope(envelope)
+        inbox, failure = _accept(session, envelope, now=now)
+    except P104Error as exc:
+        failure = exc
+    if failure is not None:
+        # Not transient: retrying the same bytes can never succeed.
+        outbox.status = OUTBOX_DEAD_LETTER
+        outbox.last_error = failure.code
+        return None, failure
+    outbox.status = OUTBOX_DELIVERED
+    outbox.last_error = None
+    return inbox, None
+
+
+def redeliver_pending_outbox(
+    session: Session, *, now: datetime | None = None
+) -> list[InboxRow]:
     """Retry all PENDING outbox rows (lost-message recovery)."""
     pending = session.scalars(
-        select(OutboxRow).where(OutboxRow.status == OUTBOX_PENDING)
+        select(OutboxRow.envelope_id).where(OutboxRow.status == OUTBOX_PENDING)
     ).all()
     delivered: list[InboxRow] = []
-    for row in pending:
-        inbox = deliver_outbox_to_inbox(session, row.envelope_id)
+    for envelope_id in pending:
+        inbox = deliver_outbox_to_inbox(session, envelope_id, now=now)
         if inbox is not None:
             delivered.append(inbox)
     return delivered
@@ -256,190 +464,125 @@ def redeliver_pending_outbox(session: Session) -> list[InboxRow]:
 def process_inbox_to_projection(
     session: Session,
     inbox_id: str,
+    *,
+    now: datetime | None = None,
 ) -> CalendarProjectionRow | None:
     """Processing stage — ordered, verified, authorized envelopes only."""
     with _WRITE_LOCK:
-        inbox = session.get(InboxRow, inbox_id)
+        moment = now or utc_now()
+        # A no-op write first: it takes the write lock, so no other connection can
+        # quarantine, revoke or supersede between the checks and the apply.
+        session.flush()
+        session.execute(
+            update(InboxRow)
+            .where(InboxRow.inbox_id == inbox_id)
+            .values(inbox_id=inbox_id)
+            .execution_options(synchronize_session=False)
+        )
+        inbox = session.get(InboxRow, inbox_id, populate_existing=True)
         if inbox is None:
             return None
-
         if inbox.status == INBOX_PROCESSED:
-            return session.scalar(
-                select(CalendarProjectionRow).where(
-                    CalendarProjectionRow.event_local_id == inbox.event_local_id
-                )
+            return find_projection(
+                session,
+                tenant_id=inbox.tenant_id,
+                issuer=inbox.issuer,
+                event_local_id=inbox.event_local_id,
             )
-
-        if inbox.status in {INBOX_CONFLICT, INBOX_REJECTED}:
+        if inbox.status != INBOX_RECEIVED:
             return None
 
         try:
-            _assert_authz(inbox.tenant_id, inbox.issuer)
-        except (ForeignTenantDenied, ForeignIssuerDenied):
+            envelope = verify_inbox_message(session, inbox)
+            assert_not_expired(envelope, now=moment)
+            knowledge = _resolve_knowledge(session, envelope)
+            existing = _current_projection(session, envelope.event_ref)
+            if existing is not None and existing.revision_seq == envelope.revision_seq:
+                raise RevisionConflict("this revision_seq is already projected")
+        except P104Error as exc:
             inbox.status = INBOX_REJECTED
+            inbox.rejection_code = exc.code
             session.flush()
             raise
 
-        raw = json.loads(inbox.envelope_json)
-        envelope = IntegrationEnvelope.model_validate(raw)
-        envelope_validator().validate(envelope.model_dump(mode="json"))
-        reject_historical_m02_id(envelope.event_ref.local_id)
-
-        # Knowledge resolution when template ref present (VERIFIED required).
-        knowledge_template_id = None
-        knowledge_version_sha = None
-        knowledge_verification_status = None
-        if envelope.payload.knowledge_template_ref is not None:
-            krow = resolve_template_ref(
-                session,
-                envelope.payload.knowledge_template_ref,
-                require_verified=True,
-            )
-            knowledge_template_id = krow.template_id
-            knowledge_version_sha = krow.version_sha
-            knowledge_verification_status = krow.verification_status
-            if knowledge_verification_status != VERIFICATION_VERIFIED:
-                inbox.status = INBOX_REJECTED
-                session.flush()
-                raise AssertionError("invariant: require_verified must yield VERIFIED")
-
-        existing = session.scalar(
-            select(CalendarProjectionRow).where(
-                CalendarProjectionRow.event_local_id == envelope.event_ref.local_id
-            )
-        )
-
-        now = _now()
-        payload = envelope.payload
-
         if existing is not None and envelope.revision_seq < existing.revision_seq:
             # Out-of-order stale revision — do NOT overwrite newer state.
-            inbox.status = INBOX_PROCESSED
-            inbox.processed_at = now
-            session.add(
-                ProjectionHistoryRow(
-                    history_id=f"p1-04-hist-stale-{uuid.uuid4().hex[:12]}",
-                    event_local_id=envelope.event_ref.local_id,
-                    revision_seq=envelope.revision_seq,
-                    envelope_id=envelope.envelope_id,
-                    schedule_status=payload.schedule_status,
-                    revocation_status=payload.revocation_status,
-                    payload_sha256=envelope.payload_sha256,
-                    note="stale_revision_ignored",
-                    created_at=now,
-                )
+            inbox.status = INBOX_STALE_IGNORED
+            inbox.rejection_code = StaleRevisionIgnored.code
+            inbox.processed_at = moment
+            _append_history(
+                session,
+                envelope,
+                validity=DATE_VALIDITY_SUPERSEDED,
+                note="stale_revision_ignored",
+                now=moment,
             )
-            session.flush()
             raise StaleRevisionIgnored(
                 f"revision_seq={envelope.revision_seq} < current={existing.revision_seq}"
             )
 
-        # Idempotent same key + same sha already handled at outbox/inbox level;
-        # same revision_seq + same sha → no-op update of metadata only.
-        if (
-            existing is not None
-            and existing.revision_seq == envelope.revision_seq
-            and existing.payload_sha256 == envelope.payload_sha256
-        ):
-            inbox.status = INBOX_PROCESSED
-            inbox.processed_at = now
-            session.flush()
-            return existing
-
-        starts = _iso(payload.starts_at)
-        ends = _iso(payload.ends_at)
-        reg = (
-            _iso(payload.registration_deadline)
-            if payload.registration_deadline is not None
-            else None
+        fields = projected_fields(envelope, knowledge)
+        latest_seq = latest_preparation_seq(
+            session,
+            tenant_id=envelope.tenant_id,
+            issuer=envelope.issuer,
+            event_local_id=envelope.event_ref.local_id,
         )
-
+        if fields["date_validity"] == DATE_VALIDITY_ACTIVE and latest_seq > envelope.revision_seq:
+            fields["date_validity"] = DATE_VALIDITY_SUPERSEDED
         if existing is None:
-            projection = CalendarProjectionRow(
-                projection_id=f"p1-04-proj-{SYNTHETIC_EVENT_ID}",
-                event_local_id=envelope.event_ref.local_id,
-                tenant_id=envelope.tenant_id,
-                issuer=envelope.issuer,
-                organization_local_id=envelope.organization_ref.local_id,
-                revision_id=envelope.revision_id,
-                revision_seq=envelope.revision_seq,
-                version=envelope.version,
-                schedule_status=payload.schedule_status,
-                revocation_status=payload.revocation_status,
-                starts_at=starts,
-                ends_at=ends,
-                registration_deadline=reg,
-                event_level=payload.event_level,
-                discipline=payload.discipline,
-                region=payload.region,
-                event_type=payload.event_type,
-                knowledge_template_id=knowledge_template_id,
-                knowledge_version_sha=knowledge_version_sha,
-                knowledge_verification_status=knowledge_verification_status,
-                payload_sha256=envelope.payload_sha256,
-                last_envelope_id=envelope.envelope_id,
-                updated_at=now,
+            existing = CalendarProjectionRow(
+                projection_id=f"p1-04-proj-{envelope.event_ref.local_id}",
+                **fields,
+                updated_at=moment,
             )
-            session.add(projection)
+            session.add(existing)
         else:
-            existing.revision_id = envelope.revision_id
-            existing.revision_seq = envelope.revision_seq
-            existing.version = envelope.version
-            existing.schedule_status = payload.schedule_status
-            existing.revocation_status = payload.revocation_status
-            existing.starts_at = starts
-            existing.ends_at = ends
-            existing.registration_deadline = reg
-            existing.event_level = payload.event_level
-            existing.discipline = payload.discipline
-            existing.region = payload.region
-            existing.event_type = payload.event_type
-            existing.knowledge_template_id = knowledge_template_id
-            existing.knowledge_version_sha = knowledge_version_sha
-            existing.knowledge_verification_status = knowledge_verification_status
-            existing.payload_sha256 = envelope.payload_sha256
-            existing.last_envelope_id = envelope.envelope_id
-            existing.updated_at = now
-            projection = existing
-
-        session.add(
-            ProjectionHistoryRow(
-                history_id=f"p1-04-hist-{uuid.uuid4().hex[:12]}",
-                event_local_id=envelope.event_ref.local_id,
-                revision_seq=envelope.revision_seq,
-                envelope_id=envelope.envelope_id,
-                schedule_status=payload.schedule_status,
-                revocation_status=payload.revocation_status,
-                payload_sha256=envelope.payload_sha256,
-                note="applied",
-                created_at=now,
-            )
-        )
+            for column, value in fields.items():
+                setattr(existing, column, value)
+            existing.updated_at = moment
         inbox.status = INBOX_PROCESSED
-        inbox.processed_at = now
-        session.flush()
-        return projection
+        inbox.processed_at = moment
+        _append_history(
+            session, envelope, validity=fields["date_validity"], note="applied", now=moment
+        )
+        return existing
 
 
-def record_simulated_confirmation(
+def _append_history(
     session: Session,
-    confirmation: HumanConfirmation,
-) -> HumanConfirmationRow:
-    """Human confirmation stage — independent of delivery and processing."""
-    if confirmation.confirmation_mode != CONFIRMATION_MODE_SIMULATED:
-        raise ValueError("only SIMULATED confirmation allowed in P1-04")
-    row = HumanConfirmationRow(
-        confirmation_id=confirmation.confirmation_id,
-        envelope_id=confirmation.envelope_id,
-        confirmation_mode=confirmation.confirmation_mode,
-        confirmed=confirmation.confirmed,
-        confirmed_at=confirmation.confirmed_at,
-        synthetic_marker=SYNTHETIC_MARKER,
-        is_synthetic=True,
+    envelope: IntegrationEnvelope,
+    *,
+    validity: str,
+    note: str,
+    now: datetime,
+) -> None:
+    dates = projected_fields(envelope, None)
+    session.add(
+        ProjectionHistoryRow(
+            history_id=f"p1-04-hist-{uuid.uuid4().hex}",
+            event_local_id=envelope.event_ref.local_id,
+            revision_id=envelope.revision_id,
+            revision_seq=envelope.revision_seq,
+            envelope_id=envelope.envelope_id,
+            starts_at=dates["starts_at"],
+            ends_at=dates["ends_at"],
+            date_validity=validity,
+            schedule_status=envelope.payload.schedule_status,
+            revocation_status=envelope.payload.revocation_status,
+            payload_sha256=envelope.payload_sha256,
+            note=note,
+            created_at=now,
+        )
     )
-    session.add(row)
     session.flush()
-    return row
+
+
+def get_inbox_by_envelope(session: Session, envelope_id: str) -> InboxRow:
+    inbox = session.scalar(select(InboxRow).where(InboxRow.envelope_id == envelope_id))
+    if inbox is None:
+        raise EnvelopeNotFound(f"envelope {envelope_id!r} was not delivered")
+    return inbox
 
 
 def count_preparations(session: Session) -> int:

@@ -1,8 +1,9 @@
 """Isolated P1-04 Event App ↔ Calendar ↔ Knowledge integration contracts.
 
 NOT mounted on the main FastAPI app. Uses its own SQLAlchemy DeclarativeBase
-and in-memory SQLite only. Zero real PII; zero network adapters; zero coupling
-to P1-03a gate execution. Historical calendar M02 / P0 ambiguous IDs rejected.
+and in-memory SQLite only. Zero real PII; zero network adapters. Historical
+calendar M02 / P0 ambiguous IDs rejected. ``gate_binding`` is the ONLY module
+that knows the P1-03a gate; the gate never imports this package.
 """
 
 from __future__ import annotations

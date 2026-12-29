@@ -27,6 +27,7 @@ SCHEMA_FILES = (
     "knowledge-template.schema.json",
     "contract-passport.schema.json",
     "envelope.schema.json",
+    "calendar-projection.schema.json",
 )
 
 
@@ -65,6 +66,16 @@ def passport_validator() -> Draft202012Validator:
 
 def envelope_validator() -> Draft202012Validator:
     schema = load_json("envelope.schema.json")
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(
+        schema,
+        registry=_registry(),
+        format_checker=Draft202012Validator.FORMAT_CHECKER,
+    )
+
+
+def projection_validator() -> Draft202012Validator:
+    schema = load_json("calendar-projection.schema.json")
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(
         schema,

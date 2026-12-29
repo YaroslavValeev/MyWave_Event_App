@@ -1,4 +1,4 @@
-"""P1-03a: negative guards — scope, state, live re-verify, tamper, spoof."""
+"""P1-03a: negative guards — live boundary, bindings, state, tamper, spoof."""
 
 from __future__ import annotations
 
@@ -23,7 +23,12 @@ from app.p1_03_legal_profile.models import (
 )
 from app.p1_03_legal_profile.registry import break_entity_link, revoke_evidence
 from app.p1_03_legal_profile.store import revoke_consent, revoke_profile
-from app.p1_03a_approval_gate.constants import APPROVAL_A_ID
+from app.p1_03a_approval_gate.constants import (
+    APPROVAL_A_ID,
+    AUTHORITY_BASIS_B,
+    TARGET_B,
+    TARGET_VERSION_A,
+)
 from app.p1_03a_approval_gate.db import (
     create_p1_03a_engine,
     init_p1_03a_integration_db,
@@ -35,6 +40,7 @@ from app.p1_03a_approval_gate.errors import (
     ApprovalRevoked,
     ApproverRoleDenied,
     ArtifactTampered,
+    AuthorityBasisDenied,
     AuthorityDenied,
     ConsentDenied,
     CrossContourLinkDenied,
@@ -44,35 +50,34 @@ from app.p1_03a_approval_gate.errors import (
     FingerprintMismatch,
     InvalidStateTransition,
     LegalProfileDenied,
+    LiveAuthDenied,
     PayloadTampered,
     SelfApprovalDenied,
     SpoofedActorDenied,
+    TargetBindingDenied,
     TargetVersionTampered,
 )
 from app.p1_03a_approval_gate.fixtures import (
     SYNTHETIC_ARTIFACT_BYTES,
     SYNTHETIC_PAYLOAD,
-    TARGET_VERSION_A,
     make_approval_request,
     m02_org_ref_a,
     m02_org_ref_b,
+    new_session_store,
     prepare_gate_session,
-    scope_agent_a,
-    scope_agent_b,
-    scope_owner_a,
-    scope_owner_b,
-    scope_viewer_a,
     simulated_approve_command,
     simulated_reject_command,
     simulated_rework_command,
 )
-from app.p1_03a_approval_gate.models import TargetObjectVersionRow
-from app.p1_03a_approval_gate.store import (
-    create_approval_request,
-    decide,
-    execute_approved_action,
-    revoke_approval,
+from app.p1_03a_approval_gate.live_auth import (
+    create_approval_live,
+    decide_live,
+    execute_live,
+    issue_gate_bearer,
+    revoke_live,
 )
+from app.p1_03a_approval_gate.models import TargetObjectVersionRow
+from app.p1_03a_approval_gate.store import assert_session_txn_closed, count_artifacts
 
 
 @pytest.fixture()
@@ -83,8 +88,9 @@ def engine_session():
     sess = factory()
     prepare_gate_session(sess)
     sess.commit()
+    store = new_session_store()
     try:
-        yield engine, sess
+        yield engine, sess, store
     finally:
         sess.close()
         engine.dispose()
@@ -95,27 +101,37 @@ def session(engine_session):
     return engine_session[1]
 
 
-def _open_request(session):
-    created = create_approval_request(
+@pytest.fixture()
+def store(engine_session):
+    return engine_session[2]
+
+
+def _bearers(session, store):
+    agent = issue_gate_bearer(session, store, tenant="A", role="agent")
+    owner = issue_gate_bearer(session, store, tenant="A", role="owner")
+    return agent, owner
+
+
+def _open_request(session, store, **overrides):
+    agent, owner = _bearers(session, store)
+    created = create_approval_live(
         session,
-        make_approval_request(),
-        scope=scope_agent_a(session),
+        store,
+        agent,
+        make_approval_request(**overrides),
         m02_org_ref=m02_org_ref_a(),
     )
-    session.commit()
-    return created
+    return created, agent, owner
 
 
-def _approve(session):
-    created = _open_request(session)
-    decide(session, simulated_approve_command(session), scope=scope_owner_a(session))
-    session.commit()
-    return created
+def _approve(session, store, **overrides):
+    created, agent, owner = _open_request(session, store, **overrides)
+    decide_live(session, store, owner, simulated_approve_command(session))
+    return created, agent, owner
 
 
-def _execute(session, **overrides):
+def _execute(session, store, agent, **overrides):
     kwargs = dict(
-        scope=scope_agent_a(session),
         idempotency_key="p1-03a-idem-neg-001",
         artifact_bytes=SYNTHETIC_ARTIFACT_BYTES,
         payload=SYNTHETIC_PAYLOAD,
@@ -123,87 +139,100 @@ def _execute(session, **overrides):
         m02_org_ref=m02_org_ref_a(),
     )
     kwargs.update(overrides)
-    return execute_approved_action(session, APPROVAL_A_ID, **kwargs)
+    return execute_live(session, store, agent, APPROVAL_A_ID, **kwargs)
 
 
-def test_execute_before_approval_denied(session):
-    _open_request(session)
+def test_execute_before_approval_denied(session, store):
+    _created, agent, _owner = _open_request(session, store)
     with pytest.raises((ApprovalNotApproved, DecisionBindingDenied)):
-        _execute(session)
+        _execute(session, store, agent)
+    assert count_artifacts(session, APPROVAL_A_ID) == 0
+    assert_session_txn_closed(session)
 
 
-def test_foreign_tenant_cannot_decide_or_execute(session):
-    _approve(session)
-    with pytest.raises(CrossTenantDenied):
-        decide(session, simulated_approve_command(session), scope=scope_owner_b(session))
-    with pytest.raises(CrossTenantDenied):
-        _execute(session, scope=scope_agent_b(session), m02_org_ref=m02_org_ref_b())
+def test_foreign_tenant_cannot_decide_or_execute(session, store):
+    _created, _agent, _owner = _approve(session, store)
+    owner_b = issue_gate_bearer(session, store, tenant="B", role="owner")
+    agent_b = issue_gate_bearer(session, store, tenant="B", role="agent")
+    with pytest.raises((CrossTenantDenied, LiveAuthDenied)):
+        decide_live(session, store, owner_b, simulated_approve_command(session))
+    with pytest.raises((CrossTenantDenied, LiveAuthDenied)):
+        _execute(session, store, agent_b, m02_org_ref=m02_org_ref_b())
+    assert_session_txn_closed(session)
 
 
-def test_foreign_org_ref_link_mismatch_denied(session):
+def test_foreign_org_ref_link_mismatch_denied(session, store):
+    agent = issue_gate_bearer(session, store, tenant="A", role="agent")
     with pytest.raises(CrossContourLinkDenied):
-        create_approval_request(
+        create_approval_live(
             session,
+            store,
+            agent,
             make_approval_request(),
-            scope=scope_agent_a(session),
             m02_org_ref=m02_org_ref_b(),
         )
+    assert_session_txn_closed(session)
 
 
-def test_wrong_role_viewer_cannot_approve_or_execute(session):
-    _open_request(session)
-    with pytest.raises(ApproverRoleDenied):
-        decide(session, simulated_approve_command(session), scope=scope_viewer_a(session))
-    decide(session, simulated_approve_command(session), scope=scope_owner_a(session))
-    session.commit()
-    with pytest.raises(ApproverRoleDenied):
-        _execute(session, scope=scope_viewer_a(session))
+def test_wrong_role_viewer_cannot_approve_or_execute(session, store):
+    _created, agent, owner = _open_request(session, store)
+    viewer = issue_gate_bearer(session, store, tenant="A", role="viewer")
+    with pytest.raises(LiveAuthDenied):
+        decide_live(session, store, viewer, simulated_approve_command(session))
+    decide_live(session, store, owner, simulated_approve_command(session))
+    with pytest.raises(LiveAuthDenied):
+        _execute(session, store, viewer)
+    assert count_artifacts(session, APPROVAL_A_ID) == 0
 
 
-def test_expired_approval_denied(session):
+def test_expired_approval_denied(session, store):
     past = datetime.now(timezone.utc) - timedelta(minutes=1)
-    create_approval_request(
+    agent, owner = _bearers(session, store)
+    create_approval_live(
         session,
+        store,
+        agent,
         make_approval_request(expires_at=datetime.now(timezone.utc) + timedelta(hours=1)),
-        scope=scope_agent_a(session),
         m02_org_ref=m02_org_ref_a(),
     )
-    session.commit()
     with pytest.raises(ApprovalExpired):
-        decide(
+        decide_live(
             session,
+            store,
+            owner,
             simulated_approve_command(session),
-            scope=scope_owner_a(session),
             now=past + timedelta(hours=2),
         )
+    assert_session_txn_closed(session)
 
 
-def test_expired_live_authority_denied_at_execute(session):
-    _approve(session)
+def test_expired_live_authority_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     row = session.scalars(
         select(AuthorityRegistryRow).where(AuthorityRegistryRow.signer_id == SIGNER_A)
     ).first()
     assert row is not None
     row.valid_to = datetime.now(timezone.utc) - timedelta(seconds=1)
     session.commit()
-    with pytest.raises(AuthorityDenied):
-        _execute(session)
+    with pytest.raises((AuthorityDenied, AuthorityBasisDenied)):
+        _execute(session, store, agent)
+    assert_session_txn_closed(session)
 
 
-def test_revoked_authority_denied_at_execute(session):
-    _approve(session)
+def test_revoked_authority_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     row = session.scalars(
         select(AuthorityRegistryRow).where(AuthorityRegistryRow.signer_id == SIGNER_A)
     ).first()
     assert row is not None
     row.status = "REVOKED"
     session.commit()
-    with pytest.raises(AuthorityDenied):
-        _execute(session)
+    with pytest.raises((AuthorityDenied, AuthorityBasisDenied)):
+        _execute(session, store, agent)
 
 
-def test_revoked_consent_denied_at_execute(session):
-    _approve(session)
+def test_revoked_consent_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     revoke_consent(
         session,
         CONSENT_ID_A,
@@ -212,11 +241,11 @@ def test_revoked_consent_denied_at_execute(session):
     )
     session.commit()
     with pytest.raises(ConsentDenied):
-        _execute(session)
+        _execute(session, store, agent)
 
 
-def test_revoked_legal_profile_denied_at_execute(session):
-    _approve(session)
+def test_revoked_legal_profile_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     revoke_profile(
         session,
         "p1-03-profile-a",
@@ -225,39 +254,39 @@ def test_revoked_legal_profile_denied_at_execute(session):
     )
     session.commit()
     with pytest.raises(LegalProfileDenied):
-        _execute(session)
+        _execute(session, store, agent)
 
 
-def test_revoked_evidence_denied_at_execute(session):
-    _approve(session)
+def test_revoked_evidence_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     revoke_evidence(session, EVIDENCE_CHARTER_A)
     session.commit()
     with pytest.raises(LegalProfileDenied):
-        _execute(session)
+        _execute(session, store, agent)
 
 
-def test_revoked_legal_entity_denied_at_execute(session):
-    _approve(session)
+def test_revoked_legal_entity_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     row = session.get(LegalEntityRegistryRow, LEGAL_ENTITY_A)
     assert row is not None
     row.status = "REVOKED"
     session.commit()
     with pytest.raises(LegalProfileDenied):
-        _execute(session)
+        _execute(session, store, agent)
 
 
-def test_revoked_pd_operator_denied_at_execute(session):
-    _approve(session)
+def test_revoked_pd_operator_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     row = session.get(PDOperatorRegistryRow, PD_OPERATOR_A)
     assert row is not None
     row.status = "REVOKED"
     session.commit()
     with pytest.raises(LegalProfileDenied):
-        _execute(session)
+        _execute(session, store, agent)
 
 
-def test_broken_entity_link_denied_at_execute(session):
-    _approve(session)
+def test_broken_entity_link_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     break_entity_link(
         session,
         legal_entity_id=LEGAL_ENTITY_A,
@@ -267,27 +296,26 @@ def test_broken_entity_link_denied_at_execute(session):
     )
     session.commit()
     with pytest.raises(LegalProfileDenied):
-        _execute(session)
+        _execute(session, store, agent)
 
 
-def test_changed_signer_role_denied_at_execute(session):
-    _approve(session)
+def test_changed_signer_role_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
     row = session.scalars(
         select(AuthorityRegistryRow).where(AuthorityRegistryRow.signer_id == SIGNER_A)
     ).first()
     assert row is not None
     row.role = "SYNTHETIC_ORG_ADMIN"
     session.commit()
-    with pytest.raises(AuthorityDenied):
-        _execute(session)
+    with pytest.raises((AuthorityDenied, AuthorityBasisDenied)):
+        _execute(session, store, agent)
 
 
-def test_rejected_and_rework_cannot_execute(session):
-    _open_request(session)
-    decide(session, simulated_reject_command(session), scope=scope_owner_a(session))
-    session.commit()
+def test_rejected_and_rework_cannot_execute(session, store):
+    _created, agent, owner = _open_request(session, store)
+    decide_live(session, store, owner, simulated_reject_command(session))
     with pytest.raises((ApprovalNotApproved, DecisionBindingDenied)):
-        _execute(session)
+        _execute(session, store, agent)
 
     engine = create_p1_03a_engine()
     init_p1_03a_integration_db(engine)
@@ -295,20 +323,23 @@ def test_rejected_and_rework_cannot_execute(session):
     other = factory()
     prepare_gate_session(other)
     other.commit()
-    create_approval_request(
+    other_store = new_session_store()
+    other_agent = issue_gate_bearer(other, other_store, tenant="A", role="agent")
+    other_owner = issue_gate_bearer(other, other_store, tenant="A", role="owner")
+    create_approval_live(
         other,
+        other_store,
+        other_agent,
         make_approval_request(),
-        scope=scope_agent_a(other),
         m02_org_ref=m02_org_ref_a(),
     )
-    other.commit()
-    decide(other, simulated_rework_command(other), scope=scope_owner_a(other))
-    other.commit()
+    decide_live(other, other_store, other_owner, simulated_rework_command(other))
     with pytest.raises((ApprovalNotApproved, DecisionBindingDenied)):
-        execute_approved_action(
+        execute_live(
             other,
+            other_store,
+            other_agent,
             APPROVAL_A_ID,
-            scope=scope_agent_a(other),
             idempotency_key="p1-03a-idem-rework",
             artifact_bytes=SYNTHETIC_ARTIFACT_BYTES,
             payload=SYNTHETIC_PAYLOAD,
@@ -319,19 +350,20 @@ def test_rejected_and_rework_cannot_execute(session):
     engine.dispose()
 
 
-def test_agent_self_approval_and_spoofed_actor_denied(session):
-    create_approval_request(
+def test_agent_self_approval_and_spoofed_actor_denied(session, store):
+    agent_owner = issue_gate_bearer(session, store, tenant="A", role="owner")
+    create_approval_live(
         session,
+        store,
+        agent_owner,
         make_approval_request(
             initiator_principal_id="p1-03a-owner-a",
             assigned_approver_principal_id="p1-03a-owner-a",
         ),
-        scope=scope_owner_a(session),
         m02_org_ref=m02_org_ref_a(),
     )
-    session.commit()
     with pytest.raises(SelfApprovalDenied):
-        decide(session, simulated_approve_command(session), scope=scope_owner_a(session))
+        decide_live(session, store, agent_owner, simulated_approve_command(session))
 
     engine = create_p1_03a_engine()
     init_p1_03a_integration_db(engine)
@@ -339,68 +371,132 @@ def test_agent_self_approval_and_spoofed_actor_denied(session):
     other = factory()
     prepare_gate_session(other)
     other.commit()
-    create_approval_request(
+    other_store = new_session_store()
+    other_agent = issue_gate_bearer(other, other_store, tenant="A", role="agent")
+    other_owner = issue_gate_bearer(other, other_store, tenant="A", role="owner")
+    create_approval_live(
         other,
+        other_store,
+        other_agent,
         make_approval_request(),
-        scope=scope_agent_a(other),
         m02_org_ref=m02_org_ref_a(),
     )
-    other.commit()
-    with pytest.raises(ApproverRoleDenied):
-        decide(other, simulated_approve_command(other), scope=scope_agent_a(other))
+    with pytest.raises(LiveAuthDenied):
+        decide_live(other, other_store, other_agent, simulated_approve_command(other))
     with pytest.raises(SpoofedActorDenied):
-        decide(
+        decide_live(
             other,
+            other_store,
+            other_owner,
             simulated_approve_command(other),
-            scope=scope_owner_a(other),
             client_actor_id="p1-03a-owner-a",
         )
     other.close()
     engine.dispose()
 
 
-def test_tamper_artifact_payload_target_after_approval(session):
-    _approve(session)
+def test_tamper_artifact_payload_target_after_approval(session, store):
+    _created, agent, _owner = _approve(session, store)
     with pytest.raises(ArtifactTampered):
-        _execute(session, artifact_bytes=b"SYNTHETIC_TRAINING_ARTIFACT_TAMPERED")
+        _execute(
+            session,
+            store,
+            agent,
+            artifact_bytes=b"SYNTHETIC_TRAINING_ARTIFACT_TAMPERED",
+        )
     with pytest.raises(PayloadTampered):
-        _execute(session, payload={**SYNTHETIC_PAYLOAD, "note": "SYNTHETIC_CHANGED"})
+        _execute(
+            session,
+            store,
+            agent,
+            payload={**SYNTHETIC_PAYLOAD, "note": "SYNTHETIC_CHANGED"},
+        )
     with pytest.raises(TargetVersionTampered):
-        _execute(session, target_object_version="v2")
+        _execute(session, store, agent, target_object_version="v2")
+    assert_session_txn_closed(session)
 
 
-def test_live_target_version_change_denied(session):
-    _approve(session)
-    live = session.get(TargetObjectVersionRow, "p1-03a-target-training-a")
+def test_live_target_version_change_denied(session, store):
+    _created, agent, _owner = _approve(session, store)
+    live = session.scalars(
+        select(TargetObjectVersionRow).where(
+            TargetObjectVersionRow.target_object_ref == "p1-03a-target-training-a"
+        )
+    ).first()
     assert live is not None
     live.target_object_version = "v2"
     session.commit()
     with pytest.raises(TargetVersionTampered):
-        _execute(session)
+        _execute(session, store, agent)
 
 
-def test_revoked_approval_cannot_execute(session):
-    _approve(session)
-    revoke_approval(session, APPROVAL_A_ID, scope=scope_owner_a(session))
-    session.commit()
-    with pytest.raises(ApprovalRevoked):
-        _execute(session)
-
-
-def test_invalid_transition_after_reject(session):
-    _open_request(session)
-    decide(session, simulated_reject_command(session), scope=scope_owner_a(session))
-    session.commit()
-    with pytest.raises(InvalidStateTransition):
-        decide(session, simulated_approve_command(session), scope=scope_owner_a(session))
-
-
-def test_cross_contour_typed_ref_required(session):
-    with pytest.raises(CrossContourLinkDenied):
-        create_approval_request(
+def test_target_object_from_foreign_contour_denied(session, store):
+    """A → TARGET_B: approval in contour A referencing target bound only to B."""
+    agent = issue_gate_bearer(session, store, tenant="A", role="agent")
+    with pytest.raises(TargetBindingDenied):
+        create_approval_live(
             session,
+            store,
+            agent,
+            make_approval_request(target_object_ref=TARGET_B),
+            m02_org_ref=m02_org_ref_a(),
+        )
+    assert count_artifacts(session, APPROVAL_A_ID) == 0
+    assert_session_txn_closed(session)
+
+
+def test_authority_basis_from_foreign_contour_denied(session, store):
+    """A → AUTHORITY_BASIS_B: approval referencing foreign signer/basis."""
+    agent = issue_gate_bearer(session, store, tenant="A", role="agent")
+    with pytest.raises(AuthorityBasisDenied):
+        create_approval_live(
+            session,
+            store,
+            agent,
+            make_approval_request(authority_basis_id=AUTHORITY_BASIS_B),
+            m02_org_ref=m02_org_ref_a(),
+        )
+    assert_session_txn_closed(session)
+
+
+def test_authority_basis_wrong_version_digest_denied_at_execute(session, store):
+    _created, agent, _owner = _approve(session, store)
+    from app.p1_03a_approval_gate.models import AuthorityBasisBindingRow
+
+    binding = session.get(AuthorityBasisBindingRow, SIGNER_A)
+    assert binding is not None
+    binding.version = binding.version + 1
+    binding.digest = "0" * 64
+    session.commit()
+    with pytest.raises(AuthorityBasisDenied):
+        _execute(session, store, agent)
+    assert count_artifacts(session, APPROVAL_A_ID) == 0
+
+
+def test_revoked_approval_cannot_execute(session, store):
+    _created, agent, owner = _approve(session, store)
+    revoke_live(session, store, owner, APPROVAL_A_ID)
+    with pytest.raises(ApprovalRevoked):
+        _execute(session, store, agent)
+    assert count_artifacts(session, APPROVAL_A_ID) == 0
+    assert_session_txn_closed(session)
+
+
+def test_invalid_transition_after_reject(session, store):
+    _created, _agent, owner = _open_request(session, store)
+    decide_live(session, store, owner, simulated_reject_command(session))
+    with pytest.raises(InvalidStateTransition):
+        decide_live(session, store, owner, simulated_approve_command(session))
+
+
+def test_cross_contour_typed_ref_required(session, store):
+    agent = issue_gate_bearer(session, store, tenant="A", role="agent")
+    with pytest.raises(CrossContourLinkDenied):
+        create_approval_live(
+            session,
+            store,
+            agent,
             make_approval_request(),
-            scope=scope_agent_a(session),
             m02_org_ref={
                 "issuer": "m02-test-issuer-a",
                 "entity_type": "organization_id",
@@ -410,23 +506,24 @@ def test_cross_contour_typed_ref_required(session):
         )
 
 
-def test_owner_b_scope_org_mismatch_on_tenant_a_request(session):
-    _open_request(session)
-    with pytest.raises((CrossTenantDenied, CrossOrgDenied)):
-        decide(session, simulated_approve_command(session), scope=scope_owner_b(session))
+def test_owner_b_scope_org_mismatch_on_tenant_a_request(session, store):
+    _created, _agent, _owner = _open_request(session, store)
+    owner_b = issue_gate_bearer(session, store, tenant="B", role="owner")
+    with pytest.raises((CrossTenantDenied, CrossOrgDenied, LiveAuthDenied)):
+        decide_live(session, store, owner_b, simulated_approve_command(session))
 
 
-def test_wrong_expected_fingerprint_denied(session):
-    _open_request(session)
+def test_wrong_expected_fingerprint_denied(session, store):
+    _created, _agent, owner = _open_request(session, store)
     cmd = simulated_approve_command(session)
     cmd["expected_fingerprint"] = "a" * 64
     with pytest.raises(FingerprintMismatch):
-        decide(session, cmd, scope=scope_owner_a(session))
+        decide_live(session, store, owner, cmd)
 
 
 def test_tamper_expires_at_blocked_by_trigger(engine_session):
-    engine, session = engine_session
-    _open_request(session)
+    engine, session, store = engine_session
+    _open_request(session, store)
     with pytest.raises(Exception):
         with engine.begin() as conn:
             conn.execute(
@@ -438,8 +535,8 @@ def test_tamper_expires_at_blocked_by_trigger(engine_session):
 
 
 def test_tamper_assigned_approver_blocked_by_trigger(engine_session):
-    engine, session = engine_session
-    _open_request(session)
+    engine, session, store = engine_session
+    _open_request(session, store)
     with pytest.raises(Exception):
         with engine.begin() as conn:
             conn.execute(
@@ -451,8 +548,8 @@ def test_tamper_assigned_approver_blocked_by_trigger(engine_session):
 
 
 def test_forge_approved_without_decision_row_blocked(engine_session):
-    engine, session = engine_session
-    _open_request(session)
+    engine, session, store = engine_session
+    _created, agent, _owner = _open_request(session, store)
     with pytest.raises(Exception):
         with engine.begin() as conn:
             conn.execute(
@@ -462,4 +559,5 @@ def test_forge_approved_without_decision_row_blocked(engine_session):
                 )
             )
     with pytest.raises((ApprovalNotApproved, DecisionBindingDenied)):
-        _execute(session)
+        _execute(session, store, agent)
+    _ = ApproverRoleDenied

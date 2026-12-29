@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-05-organizer-brief/spectator-page.json",
+  "title": "P1-05 Spectator Page View",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["is_draft", "title", "spectator_entry_ru", "registration_available", "livestream_available"],
+  "properties": {
+    "is_draft": { "const": true },
+    "banner_ru": { "type": "string" },
+    "title": { "type": "string" },
+    "dates_ru": { "type": "string" },
+    "venue_name_ru": { "type": "string" },
+    "venue_city_ru": { "type": "string" },
+    "region_ru": { "type": "string" },
+    "disciplines": { "type": "array", "items": { "type": "string" } },
+    "spectator_entry_ru": { "type": "string" },
+    "spectator_ticket_price": { "type": ["number", "null"] },
+    "spectator_zones": { "type": "string" },
+    "highlights": { "type": "array" },
+    "example_program": { "type": "object" },
+    "how_to_get": { "type": "string" },
+    "reserved_blocks": { "type": "array" },
+    "schedule_status_ru": { "type": "string" },
+    "version_label_ru": { "type": "string" },
+    "registration_available": { "const": false },
+    "livestream_available": { "const": false }
+  },
+  "not": {
+    "anyOf": [
+      { "required": ["contact_email"] },
+      { "required": ["contact_phone"] },
+      { "required": ["athlete_fee_ru"] }
+    ]
+  }
+}

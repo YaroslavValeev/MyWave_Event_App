@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mywave.local/schemas/p1-05-organizer-brief/athlete-card.json",
+  "title": "P1-05 Athlete Card View",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["is_draft", "title", "athlete_fee_ru"],
+  "properties": {
+    "is_draft": { "const": true },
+    "banner_ru": { "type": "string" },
+    "title": { "type": "string" },
+    "dates_ru": { "type": "string" },
+    "venue_name_ru": { "type": "string" },
+    "venue_verified": { "type": "boolean" },
+    "disciplines": { "type": "array", "items": { "type": "string" } },
+    "schedule_status_ru": { "type": "string" },
+    "start_time_ru": { "type": "string" },
+    "registration_deadline_ru": { "type": "string" },
+    "athlete_fee_ru": { "type": "string" },
+    "program": { "type": "array" },
+    "eligibility": { "type": "array", "items": { "type": "string" } },
+    "guardian_note": { "type": "string" },
+    "safety": { "type": "array", "items": { "type": "string" } },
+    "how_to_get": { "type": "string" },
+    "contact_email": { "type": "string" },
+    "contact_phone": { "type": "string" },
+    "organizer_label_ru": { "type": "string" },
+    "example_program": { "type": "object" },
+    "version_label_ru": { "type": "string" }
+  }
+}

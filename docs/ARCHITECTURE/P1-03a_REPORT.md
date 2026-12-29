@@ -4,7 +4,9 @@
 **Задача:** `P1-03a` / merge `#28` + `#29` + regressions + ApprovalRequest gate  
 **Дата:** 2026-12-28  
 **Статус:** **DRAFT PR** (не merge / не deploy)  
-**Dot Round 2:** блокеры закрыты на `feature/p1-03a-approval-gate` (база `be51b7c8…`)
+**Dot Round 2:** блокеры закрыты на `feature/p1-03a-approval-gate` (база `be51b7c8…`)  
+**Dot Round 3:** 4 оставшихся bypass закрыты на `feature/p1-03a-gate-fixes` (база `1c9e3cfadd729f2b63c3bf5d77116ef789cb7a75`)  
+**P1-04a:** отказ при открытой транзакции, точная привязка `authority_basis_id`, гонки на раздельных соединениях — см. [P1-04a_REPORT.md](P1-04a_REPORT.md)
 
 ## Exact base SHAs
 
@@ -86,9 +88,9 @@ First merge commit parents: `d4f95340…` + `fc3c9b4b…` (`--no-ff`).
 ```bash
 cd services/api
 python3 -m pytest tests/test_m02_test_*.py tests/test_p1_03_legal_profile_*.py tests/test_p1_03a_*.py -q
-# 293 passed
+# 302 passed
 python3 -m pytest -q
-# 424 passed
+# 433 passed
 ```
 
 ---
@@ -149,3 +151,21 @@ python3 -m pytest -q
 
 **Pytest (Round 2):** target suite **293 passed**; full **424 passed**.  
 **`services/api/app/main.py`:** не изменялся.
+
+---
+
+## 10. Dot Round 3 — closure of 4 remaining bypasses
+
+База: `1c9e3cfadd729f2b63c3bf5d77116ef789cb7a75` (`main`). Ветка: `feature/p1-03a-gate-fixes`.  
+**Не трогали:** `services/api/app/main.py`, PR `#28`/`#29`/`#26`, `CHECKLIST-01`, `main`, prod DB, secrets, real PII, любые `p1_04*`.
+
+| # | Remaining bypass | Fix | Evidence |
+|---|------------------|-----|----------|
+| 1 | Public pre-built `ServerScope` / `_exec` replay after live deny | Единственный публичный boundary: `create_approval_live` / `decide_live` / `execute_live` / `replay_live` / `revoke_live` (Bearer → SessionStore → membership/event_role/authority → server-built `ServerScope`). Store helpers `_create_approval_request` / `_decide` / `_execute_approved_action` / `_replay_execution_result` / `_revoke_approval` — private (не в `__all__`). Acceptance-тесты больше не вызывают `_exec` со stale scope | `test_replay_denied_for_foreign_viewer_and_revoked_actor` только через `replay_live`; positives/isolation/negatives/idempotency → live API |
+| 2 | Client `replay: bool` permission switch | Удалён client flag. Две операции: `execute_live` (`GATE_ACTION_EXECUTE`, first-time only) и `replay_live` (`GATE_ACTION_REPLAY`, read-only). `AlreadyExecutedUseReplay` если execute видит готовый артефакт. Replay **никогда** не создаёт артефакты; execute **никогда** не читает stored result под execute-permission | `test_replay_permission_cannot_first_time_execute` (0 artifacts); `test_execute_permission_cannot_bypass_revoked_replay`; E2E через `execute_live` затем `replay_live` |
+| 3 | Target / `authority_basis_id` bound loosely | `TargetObjectVersionRow` → `(tenant_id, organization_id, event_id, TypedRef issuer+entity_type+local_id)` + `target_object_ref` unique in contour. `AuthorityBasisBindingRow` фиксирует exact `authority_id` / signer / role / tenant / org / `valid_from`/`valid_to` / version / digest vs live `AuthorityRegistryRow`. Проверка на `create` и `_reverify_before_execute` | `test_target_object_from_foreign_contour_denied` (A→TARGET_B); `test_authority_basis_from_foreign_contour_denied` (A→AUTHORITY_BASIS_B); `test_authority_basis_wrong_version_digest_denied_at_execute` |
+| 4 | `live_auth` вне TX + swallow `except Exception` в race | `live_auth._run_in_controlled_tx`: `BEGIN IMMEDIATE` + resolve live principal/link + legal/state mutation в одной TX; всегда `commit` или `rollback`. `assert_session_txn_closed` после execute/replay/deny. Детерминированные sequence-тесты revoke↔execute и consent↔execute; barrier race без bare `except Exception` — только `GateDeniedError` / `OperationalError` | `test_revoke_commits_first_then_execute_refused`; `test_execute_commits_first_then_revoke_keeps_artifact`; consent seq1/seq2; `test_two_session_lock_serialization_exact_exceptions`; `test_session_not_left_open_after_execute_replay_deny` |
+
+**Pytest (Round 3):** target suite **302 passed**; full **433 passed**.  
+**`services/api/app/main.py`:** не изменялся.  
+**Owner decisions:** все automated approvals остаются **`decision_mode=SIMULATED`**.

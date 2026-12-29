@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.p1_04_integration_contracts.constants import (
     INBOX_PROCESSED,
     INBOX_RECEIVED,
+    INBOX_STALE_IGNORED,
     OUTBOX_DELIVERED,
     OUTBOX_PENDING,
     SCHEDULE_RESCHEDULED,
@@ -166,6 +167,7 @@ def test_out_of_order_stale_revision_does_not_overwrite():
     assert proj.starts_at == starts_after_rev2
     history = list_projection_history(session, SYNTHETIC_EVENT_ID)
     assert any(h.note == "stale_revision_ignored" for h in history)
+    assert session.get(InboxRow, inbox1.inbox_id).status == INBOX_STALE_IGNORED
     engine.dispose()
 
 

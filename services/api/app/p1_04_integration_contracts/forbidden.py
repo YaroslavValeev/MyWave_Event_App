@@ -32,12 +32,7 @@ def _scan(node: Any, path: str = "$") -> None:
 
 def assert_no_forbidden_fields(payload: Any, *, label: str = "payload") -> None:
     """Reject roster/contacts/medical/identity keys at any nesting depth."""
-    try:
-        _scan(payload, label)
-    except ForbiddenFieldError:
-        raise
-    except Exception as exc:  # pragma: no cover - defensive
-        raise ForbiddenFieldError(str(exc)) from exc
+    _scan(payload, label)
 
 
 def json_schema_forbidden_key_present(payload: dict[str, Any]) -> str | None:

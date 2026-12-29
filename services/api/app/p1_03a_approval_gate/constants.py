@@ -53,8 +53,26 @@ TARGET_B = "p1-03a-target-training-b"
 TARGET_VERSION_A = "v1"
 TARGET_VERSION_B = "v1"
 
+# TypedRef binding for synthetic training targets (NOT object_id alone).
+TARGET_REF_ISSUER_A = "p1-03a-issuer-a"
+TARGET_REF_ISSUER_B = "p1-03a-issuer-b"
+TARGET_REF_ENTITY_TYPE = "training_target"
+TARGET_REF_LOCAL_A = "target-training-a"
+TARGET_REF_LOCAL_B = "target-training-b"
+
+# Integration target: one M02-TEST passport revision. The live version of this
+# target is the revision_id, and its entity type is guarded (see target_guard).
+TARGET_PASSPORT_A = "p1-03a-target-m02-passport-a"
+TARGET_REF_ENTITY_PASSPORT = "m02_passport_revision"
+GUARDED_TARGET_ENTITY_TYPES = frozenset({TARGET_REF_ENTITY_PASSPORT})
+
 AUTHORITY_BASIS_A = SIGNER_A
 AUTHORITY_BASIS_B = SIGNER_B
+# Second active signer inside the SAME tenant/organization as AUTHORITY_BASIS_A,
+# but never the signer of LEGAL_PROFILE_A. Seeded only by negative tests.
+AUTHORITY_BASIS_A2 = "p1-03-signer-a2"
+AUTHORITY_BASIS_VERSION_A = 1
+AUTHORITY_BASIS_VERSION_B = 1
 
 LEGAL_PROFILE_A = PROFILE_A_ID
 LEGAL_PROFILE_B = PROFILE_B_ID
@@ -64,6 +82,14 @@ LEGAL_PROFILE_VERSION_B = 1
 ACTION_GENERATE = "SYNTHETIC_TRAINING_ARTIFACT_GENERATE"
 
 ALLOWED_ACTION_TYPES = frozenset({ACTION_GENERATE})
+
+# An authority basis is granted for exactly one action. REVIEW is grantable but
+# is deliberately absent from ALLOWED_ACTION_TYPES, so it can never be executed.
+ACTION_REVIEW = "SYNTHETIC_TRAINING_ARTIFACT_REVIEW"
+AUTHORITY_ROLES_BY_ACTION: dict[str, frozenset[str]] = {
+    ACTION_GENERATE: frozenset({"SYNTHETIC_LEGAL_SIGNER"}),
+    ACTION_REVIEW: frozenset({"SYNTHETIC_LEGAL_SIGNER", "SYNTHETIC_PD_OFFICER"}),
+}
 
 STATE_WAIT_OWNER = "WAIT_OWNER"
 STATE_APPROVED = "APPROVED"
@@ -114,8 +140,10 @@ ALLOWED_EVENT_IDS = frozenset({EVENT_A, EVENT_B})
 ALLOWED_PRINCIPAL_IDS = frozenset({OWNER_A, OWNER_B, AGENT_A, AGENT_B, VIEWER_A, VIEWER_B})
 ALLOWED_ROLES = frozenset({ROLE_OWNER, ROLE_AGENT, ROLE_VIEWER})
 ALLOWED_APPROVAL_IDS = frozenset({APPROVAL_A_ID, APPROVAL_B_ID})
-ALLOWED_TARGET_REFS = frozenset({TARGET_A, TARGET_B})
-ALLOWED_AUTHORITY_BASIS_IDS = frozenset({AUTHORITY_BASIS_A, AUTHORITY_BASIS_B})
+ALLOWED_TARGET_REFS = frozenset({TARGET_A, TARGET_B, TARGET_PASSPORT_A})
+ALLOWED_AUTHORITY_BASIS_IDS = frozenset(
+    {AUTHORITY_BASIS_A, AUTHORITY_BASIS_A2, AUTHORITY_BASIS_B}
+)
 ALLOWED_LEGAL_PROFILE_IDS = frozenset({LEGAL_PROFILE_A, LEGAL_PROFILE_B})
 ALLOWED_APPROVER_ROLES = frozenset({ROLE_OWNER})
 ALLOWED_INITIATOR_ROLES = frozenset({ROLE_AGENT, ROLE_OWNER})

@@ -9,6 +9,8 @@
     "envelope_id",
     "contract_id",
     "contract_version",
+    "producer",
+    "consumer",
     "tenant_id",
     "issuer",
     "event_ref",
@@ -21,7 +23,8 @@
     "payload_sha256",
     "payload",
     "synthetic_marker",
-    "is_synthetic"
+    "is_synthetic",
+    "deadline"
   ],
   "properties": {
     "envelope_id": {
@@ -38,6 +41,14 @@
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
     },
+    "producer": {
+      "type": "string",
+      "enum": ["event_app"]
+    },
+    "consumer": {
+      "type": "string",
+      "enum": ["calendar", "knowledge", "event_app"]
+    },
     "tenant_id": {
       "type": "string",
       "minLength": 1,
@@ -51,10 +62,17 @@
       "pattern": "^[^\\s]+$"
     },
     "event_ref": {
-      "$ref": "typed-ref.schema.json"
+      "$ref": "typed-ref.schema.json",
+      "properties": {
+        "entity_type": { "const": "event_id" },
+        "local_id": { "const": "m02-test-evt-0001" }
+      }
     },
     "organization_ref": {
-      "$ref": "typed-ref.schema.json"
+      "$ref": "typed-ref.schema.json",
+      "properties": {
+        "entity_type": { "const": "organization_id" }
+      }
     },
     "revision_id": {
       "type": "string",
@@ -86,7 +104,8 @@
     },
     "deadline": {
       "type": "string",
-      "format": "date-time"
+      "format": "date-time",
+      "description": "Delivery TTL: an envelope is never applied at or after this moment"
     },
     "payload_sha256": {
       "type": "string",
@@ -207,27 +226,19 @@
       "properties": {
         "event_level": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[^\\s]+$"
+          "enum": ["local", "regional", "national"]
         },
         "discipline": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[^\\s]+$"
+          "enum": ["wakeboard_boat", "wakesurf_boat", "wakeskim"]
         },
         "region": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[^\\s]+$"
+          "enum": ["moscow", "kazan"]
         },
         "event_type": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[^\\s]+$"
+          "enum": ["championship", "cup", "training"]
         },
         "starts_at": {
           "type": "string",
@@ -238,7 +249,7 @@
           "format": "date-time"
         },
         "registration_deadline": {
-          "type": "string",
+          "type": ["string", "null"],
           "format": "date-time"
         },
         "schedule_status": {
@@ -246,7 +257,8 @@
           "enum": ["SCHEDULED", "RESCHEDULED", "REVOKED", "CANCELLED"]
         },
         "knowledge_template_ref": {
-          "$ref": "knowledge-template.schema.json"
+          "description": "Required to propose dates; null only when the revision withdraws them",
+          "oneOf": [{ "type": "null" }, { "$ref": "knowledge-template.schema.json" }]
         },
         "revocation_status": {
           "type": "string",

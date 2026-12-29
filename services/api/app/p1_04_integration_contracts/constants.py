@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from app.p1_04_integration_contracts.hashing import sha256_canonical
+
 SYNTHETIC_MARKER = "SYNTHETIC"
 
 # Authoritative synthetic Event ID for M02-TEST (distinct from historical M02).
@@ -16,12 +18,31 @@ ORG_A_LOCAL_ID = "7"
 ORG_B_LOCAL_ID = "7"
 
 CONTRACT_ID = "p1-04-event-app-calendar-knowledge"
-CONTRACT_VERSION = "1.0.0"
+# 2.0.0: envelope requires producer/consumer/deadline (breaking vs 1.0.0).
+CONTRACT_VERSION = "2.0.0"
+CONTRACT_VERSION_RETIRED = "1.0.0"
+CONTRACT_ACTIVE = "ACTIVE"
+CONTRACT_RETIRED = "RETIRED"
+CONTRACT_REVOKED = "REVOKED"
+PRODUCER_EVENT_APP = "event_app"
+CONSUMER_CALENDAR = "calendar"
 
 TEMPLATE_ID_A = "p1-04-tpl-requirements-a"
-TEMPLATE_SHA_A = "a" * 64
-TEMPLATE_SHA_STALE = "b" * 64
-TEMPLATE_SHA_DEPRECATED = "c" * 64
+TEMPLATE_ID_UNKNOWN = "p1-04-tpl-unknown-a"
+KNOWLEDGE_SOURCE_ID_A = "p1-04-src-requirements-a"
+KNOWLEDGE_SOURCE_ID_UNKNOWN = "p1-04-src-unknown-a"
+
+TEMPLATE_CONTENT_A = {"title": "synthetic-requirements", "items": ["schedule", "venue"]}
+TEMPLATE_CONTENT_STALE = {"title": "synthetic-requirements", "items": ["schedule"]}
+TEMPLATE_CONTENT_DEPRECATED = {"title": "synthetic-deprecated", "items": []}
+TEMPLATE_CONTENT_REVOKED = {"title": "synthetic-revoked", "items": ["schedule"]}
+TEMPLATE_CONTENT_UNKNOWN = {"title": "synthetic-unknown-source", "items": []}
+
+TEMPLATE_SHA_A = sha256_canonical(TEMPLATE_CONTENT_A)
+TEMPLATE_SHA_STALE = sha256_canonical(TEMPLATE_CONTENT_STALE)
+TEMPLATE_SHA_DEPRECATED = sha256_canonical(TEMPLATE_CONTENT_DEPRECATED)
+TEMPLATE_SHA_REVOKED = sha256_canonical(TEMPLATE_CONTENT_REVOKED)
+TEMPLATE_SHA_UNKNOWN = sha256_canonical(TEMPLATE_CONTENT_UNKNOWN)
 
 ALLOWED_TENANT_IDS = frozenset({TENANT_A})
 ALLOWED_ISSUERS = frozenset({ISSUER_A})
@@ -93,6 +114,11 @@ ALLOWED_VERIFICATION_STATUSES = frozenset(
     {VERIFICATION_VERIFIED, VERIFICATION_UNKNOWN, VERIFICATION_DEPRECATED}
 )
 
+# Currency is independent from verification: a VERIFIED version can be historical.
+CURRENCY_CURRENT = "CURRENT"
+CURRENCY_SUPERSEDED = "SUPERSEDED"
+CURRENCY_REVOKED = "REVOKED"
+
 SCHEDULE_SCHEDULED = "SCHEDULED"
 SCHEDULE_RESCHEDULED = "RESCHEDULED"
 SCHEDULE_REVOKED = "REVOKED"
@@ -110,6 +136,17 @@ INBOX_RECEIVED = "RECEIVED"
 INBOX_PROCESSED = "PROCESSED"
 INBOX_CONFLICT = "CONFLICT"
 INBOX_REJECTED = "REJECTED"
+INBOX_STALE_IGNORED = "STALE_IGNORED"
+
+# Calendar only ever shows preparatory dates; the website owns published ones.
+DATE_STATUS_PROVISIONAL_TEST = "PROVISIONAL_TEST"
+PUBLISHED_DATE_OWNER = "official_website"
+
+# Whether the projected dates may still be relied on. Only ACTIVE dates are shown.
+DATE_VALIDITY_ACTIVE = "ACTIVE"
+DATE_VALIDITY_CANCELLED = "CANCELLED"
+DATE_VALIDITY_REVOKED = "REVOKED"
+DATE_VALIDITY_SUPERSEDED = "SUPERSEDED"
 
 CONFIRMATION_MODE_SIMULATED = "SIMULATED"
 
@@ -119,6 +156,12 @@ STRICT_ID_MAX_LEN = 128
 
 RETRY_MAX_ATTEMPTS = 5
 RETRY_BACKOFF_BASE_MS = 100
+
+# Synthetic code allowlists. Mirrored by Literal types and JSON Schema enums.
+ALLOWED_EVENT_LEVELS = frozenset({"local", "regional", "national"})
+ALLOWED_DISCIPLINES = frozenset({"wakeboard_boat", "wakesurf_boat", "wakeskim"})
+ALLOWED_REGIONS = frozenset({"moscow", "kazan"})
+ALLOWED_EVENT_TYPES = frozenset({"championship", "cup", "training"})
 
 DEFAULT_EVENT_LEVEL = "regional"
 DEFAULT_DISCIPLINE = "wakeboard_boat"

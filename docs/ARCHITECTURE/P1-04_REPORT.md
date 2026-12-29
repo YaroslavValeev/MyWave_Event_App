@@ -3,7 +3,8 @@
 **Источник:** ADR-001 task `P1-04`; INTEGRATION-CONTRACTS §0–0.1  
 **Задача:** `P1-04` / isolated synthetic `M02-TEST` integration contract passport + tests  
 **Дата:** 2026-12-28  
-**Статус:** **DRAFT PR** (не merge / не deploy)
+**Статус:** **DRAFT PR** (не merge / не deploy)  
+**Обновлено в P1-04a:** контракт `2.0.0`, жизненный цикл envelope и Knowledge, привязка подтверждения к gate P1-03a — см. [P1-04a_REPORT.md](P1-04a_REPORT.md). Текст ниже описывает исходный P1-04 (`1.0.0`).
 
 ## Exact base SHA
 

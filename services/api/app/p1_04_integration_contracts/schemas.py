@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.p1_04_integration_contracts.constants import (
-    ALLOWED_ISSUERS,
-    ALLOWED_TENANT_IDS,
-    ALLOWED_VERIFICATION_STATUSES,
     CONTRACT_ID,
     FORBIDDEN_FIELD_KEYS,
     HISTORICAL_M02_CALENDAR_IDS,
@@ -25,7 +23,9 @@ from app.p1_04_integration_contracts.constants import (
     VERIFICATION_VERIFIED,
 )
 from app.p1_04_integration_contracts.errors import (
-    ForbiddenFieldError,
+    EntityTypeDenied,
+    ForeignIssuerDenied,
+    ForeignTenantDenied,
     HistoricalM02Rejected,
     VerificationPromotionDenied,
 )
@@ -37,6 +37,11 @@ Sha256Hex = Annotated[str, Field(min_length=SHA256_HEX_LEN, max_length=SHA256_HE
 VerificationStatus = Literal["VERIFIED", "UNKNOWN", "DEPRECATED"]
 ScheduleStatus = Literal["SCHEDULED", "RESCHEDULED", "REVOKED", "CANCELLED"]
 RevocationStatus = Literal["NONE", "REVOKED", "SOURCE_REVOKED"]
+EventLevel = Literal["local", "regional", "national"]
+Discipline = Literal["wakeboard_boat", "wakesurf_boat", "wakeskim"]
+Region = Literal["moscow", "kazan"]
+EventType = Literal["championship", "cup", "training"]
+DateValidity = Literal["ACTIVE", "CANCELLED", "REVOKED", "SUPERSEDED"]
 Producer = Literal["event_app"]
 Consumer = Literal["calendar", "knowledge", "event_app"]
 
@@ -61,6 +66,15 @@ ENTITY_TYPES = (
     "template_id",
     "knowledge_source_id",
 )
+
+
+# Every TypedRef field name has exactly one admissible entity type.
+SLOT_ENTITY_TYPES = {
+    "event_ref": "event_id",
+    "organization_ref": "organization_id",
+    "template_ref": "template_id",
+    "source_ref": "knowledge_source_id",
+}
 
 
 def is_valid_strict_id(value: Any) -> bool:
@@ -121,6 +135,27 @@ class TypedRef(BaseModel):
         return reject_historical_m02_id(v, label="TypedRef.local_id")
 
 
+def assert_slot_entity_type(slot: str, ref: TypedRef) -> None:
+    expected = SLOT_ENTITY_TYPES.get(slot)
+    if expected is None:
+        raise EntityTypeDenied(f"TypedRef slot {slot!r} has no declared entity_type")
+    if ref.entity_type != expected:
+        raise EntityTypeDenied(
+            f"{slot}.entity_type must be {expected}, got {ref.entity_type!r}"
+        )
+
+
+def iter_typed_refs(model: BaseModel, prefix: str = "") -> Iterator[tuple[str, str, TypedRef]]:
+    """Yield ``(path, slot, ref)`` for EVERY TypedRef nested anywhere in a model."""
+    for name, value in model:
+        items = value if isinstance(value, list) else [value]
+        for item in items:
+            if isinstance(item, TypedRef):
+                yield f"{prefix}{name}", name, item
+            elif isinstance(item, BaseModel):
+                yield from iter_typed_refs(item, f"{prefix}{name}.")
+
+
 class KnowledgeTemplateRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -146,6 +181,9 @@ class KnowledgeTemplateRef(BaseModel):
     @model_validator(mode="after")
     def _no_forbidden(self) -> KnowledgeTemplateRef:
         assert_no_forbidden_fields(self.model_dump(mode="python"), label="knowledge_template")
+        assert_slot_entity_type("template_ref", self.template_ref)
+        if self.template_id is not None and self.template_id != self.template_ref.local_id:
+            raise ValueError("template_id must equal template_ref.local_id")
         return self
 
 
@@ -174,27 +212,16 @@ def refuse_unknown_to_verified(from_status: str, to_status: str) -> None:
 class AllowedPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    event_level: StrictId
-    discipline: StrictId
-    region: StrictId
-    event_type: StrictId
+    event_level: EventLevel
+    discipline: Discipline
+    region: Region
+    event_type: EventType
     starts_at: datetime
     ends_at: datetime
     schedule_status: ScheduleStatus
     registration_deadline: datetime | None = None
     knowledge_template_ref: KnowledgeTemplateRef | None = None
     revocation_status: RevocationStatus = "NONE"
-
-    @field_validator(
-        "event_level",
-        "discipline",
-        "region",
-        "event_type",
-        mode="before",
-    )
-    @classmethod
-    def _strict(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
-        return _require_strict_id(v, info.field_name)
 
     @field_validator("starts_at", "ends_at", "registration_deadline", mode="before")
     @classmethod
@@ -382,7 +409,9 @@ class IntegrationEnvelope(BaseModel):
 
     envelope_id: StrictId
     contract_id: Literal["p1-04-event-app-calendar-knowledge"]
-    contract_version: str
+    contract_version: str = Field(pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")
+    producer: Producer
+    consumer: Consumer
     tenant_id: StrictId
     issuer: StrictId
     event_ref: TypedRef
@@ -396,7 +425,7 @@ class IntegrationEnvelope(BaseModel):
     payload: AllowedPayload
     synthetic_marker: Literal["SYNTHETIC"]
     is_synthetic: Literal[True]
-    deadline: datetime | None = None
+    deadline: datetime
 
     @field_validator(
         "envelope_id",
@@ -428,8 +457,6 @@ class IntegrationEnvelope(BaseModel):
     @field_validator("deadline", mode="before")
     @classmethod
     def _deadline(cls, v: Any) -> Any:
-        if v is None:
-            return v
         if isinstance(v, str):
             return datetime.fromisoformat(v.replace("Z", "+00:00"))
         return v
@@ -439,47 +466,110 @@ class IntegrationEnvelope(BaseModel):
         data = self.model_dump(mode="python")
         assert_no_forbidden_fields(data, label="envelope")
         reject_historical_m02_id(self.event_ref.local_id, label="event_ref.local_id")
-        if self.event_ref.entity_type != "event_id":
-            raise ValueError("event_ref.entity_type must be event_id")
         if self.event_ref.local_id != SYNTHETIC_EVENT_ID:
             raise ValueError(
                 f"event_ref.local_id must be {SYNTHETIC_EVENT_ID} (M02-TEST only)"
             )
-        if self.organization_ref.entity_type != "organization_id":
-            raise ValueError("organization_ref.entity_type must be organization_id")
-        if self.tenant_id not in ALLOWED_TENANT_IDS:
-            # Keep model-level soft check; store enforces hard authz reject.
-            pass
-        if self.issuer not in ALLOWED_ISSUERS:
-            pass
-        if self.event_ref.tenant_id != self.tenant_id:
-            raise ValueError("event_ref.tenant_id must match envelope tenant_id")
+        for path, slot, ref in iter_typed_refs(self):
+            assert_slot_entity_type(slot, ref)
+            if ref.tenant_id != self.tenant_id:
+                raise ForeignTenantDenied(f"{path}.tenant_id must match envelope tenant_id")
+            if ref.issuer != self.issuer:
+                raise ForeignIssuerDenied(f"{path}.issuer must match envelope issuer")
+        object.__setattr__(self, "deadline", _ensure_aware_utc(self.deadline))
         if self.synthetic_marker != SYNTHETIC_MARKER or not self.is_synthetic:
             raise ValueError("synthetic envelope required")
         return self
 
 
+class InvalidatedDates(BaseModel):
+    """Dates that were projected once and must no longer be relied on."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    starts_at: str
+    ends_at: str
+    registration_deadline: str | None
+
+
+class CalendarProjectionView(BaseModel):
+    """What a Calendar consumer reads: provisional test dates, never published ones.
+
+    Dates that are not ACTIVE appear only under ``invalidated_dates``, so a
+    consumer that ignores ``date_validity`` still cannot show them as valid.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    projection_id: StrictId
+    event_local_id: Literal["m02-test-evt-0001"]
+    tenant_id: StrictId
+    issuer: StrictId
+    organization_local_id: StrictId
+    revision_id: StrictId
+    revision_seq: int = Field(ge=1)
+    version: StrictId
+    schedule_status: ScheduleStatus
+    revocation_status: RevocationStatus
+    starts_at: str | None
+    ends_at: str | None
+    registration_deadline: str | None
+    invalidated_dates: InvalidatedDates | None
+    date_status: Literal["PROVISIONAL_TEST"]
+    date_validity: DateValidity
+    is_official_published: Literal[False]
+    published_date_owner: Literal["official_website"]
+    event_level: EventLevel
+    discipline: Discipline
+    region: Region
+    event_type: EventType
+    knowledge_template_id: StrictId | None
+    knowledge_version_sha: Sha256Hex | None
+    knowledge_verification_status: VerificationStatus | None
+    payload_sha256: Sha256Hex
+    last_envelope_id: StrictId
+
+    @model_validator(mode="after")
+    def _only_active_dates_are_shown(self) -> CalendarProjectionView:
+        if self.date_validity == "ACTIVE":
+            if self.starts_at is None or self.ends_at is None or self.invalidated_dates:
+                raise ValueError("ACTIVE projection must carry its dates")
+            if (
+                self.schedule_status not in ("SCHEDULED", "RESCHEDULED")
+                or self.revocation_status != "NONE"
+            ):
+                raise ValueError("cancelled or revoked dates cannot be ACTIVE")
+        elif (
+            self.starts_at or self.ends_at or self.registration_deadline
+        ) or self.invalidated_dates is None:
+            raise ValueError("invalidated dates may appear only in invalidated_dates")
+        return self
+
+
 class HumanConfirmation(BaseModel):
-    """Independent SIMULATED human confirmation — decoupled from delivery/processing."""
+    """Reference to an owner decision. Carries NO client-asserted confirmation flag."""
 
     model_config = ConfigDict(extra="forbid")
 
     confirmation_id: StrictId
     envelope_id: StrictId
+    event_ref: TypedRef
+    revision_id: StrictId
+    payload_sha256: Sha256Hex
+    approval_id: StrictId
+    decision_fingerprint: Sha256Hex
     confirmation_mode: Literal["SIMULATED"]
-    confirmed: bool
-    confirmed_at: datetime
     synthetic_marker: Literal["SYNTHETIC"]
     is_synthetic: Literal[True]
 
-    @field_validator("confirmation_id", "envelope_id", mode="before")
+    @field_validator(
+        "confirmation_id", "envelope_id", "revision_id", "approval_id", mode="before"
+    )
     @classmethod
     def _strict(cls, v: Any, info) -> str:  # type: ignore[no-untyped-def]
         return _require_strict_id(v, info.field_name)
 
-    @field_validator("confirmed_at", mode="before")
-    @classmethod
-    def _dt(cls, v: Any) -> Any:
-        if isinstance(v, str):
-            return datetime.fromisoformat(v.replace("Z", "+00:00"))
-        return v
+    @model_validator(mode="after")
+    def _event_slot(self) -> HumanConfirmation:
+        assert_slot_entity_type("event_ref", self.event_ref)
+        return self
