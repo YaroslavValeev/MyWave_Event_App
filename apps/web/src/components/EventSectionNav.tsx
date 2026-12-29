@@ -24,8 +24,8 @@ const PHASES: ReadonlyArray<{
   },
   {
     id: "day",
-    label: "День соревнований",
-    short: "День",
+    label: "Проведение",
+    short: "Проведение",
     tabs: ["heats", "scoring", "scoreboard"],
   },
   {
@@ -56,7 +56,7 @@ export function EventSectionNav({ activeTab, tabs, onSelect }: EventSectionNavPr
   return (
     <div className={styles.wrap}>
       <div className={styles.phases} role="tablist" aria-label="Этапы события">
-        {PHASES.map((phase) => {
+        {PHASES.filter((phase) => phase.id !== "overview").map((phase) => {
           const firstAllowed = phase.tabs.find((id) => allowed.has(id));
           if (!firstAllowed) return null;
           const selected = phase.id === activePhase;

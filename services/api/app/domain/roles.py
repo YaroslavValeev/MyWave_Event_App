@@ -9,6 +9,8 @@ class Role(str, Enum):
     participant = "participant"
     organizer = "organizer"
     judge = "judge"
+    # CHAMP-03.1: главный судья — отдельная роль (не organizer+).
+    chief_judge = "chief_judge"
     commentator = "commentator"
     media = "media"
     support = "support"
@@ -27,10 +29,19 @@ EVENT_WRITE_ROLES: frozenset[Role] = frozenset(
     }
 )
 
+# Official protocol approve / publish — не достаточно organizer+.
+OFFICIAL_APPROVE_ROLES: frozenset[Role] = frozenset(
+    {
+        Role.chief_judge,
+        Role.platform_admin,
+    }
+)
+
 # Roles that may read all events (including non-published).
 EVENT_ADMIN_READ_ROLES: frozenset[Role] = frozenset(
     {
         Role.organizer,
+        Role.chief_judge,
         Role.federation_manager,
         Role.event_admin,
         Role.platform_admin,

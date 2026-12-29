@@ -54,10 +54,19 @@ def approve_revision(
     note: str | None = None,
     audit_enabled: bool = True,
 ) -> OfficialProtocolRevision:
-    if not can_write_events(actor):
+    from app.domain.roles import OFFICIAL_APPROVE_ROLES, Role
+    from app.services.official_protocol_service import assert_can_officially_approve
+
+    try:
+        role_ok = can_write_events(actor) or Role(actor.role) in OFFICIAL_APPROVE_ROLES
+    except ValueError:
+        role_ok = can_write_events(actor)
+    if not role_ok:
         raise EventServiceError("forbidden", "Недостаточно прав для утверждения протокола", 403)
 
     get_event(db, event_id=event_id, actor=actor, require_mutable=True)
+    # CHAMP-03.1: DRAFT packs / учебный старт / не ГС — нельзя утверждать.
+    assert_can_officially_approve(db, event_id=event_id, actor=actor)
     bundle = build_official_protocol_bundle(db, event_id=event_id, actor=actor)
     if not bundle.readiness.official_ready:
         raise EventServiceError(

@@ -11,6 +11,8 @@ import styles from "./AppHeader.module.css";
 
 type AppHeaderProps = {
   subtitle?: string;
+  /** Скрыть нижнюю навигацию (рабочее место судьи и т.п.). */
+  hideBottomNav?: boolean;
 };
 
 function NavLink({
@@ -34,7 +36,7 @@ function NavLink({
   );
 }
 
-export function AppHeader({ subtitle }: AppHeaderProps) {
+export function AppHeader({ subtitle, hideBottomNav = false }: AppHeaderProps) {
   const router = useRouter();
   const pathname = usePathname() || "/";
   const [user, setUser] = useState<UserOut | null>(null);
@@ -115,27 +117,33 @@ export function AppHeader({ subtitle }: AppHeaderProps) {
   ) : null;
 
   return (
-    <header className={styles.header}>
+    <header className={`${styles.header} ${hideBottomNav ? styles.headerCompact : ""}`}>
       <div className={styles.brandRow}>
         <Link href="/" className={styles.brand}>
           <WaveMark className={styles.mark} decorative />
           <span>MyWave Event</span>
         </Link>
         {subtitle ? <p className={styles.subtitle}>{subtitle}</p> : null}
-        {user ? (
+        {user && !hideBottomNav ? (
           <p className={styles.session}>
             {user.display_name || user.email}
             {roleLabel ? ` · ${roleLabel}` : ""}
           </p>
+        ) : user && hideBottomNav && roleLabel ? (
+          <p className={styles.session}>{roleLabel}</p>
         ) : null}
       </div>
-      <nav className={`${styles.nav} ${styles.desktopNav}`} aria-label="Основная навигация">
-        {primaryLinks}
-        {logoutControl}
-      </nav>
-      <nav className={styles.bottomNav} aria-label="Мобильная навигация">
-        {primaryLinks}
-      </nav>
+      {hideBottomNav ? null : (
+        <nav className={`${styles.nav} ${styles.desktopNav}`} aria-label="Основная навигация">
+          {primaryLinks}
+          {logoutControl}
+        </nav>
+      )}
+      {hideBottomNav ? null : (
+        <nav className={styles.bottomNav} aria-label="Мобильная навигация">
+          {primaryLinks}
+        </nav>
+      )}
     </header>
   );
 }

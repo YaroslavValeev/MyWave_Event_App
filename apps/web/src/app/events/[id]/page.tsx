@@ -9,6 +9,8 @@ import { EventSectionNav } from "@/components/EventSectionNav";
 import { JourneyGuidancePanel } from "@/components/JourneyGuidancePanel";
 import { EligibilityStaffPanel } from "@/components/EligibilityStaffPanel";
 import { LiveScoreboardPanel } from "@/components/LiveScoreboardPanel";
+import { DayControlPanel } from "@/components/DayControlPanel";
+import { FormNextRoundPanel } from "@/components/FormNextRoundPanel";
 import { OrganizerChecklistPanel } from "@/components/OrganizerChecklistPanel";
 import { PreparationActionList } from "@/components/PreparationActionList";
 import { PublicationFeedPanel } from "@/components/PublicationFeedPanel";
@@ -89,8 +91,11 @@ import {
   DOCUMENT_KIND_LABELS,
   ENTRY_STATUS_LABELS,
   PROTOCOL_KIND_LABELS,
+  categoryDisplayLabel,
+  disciplineDisplayLabel,
   labelOf,
 } from "@/lib/labels";
+import { resolveScheduleSection } from "@/lib/schedule-hint";
 import { medicalStatus, medicalSummary } from "@/lib/medical-status";
 import { isBroadcastRole, isJudgeRole, isStaffRole } from "@/lib/roles";
 import {
@@ -526,8 +531,8 @@ export default function EventDetailPage() {
     if (!token || !canOrganize) return;
     try {
       setProtocolRevisions(await listProtocolRevisions(token, eventId));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось загрузить ревизии протокола");
+    } catch {
+      setProtocolRevisions([]);
     }
   }, [canOrganize, eventId]);
 
@@ -753,6 +758,7 @@ export default function EventDetailPage() {
             heat_id: draft.heat_id,
             attempt_no: draft.attempt_no,
             criteria: draft.criteria,
+            judge_placement: draft.judge_placement ?? undefined,
             notes: draft.notes,
             expected_version: draft.expected_version,
             idempotency_key: draft.idempotency_key,
@@ -982,6 +988,19 @@ export default function EventDetailPage() {
     }
   }
 
+  async function onCallNextAthlete() {
+    const token = getStoredToken();
+    if (!token || !canModerate || !queueStartListLinked || queueHeatId == null) return;
+    const nextId = dayControl.nextEntryId;
+    if (nextId == null) return;
+    const entry = startList.find((e) => e.id === nextId);
+    if (!entry) return;
+    if (selectedHeatId !== queueHeatId) {
+      setSelectedHeatId(queueHeatId);
+    }
+    await onEntryStatus(entry, "on_water");
+  }
+
   async function onEntryStatus(entry: StartListEntryOut, status: string) {
     const token = getStoredToken();
     if (!token || !canModerate || !selectedHeatId) return;
@@ -1015,6 +1034,13 @@ export default function EventDetailPage() {
     const raw = typeof window !== "undefined" ? window.location.hash.replace("#", "") : "";
     if (raw && (allowedTabs as string[]).includes(raw)) {
       setTab(raw as TabId);
+      return;
+    }
+    // Staff land on day control + phase tabs; guests stay on overview.
+    if ((allowedTabs as string[]).includes("heats") && tab === "overview") {
+      setTab("heats");
+    } else if (!(allowedTabs as string[]).includes(tab)) {
+      setTab((allowedTabs[0] as TabId) || "overview");
     }
   }, [eventId, allowedTabs.join("|")]);
 
@@ -1027,6 +1053,146 @@ export default function EventDetailPage() {
 
   const liveHeat = heats.find((h) => h.status === "on_water") ?? heats.find((h) => h.status === "ready");
   const publishedResults = results.filter((r) => r.status === "published");
+  const judgesNeededPerAttempt = 3;
+  const queueHeatId = liveHeat?.id ?? selectedHeatId;
+  const queueStartListLinked =
+    Boolean(getStoredToken()) &&
+    queueHeatId != null &&
+    selectedHeatId === queueHeatId &&
+    heats.some((h) => h.id === queueHeatId);
+
+  const dayControl = useMemo(() => {
+    if (!queueStartListLinked || queueHeatId == null) {
+      return {
+        dataConnected: false as const,
+        nowOnWater: null as string | null,
+        nextAthlete: null as string | null,
+        nextEntryId: null as number | null,
+        awaitingScoresCount: undefined as number | undefined,
+        unassignedJudgesCount: undefined as number | undefined,
+        judgesAssigned: 0,
+      };
+    }
+    const onWaterEntry = startList.find((e) => e.status === "on_water");
+    const onWaterAthlete = onWaterEntry
+      ? participants.find((p) => p.id === onWaterEntry.participant_id)
+      : null;
+    const nowOnWater = onWaterAthlete
+      ? `${onWaterEntry?.bib_number ? `№${onWaterEntry.bib_number} ` : ""}${onWaterAthlete.full_name} — на воде`
+      : liveHeat?.status === "on_water"
+        ? `${liveHeat.code} · ${liveHeat.title} — на воде`
+        : null;
+    const activeIdx = onWaterEntry ? startList.indexOf(onWaterEntry) : -1;
+    const nextEntry =
+      startList
+        .slice(activeIdx + 1)
+        .find((e) => !["dns", "dnf", "completed"].includes(e.status)) ??
+      (activeIdx < 0
+        ? startList.find((e) => !["dns", "dnf", "completed", "on_water"].includes(e.status))
+        : undefined);
+    const nextAthleteRow = nextEntry
+      ? participants.find((p) => p.id === nextEntry.participant_id)
+      : null;
+    const nextAthlete = nextAthleteRow
+      ? `${nextEntry?.bib_number ? `№${nextEntry.bib_number} ` : ""}${nextAthleteRow.full_name}`
+      : null;
+    const judgesAssigned = judgeAssignments.filter((a) => a.heat_id === queueHeatId).length;
+    const unassignedJudgesCount = Math.max(0, judgesNeededPerAttempt - judgesAssigned);
+    const awaitingScoresCount = startList.filter((entry) => {
+      if (!["completed", "on_water"].includes(entry.status)) return false;
+      const sheetCount = judgeScores.filter(
+        (s) =>
+          s.participant_id === entry.participant_id &&
+          s.heat_id === queueHeatId &&
+          s.attempt_no === scoreAttemptNo,
+      ).length;
+      return sheetCount < judgesNeededPerAttempt;
+    }).length;
+    return {
+      dataConnected: true as const,
+      nowOnWater,
+      nextAthlete,
+      nextEntryId: nextEntry?.id ?? null,
+      awaitingScoresCount,
+      unassignedJudgesCount,
+      judgesAssigned,
+    };
+  }, [
+    judgeAssignments,
+    judgeScores,
+    liveHeat,
+    participants,
+    queueHeatId,
+    queueStartListLinked,
+    scoreAttemptNo,
+    startList,
+  ]);
+
+  const protocolBlockers = useMemo(() => {
+    if (!protocolReadiness?.blockers?.length) return undefined;
+    const LABELS: Record<string, { label: string; owner: string }> = {
+      training_or_draft_event: {
+        label: "Учебное или черновое событие — официальное утверждение запрещено",
+        owner: "организатор",
+      },
+      rules_profile_missing: {
+        label: "Не задан профиль правил события",
+        owner: "организатор",
+      },
+      draft_rules_pack: {
+        label: "Пакет правил в черновике — нужно подтверждение главного судьи",
+        owner: "главный судья",
+      },
+      no_published_results_or_protocol_captures: {
+        label: "Нет опубликованных результатов или вложений протокола",
+        owner: "организатор / секретарь",
+      },
+      chief_judge_required: {
+        label: "Назначить главного судьи в составе официальных лиц",
+        owner: "главный судья",
+      },
+    };
+    return protocolReadiness.blockers.map((raw, index) => {
+      const key = raw.replace(/\s+/g, "_");
+      const mapped = LABELS[key] ?? LABELS[raw];
+      return {
+        code: key.slice(0, 48) || `blocker-${index}`,
+        label: mapped?.label ?? raw,
+        owner: mapped?.owner,
+      };
+    });
+  }, [protocolReadiness]);
+
+  const scoringAttemptMax = scoringEngine?.max_attempt_no ?? 1;
+  const scoringAttemptNumbers = useMemo(
+    () => Array.from({ length: Math.max(1, scoringAttemptMax) }, (_, i) => i + 1),
+    [scoringAttemptMax],
+  );
+
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token || selectedHeatId == null) return;
+    const heat = heats.find((h) => h.id === selectedHeatId);
+    let cancelled = false;
+    getScoringEngine(token, eventId, {
+      category_id: heat?.category_id ?? null,
+      heat_id: selectedHeatId,
+    })
+      .then((meta) => {
+        if (!cancelled) setScoringEngine(meta);
+      })
+      .catch(() => {
+        if (!cancelled) setScoringEngine(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId, heats, selectedHeatId]);
+
+  const scheduleSection = useMemo(
+    () => (detail ? resolveScheduleSection(detail, hint) : null),
+    [detail, hint],
+  );
 
   const tabs: { id: TabId; label: string }[] = [
     { id: "overview", label: "Обзор" },
@@ -1127,6 +1293,44 @@ export default function EventDetailPage() {
               </dl>
             </section>
 
+            <DayControlPanel
+              eventId={String(eventId)}
+              canJudge={Boolean(user && isJudgeRole(user.role))}
+              canModerate={canModerate}
+              isTrainingEvent={
+                Boolean(scoringEngine?.training_scale) ||
+                detail.status === "draft" ||
+                Boolean(detail.archived)
+              }
+              dataConnected={dayControl.dataConnected}
+              nowOnWater={dayControl.dataConnected ? dayControl.nowOnWater : null}
+              nextAthlete={dayControl.dataConnected ? dayControl.nextAthlete : null}
+              notEligibleCount={participants.filter((p) => p.has_medical_cert === false).length}
+              medicalConfirmed={participants.filter((p) => p.has_medical_cert === true).length}
+              medicalTotal={participants.length}
+              judgesAssigned={dayControl.judgesAssigned}
+              judgesNeeded={judgesNeededPerAttempt}
+              awaitingScoresCount={dayControl.awaitingScoresCount}
+              unassignedJudgesCount={dayControl.unassignedJudgesCount}
+              protocolBlockers={protocolBlockers}
+              roundReadyHint={
+                protocolReadiness?.official_ready
+                  ? "Официальный протокол готов к экспорту."
+                  : "Перед публикацией проверьте результаты и вложения протокола."
+              }
+              onCallNext={
+                canModerate && dayControl.dataConnected ? () => void onCallNextAthlete() : undefined
+              }
+              onCheckMedical={canModerate ? () => selectTab("participants") : undefined}
+              onAssignJudge={canModerate ? () => selectTab("heats") : undefined}
+            />
+
+            <EventSectionNav
+              activeTab={tab}
+              tabs={tabs.filter((t) => allowedTabs.includes(t.id))}
+              onSelect={(id) => selectTab(id as TabId)}
+            />
+
             <JourneyGuidancePanel eventId={String(eventId)} />
 
             {liveHeat ? (
@@ -1134,13 +1338,13 @@ export default function EventDetailPage() {
                 <div>
                   <strong>Сейчас: {liveHeat.title}</strong>
                   <p className={styles.muted} style={{ margin: "0.25rem 0 0" }}>
-                    Заезд {liveHeat.code}
+                    Стартовая группа {liveHeat.code}
                     {liveHeat.status === "on_water" ? " — на воде" : " — готов к старту"}
                   </p>
                 </div>
                 {allowedTabs.includes("heats") ? (
                   <button type="button" className="btn btnPrimary btnSm" onClick={() => selectTab("heats")}>
-                    К заездам
+                    К группам
                   </button>
                 ) : null}
               </div>
@@ -1156,7 +1360,11 @@ export default function EventDetailPage() {
               </div>
             ) : null}
 
-            {!isGuest && !myApp && detail.status === "registration_open" && allowedTabs.includes("apps") ? (
+            {!isGuest &&
+            !canOrganize &&
+            !myApp &&
+            detail.status === "registration_open" &&
+            allowedTabs.includes("apps") ? (
               <div className={styles.nextAction}>
                 <strong>Следующий шаг: заявка</strong>
                 <p className={styles.muted}>Выберите категорию и отправьте заявку организатору.</p>
@@ -1175,20 +1383,22 @@ export default function EventDetailPage() {
               </div>
             ) : null}
 
-            <EventSectionNav
-              activeTab={tab}
-              tabs={tabs.filter((t) => allowedTabs.includes(t.id))}
-              onSelect={(id) => selectTab(id as TabId)}
-            />
-
             {tab === "overview" ? (
               <>
-                {hint ? (
+                <h2 className={styles.itemTitle}>Расписание</h2>
+                {scheduleSection?.kind === "no_dates" ? (
+                  <p className={styles.muted} role="status">
+                    Даты не заданы. Укажите период события — расписание появится после загрузки данных.
+                  </p>
+                ) : scheduleSection?.kind === "not_loaded" ? (
+                  <p className={styles.muted} role="status">
+                    Расписание для этого события ещё не загружено.
+                  </p>
+                ) : scheduleSection?.kind === "show" ? (
                   <>
-                    <h2 className={styles.itemTitle}>Расписание (кратко)</h2>
-                    <p className={styles.itemDesc}>{hint.summary}</p>
+                    <p className={styles.itemDesc}>{scheduleSection.hint.summary}</p>
                     <ul className={styles.list}>
-                      {hint.notes.map((note) => (
+                      {scheduleSection.hint.notes.map((note) => (
                         <li key={note} className={styles.item}>
                           <span className={styles.muted}>{note}</span>
                         </li>
@@ -1221,8 +1431,8 @@ export default function EventDetailPage() {
                 <ul className={styles.list}>
                   {categories.map((c) => (
                     <li key={c.id} className={styles.item}>
-                      <strong>{c.title}</strong>
-                      <div className={styles.muted}>{c.discipline}</div>
+                      <strong>{categoryDisplayLabel(c)}</strong>
+                      <div className={styles.muted}>{disciplineDisplayLabel(c.discipline)}</div>
                     </li>
                   ))}
                 </ul>
@@ -1746,12 +1956,32 @@ export default function EventDetailPage() {
             {tab === "scoring" ? (
               <>
                 <h2 className={styles.itemTitle}>Судейство в приложении</h2>
+                {scoringEngine?.training_scale ? (
+                  <p className={styles.error} role="status">
+                    Учебная шкала. Не для официального протокола
+                  </p>
+                ) : null}
                 <p className={styles.muted}>
-                  Движок: <strong>{scoringEngine?.engine || "—"}</strong>
-                  {scoringEngine?.engine === "MANUAL_PLACE"
-                    ? " — для этого события введите место на вкладке «Результаты» или приложите фото протокола."
-                    : " — каждый судья вводит критерии; организатор считает итог и отправляет в результаты."}
+                  {scoringEngine?.placement_overrides_score || scoringEngine?.engine === "MANUAL_PLACE"
+                    ? "Для этой программы главное — место в протоколе; баллы вторичны."
+                    : "Каждый судья вносит оценки по критериям; организатор сводит итог и публикует результат."}
                 </p>
+                {scoringEngine ? (
+                  <details className={styles.panel} style={{ marginTop: "0.5rem" }}>
+                    <summary className={styles.muted}>Подробнее (технические сведения)</summary>
+                    <p className={styles.muted} style={{ marginTop: "0.5rem" }}>
+                      Режим: {scoringEngine.engine}
+                      {scoringEngine.ui_label_ru ? ` · ${scoringEngine.ui_label_ru}` : ""}
+                      {scoringEngine.rules_pack ? ` · набор ${scoringEngine.rules_pack}` : ""}
+                      {scoringEngine.pack_status ? ` · статус ${scoringEngine.pack_status}` : ""}
+                      {scoringEngine.performance_model_id
+                        ? ` · модель ${scoringEngine.performance_model_id}`
+                        : ""}
+                    </p>
+                  </details>
+                ) : (
+                  <p className={styles.muted}>Параметры оценки появятся после подключения API события.</p>
+                )}
                 {canJudge ? (
                   <p>
                     <Link className="btn btnPrimary" href={`/events/${eventId}/judge`}>
@@ -1776,15 +2006,15 @@ export default function EventDetailPage() {
                       </select>
                     </label>
                     <label className={styles.muted} style={{ marginLeft: "0.75rem" }}>
-                      Попытка{" "}
+                      Выступление{" "}
                       <select
                         value={scoreAttemptNo}
                         onChange={(e) => setScoreAttemptNo(Number(e.target.value))}
                         className={styles.fieldControl} style={{marginLeft: "0.35rem"}}
                       >
-                        {[1, 2, 3].map((n) => (
+                        {scoringAttemptNumbers.map((n) => (
                           <option key={n} value={n}>
-                            {n}
+                            {scoringEngine?.ui_label_ru ? `${scoringEngine.ui_label_ru} ${n}` : n}
                           </option>
                         ))}
                       </select>
@@ -1895,7 +2125,7 @@ export default function EventDetailPage() {
                           <span className={styles.scoreHeadTotal}>итог {s.total}</span>
                         </div>
                         <div className={styles.muted}>
-                          попытка {s.attempt_no}
+                          выступление {s.attempt_no}
                           {s.heat_id ? ` · заезд ${heats.find((h) => h.id === s.heat_id)?.code || s.heat_id}` : ""}
                         </div>
                       </li>
@@ -1913,6 +2143,16 @@ export default function EventDetailPage() {
                   День старта: заезд — это не тренировочный слот. Статусы: регистрация → готов → на
                   воде → финиш / не стартовал / не финишировал.
                 </p>
+                <FormNextRoundPanel
+                  eventId={eventId}
+                  canModerate={canModerate}
+                  participantCount={participants.length}
+                  onDone={() => {
+                    const token = getStoredToken();
+                    if (!token) return;
+                    void listHeats(token, eventId).then(setHeats).catch(() => undefined);
+                  }}
+                />
                 {canModerate ? (
                   <div className={styles.panel}>
                     <input

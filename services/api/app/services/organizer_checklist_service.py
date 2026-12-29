@@ -35,6 +35,7 @@ from app.services.organizer_catalog import (
     CATALOG_VERSION,
     load_organizer_catalog,
 )
+from app.services.organizer_checklist_auto import sync_auto_confirm
 
 IMPORT_TTL_HOURS = 24
 WISH_COMMENT = (
@@ -308,6 +309,14 @@ def list_organizer_items(db: Session, event_id: int) -> list[EventOrganizerCheck
             .order_by(EventOrganizerChecklistItem.sort_order, EventOrganizerChecklistItem.id)
         ).all()
     )
+
+
+def list_organizer_items_synced(db: Session, event_id: int) -> list[EventOrganizerChecklistItem]:
+    """Load items and apply server-side auto-confirm (revoke when SoT changes)."""
+    items = list_organizer_items(db, event_id)
+    if sync_auto_confirm(db, event_id=event_id, items=items):
+        items = list_organizer_items(db, event_id)
+    return items
 
 
 def update_organizer_item(

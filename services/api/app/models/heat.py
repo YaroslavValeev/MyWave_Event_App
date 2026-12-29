@@ -23,6 +23,12 @@ class Heat(Base):
         nullable=True,
         index=True,
     )
+    # CHAMP-03: стартовая группа внутри круга. null = legacy heat без круга (не авто-квалификация).
+    sport_round_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sport_rounds.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     heat_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)

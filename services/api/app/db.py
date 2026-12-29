@@ -51,6 +51,75 @@ def _sqlite_unique_column_sets(conn, table: str) -> list[tuple[str, ...]]:
     return unique_sets
 
 
+def _ensure_heats_sport_round_fk(conn) -> None:
+    """Rebuild heats so sport_round_id has a real FK (SQLite ALTER cannot add FK)."""
+    table_sql = conn.execute(
+        text("SELECT sql FROM sqlite_master WHERE type='table' AND name='heats'")
+    ).scalar()
+    if not table_sql:
+        return
+    # Already has FK text?
+    if "REFERENCES sport_rounds" in (table_sql or ""):
+        return
+    # sport_rounds must exist before we can add FK
+    sr = conn.execute(
+        text("SELECT name FROM sqlite_master WHERE type='table' AND name='sport_rounds'")
+    ).scalar()
+    if not sr:
+        return
+    cols = {row[1] for row in conn.execute(text("PRAGMA table_info(heats)")).fetchall()}
+    if "sport_round_id" not in cols:
+        return
+
+    conn.execute(text("PRAGMA foreign_keys=OFF"))
+    conn.execute(
+        text(
+            """
+            CREATE TABLE heats_sport_round_fk (
+                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                event_id INTEGER NOT NULL,
+                category_id INTEGER,
+                sport_round_id INTEGER,
+                code VARCHAR(64) NOT NULL,
+                title VARCHAR(255) NOT NULL,
+                heat_number INTEGER NOT NULL,
+                scheduled_at DATETIME,
+                status VARCHAR(32) NOT NULL,
+                notes TEXT,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(event_id) REFERENCES events (id) ON DELETE CASCADE,
+                FOREIGN KEY(category_id) REFERENCES categories (id) ON DELETE SET NULL,
+                FOREIGN KEY(sport_round_id) REFERENCES sport_rounds (id) ON DELETE SET NULL,
+                UNIQUE (event_id, code)
+            )
+            """
+        )
+    )
+    conn.execute(
+        text(
+            """
+            INSERT INTO heats_sport_round_fk (
+                id, event_id, category_id, sport_round_id, code, title, heat_number,
+                scheduled_at, status, notes, created_at, updated_at
+            )
+            SELECT
+                id, event_id, category_id, sport_round_id, code, title, heat_number,
+                scheduled_at, status, notes, created_at, updated_at
+            FROM heats
+            """
+        )
+    )
+    conn.execute(text("DROP TABLE heats"))
+    conn.execute(text("ALTER TABLE heats_sport_round_fk RENAME TO heats"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_heats_event_id ON heats (event_id)"))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_heats_category_id ON heats (category_id)"))
+    conn.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_heats_sport_round_id ON heats (sport_round_id)")
+    )
+    conn.execute(text("PRAGMA foreign_keys=ON"))
+
+
 def _ensure_judge_score_heat_unique(conn) -> None:
     """Rebuild SQLite unique so one athlete can have sheets in two heats.
 
@@ -221,6 +290,13 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                         "ON events (calendar_event_id)"
                     )
                 )
+            if "competition_start_type" not in event_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE events ADD COLUMN competition_start_type VARCHAR(16) "
+                        "NOT NULL DEFAULT 'test'"
+                    )
+                )
 
         rules_cols = {
             row[1]
@@ -245,6 +321,39 @@ def _ensure_sqlite_columns(engine, database_url: str) -> None:
                     "ON event_organizer_checklists (import_id)"
                 )
             )
+
+        # CHAMP-03: Heat.sport_round_id nullable; never backfill qualification onto legacy heats.
+        heat_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(heats)")).fetchall()
+        }
+        if heat_cols and "sport_round_id" not in heat_cols:
+            conn.execute(
+                text("ALTER TABLE heats ADD COLUMN sport_round_id INTEGER")
+            )
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_heats_sport_round_id "
+                    "ON heats (sport_round_id)"
+                )
+            )
+        if heat_cols:
+            _ensure_heats_sport_round_fk(conn)
+
+        # CHAMP-03.1: pack + placement on judge sheets
+        judge_cols2 = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(judge_scores)")).fetchall()
+        }
+        if judge_cols2:
+            if "rules_pack_id" not in judge_cols2:
+                conn.execute(text("ALTER TABLE judge_scores ADD COLUMN rules_pack_id VARCHAR(64)"))
+            if "rules_pack_version" not in judge_cols2:
+                conn.execute(
+                    text("ALTER TABLE judge_scores ADD COLUMN rules_pack_version VARCHAR(32)")
+                )
+            if "judge_placement" not in judge_cols2:
+                conn.execute(text("ALTER TABLE judge_scores ADD COLUMN judge_placement INTEGER"))
 
 
 def get_engine():

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ApiError,
   OrganizerChecklistItemOut,
@@ -8,6 +8,7 @@ import {
   listOrganizerChecklist,
   updateOrganizerChecklistItem,
 } from "@/lib/api";
+import styles from "./OrganizerChecklistPanel.module.css";
 
 const STATUS_LABELS: Record<string, string> = {
   not_started: "Не начато",
@@ -16,6 +17,27 @@ const STATUS_LABELS: Record<string, string> = {
   confirmed: "Подтверждено",
   not_applicable: "Не применимо",
 };
+
+/** Разделы по префиксу item_id каталога 73 пунктов. */
+const SECTION_ORDER: Array<{ id: string; title: string; match: (id: string) => boolean }> = [
+  { id: "judge", title: "Судейство", match: (id) => id.startsWith("judge-1") || id.startsWith("judge-area") },
+  { id: "aqua", title: "Акватория и безопасность", match: (id) => id.startsWith("aqua-") },
+  { id: "area", title: "Площадка и ресурсы", match: (id) => id.startsWith("area-") },
+  { id: "org", title: "Организация", match: (id) => id.startsWith("org-") },
+  { id: "media", title: "Медиа и трансляция", match: (id) => id.startsWith("media-") || id === "media-prod-9" },
+  { id: "viewers", title: "Зрители", match: (id) => id.startsWith("viewers-") || id === "music-8" },
+  { id: "app", title: "Цифровые сервисы", match: (id) => id.startsWith("app-") },
+  { id: "partner", title: "Партнёры", match: (id) => id.startsWith("partner-") },
+  { id: "other", title: "Прочее", match: () => true },
+];
+
+/** Пункты, которые система может закрыть по данным (не медицина/право/судьи вручную). */
+const AUTO_CLOSEABLE = new Set([
+  "app-10-1",
+  "app-10-2",
+  "app-10-7",
+  "aqua-2-7",
+]);
 
 type Props = {
   eventId: string;
@@ -28,13 +50,33 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
   const [error, setError] = useState<string | null>(null);
   const [previewKind, setPreviewKind] = useState<string | null>(null);
   const [previewText, setPreviewText] = useState<string>("");
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ aqua: true });
 
   useEffect(() => {
     if (!token || !canModerate) return;
     listOrganizerChecklist(token, eventId)
-      .then((data) => setItems(data.items))
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Не удалось загрузить чек-лист организатора"));
+      .then((data) => {
+        setItems(data.items);
+      })
+      .catch((err) =>
+        setError(err instanceof ApiError ? err.message : "Не удалось загрузить чек-лист организатора"),
+      );
   }, [eventId, token, canModerate]);
+
+  const sections = useMemo(() => {
+    const used = new Set<string>();
+    return SECTION_ORDER.map((section) => {
+      const rows = items.filter((item) => {
+        if (used.has(item.item_id)) return false;
+        if (!section.match(item.item_id)) return false;
+        used.add(item.item_id);
+        return true;
+      });
+      return { ...section, rows };
+    }).filter((s) => s.rows.length > 0);
+  }, [items]);
+
+  const confirmed = items.filter((i) => i.status === "confirmed").length;
 
   async function setStatus(item: OrganizerChecklistItemOut, status: string) {
     if (!token || !canModerate) return;
@@ -65,64 +107,96 @@ export function OrganizerChecklistPanel({ eventId, token, canModerate }: Props) 
   if (!token || !canModerate) return null;
 
   return (
-    <section style={{ marginTop: "1.5rem" }}>
-      <h2>Чек-лист организатора ({items.filter((i) => i.status === "confirmed").length}/{items.length || 73})</h2>
-      <p>
-        Экземпляр соревнования. Отметки сайта показаны как пожелания и не равны статусу «Подтверждено».
-        Метка critical — приоритет подготовки, не юридическая норма.
-      </p>
-      <p>
+    <section className={styles.wrap} aria-labelledby="org-checklist-title">
+      <div className={styles.head}>
+        <h2 id="org-checklist-title">
+          Чек-лист организатора · {confirmed}/{items.length || 73}
+        </h2>
+        <p className={styles.note}>
+          Свёрнуто по разделам. Один выбор статуса. Подтверждение пунктов — вручную или по данным
+          сервера (без автозакрытия на клиенте).
+        </p>
+      </div>
+
+      <div className={styles.previews}>
         <button type="button" className="btn btnSecondary btnSm" onClick={() => void openPreview("official")}>
-          Предпросмотр официальный
-        </button>{" "}
-        <button type="button" className="btn btnSecondary btnSm" onClick={() => void openPreview("sport")}>
-          Предпросмотр спортивный
-        </button>{" "}
-        <button type="button" className="btn btnSecondary btnSm" onClick={() => void openPreview("spectator")}>
-          Предпросмотр зрительский
+          Документы Федерации
         </button>
-      </p>
+        <button type="button" className="btn btnSecondary btnSm" onClick={() => void openPreview("sport")}>
+          Участник
+        </button>
+        <button type="button" className="btn btnSecondary btnSm" onClick={() => void openPreview("spectator")}>
+          Зритель
+        </button>
+      </div>
+
       {error ? <p role="alert">{error}</p> : null}
       {previewKind ? (
-        <pre style={{ whiteSpace: "pre-wrap", maxHeight: 240, overflow: "auto" }}>
+        <pre className={styles.previewBox}>
           {previewKind}: {previewText}
         </pre>
       ) : null}
-      <ul>
-        {items.map((item) => (
-          <li key={item.id} style={{ marginBottom: "0.75rem" }}>
-            <strong>{item.title}</strong>
-            <div>
-              {STATUS_LABELS[item.status] || item.status}
-              {item.imported_wish ? " · пожелание с сайта" : ""}
-              {item.priority === "critical" ? " · критично для подготовки" : ""}
-            </div>
-            {item.comment ? <div>{item.comment}</div> : null}
-            {canModerate ? (
-              <div
-                role="group"
-                aria-label={`Статус: ${item.title}`}
-                style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginTop: "0.4rem" }}
-              >
-                {Object.entries(STATUS_LABELS).map(([status, label]) => {
-                  const selected = item.status === status;
-                  return (
-                    <button
-                      key={status}
-                      type="button"
-                      className={`btn btnSm ${selected ? "btnPrimary" : "btnSecondary"}`}
-                      aria-pressed={selected}
-                      onClick={() => void setStatus(item, status)}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+      {sections.map((section) => {
+        const done = section.rows.filter((r) => r.status === "confirmed" || r.status === "not_applicable").length;
+        const open = openSections[section.id] ?? false;
+        return (
+          <details
+            key={section.id}
+            className={styles.section}
+            open={open}
+            onToggle={(e) =>
+              setOpenSections((prev) => ({ ...prev, [section.id]: (e.target as HTMLDetailsElement).open }))
+            }
+          >
+            <summary>
+              {section.title} · {done}/{section.rows.length}
+            </summary>
+            <ul className={styles.list}>
+              {section.rows.map((item) => (
+                <li key={item.id} className={styles.item}>
+                  <div className={styles.itemTitle}>
+                    <strong>{item.title}</strong>
+                    {item.priority === "critical" ? <span className={styles.badge}>критично</span> : null}
+                    {AUTO_CLOSEABLE.has(item.item_id) ? (
+                      <span className={styles.badgeAuto}>можно закрыть по данным</span>
+                    ) : (
+                      <span className={styles.badgeManual}>ручное решение</span>
+                    )}
+                  </div>
+                  {item.imported_wish ? <div className={styles.wish}>Пожелание с сайта</div> : null}
+                  {item.evidence ? (
+                    <div className={styles.wish}>
+                      Доказательство: {item.evidence}
+                      {item.updated_at ? ` · обновлено ${new Date(item.updated_at).toLocaleString("ru-RU")}` : ""}
+                    </div>
+                  ) : null}
+                  {canModerate ? (
+                    <label className={styles.statusLabel} aria-label={`Статус: ${item.title}`}>
+                      Статус
+                      {/* CHAMP-03: один select вместо 5 кнопок (#25 aria-pressed).
+                          После merge #25 → #26 оставляем select; a11y — aria-label. */}
+                      <select
+                        className={styles.select}
+                        value={item.status}
+                        aria-label={`Статус: ${item.title}`}
+                        onChange={(e) => void setStatus(item, e.target.value)}
+                      >
+                        {Object.entries(STATUS_LABELS).map(([status, label]) => (
+                          <option key={status} value={status}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <div>{STATUS_LABELS[item.status] || item.status}</div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        );
+      })}
     </section>
   );
 }

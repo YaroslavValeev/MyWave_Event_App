@@ -26,7 +26,7 @@ from app.services.organizer_checklist_service import (
     consume_import,
     create_import_session,
     ensure_organizer_checklist,
-    list_organizer_items,
+    list_organizer_items_synced,
     preview_import,
     update_organizer_item,
 )
@@ -93,7 +93,7 @@ def consume_checklist_import(
 def get_organizer_checklist(event_id: int, db: DbSession, user: CurrentUser) -> OrganizerChecklistOut:
     try:
         instance = ensure_organizer_checklist(db, event_id=event_id, actor=user)
-        items = list_organizer_items(db, event_id)
+        items = list_organizer_items_synced(db, event_id)
     except EventServiceError as exc:
         raise_api_error(exc.status_code, exc.code, exc.message)
     out = [OrganizerChecklistItemOut.model_validate(item) for item in items]

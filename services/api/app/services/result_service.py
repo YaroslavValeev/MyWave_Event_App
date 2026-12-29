@@ -13,6 +13,7 @@ from app.models.result import Result, ResultHistory
 from app.models.user import User
 from app.services.audit_service import append_audit
 from app.services.event_service import EventServiceError, can_write_events, get_event
+from app.services.sport_round_service import is_chief_judge_for_event
 
 RESULT_STATUSES = frozenset({"draft", "verified", "published", "void"})
 
@@ -43,6 +44,7 @@ def upsert_draft_result(
     run_id: int | None = None,
     attempt_no: int = 1,
     notes: str | None = None,
+    merge_by_heat: bool = False,
     audit_enabled: bool = True,
 ) -> Result:
     if not can_write_events(actor):
@@ -63,16 +65,14 @@ def upsert_draft_result(
         if run is None or run.event_id != event_id:
             raise EventServiceError("invalid_run", "Run not found for event", 400)
 
-    existing = db.scalar(
-        select(Result)
-        .where(
-            Result.event_id == event_id,
-            Result.participant_id == participant_id,
-            Result.heat_id == heat_id,
-            Result.attempt_no == attempt_no,
-        )
-        .limit(1)
+    stmt = select(Result).where(
+        Result.event_id == event_id,
+        Result.participant_id == participant_id,
+        Result.heat_id == heat_id,
     )
+    if not merge_by_heat:
+        stmt = stmt.where(Result.attempt_no == attempt_no)
+    existing = db.scalar(stmt.limit(1))
     prev_status: str | None = None
     if existing is not None:
         if existing.status == "published":
@@ -151,7 +151,8 @@ def transition_result(
     status: str,
     audit_enabled: bool = True,
 ) -> Result:
-    if not can_write_events(actor):
+    chief = is_chief_judge_for_event(db, event_id=event_id, actor=actor)
+    if not can_write_events(actor) and not chief:
         raise EventServiceError("forbidden", "Insufficient role to manage results", 403)
     get_event(db, event_id=event_id, actor=actor, require_mutable=True)
     if status not in RESULT_STATUSES:
@@ -173,6 +174,51 @@ def transition_result(
             f"Cannot transition {row.status} → {status}",
             400,
         )
+
+    if status == "published":
+        from app.domain.rules_catalog import RULES_PACKS
+        from app.domain.sport_rounds.ranking import assert_no_panel_ties
+        from app.services.official_protocol_service import assert_can_officially_approve
+
+        assert_can_officially_approve(db, event_id=event_id, actor=actor)
+        if not chief:
+            raise EventServiceError(
+                "official_approve_blocked",
+                "Публикация результатов: нужно назначение главного судьи на событии",
+                403,
+            )
+        if row.heat_id is not None:
+            pack_id = None
+            heat = db.get(Heat, row.heat_id)
+            if heat and heat.category_id:
+                from app.services.scoring_service import resolve_pack_for_event
+
+                pack_id, pack = resolve_pack_for_event(
+                    db,
+                    event_id=event_id,
+                    actor=actor,
+                    category_id=heat.category_id,
+                    heat_id=row.heat_id,
+                )
+                if pack.get("no_ties_in_group") and row.score is not None:
+                    peers = list(
+                        db.scalars(
+                            select(Result).where(
+                                Result.event_id == event_id,
+                                Result.heat_id == row.heat_id,
+                                Result.status.in_(("verified", "published")),
+                            )
+                        ).all()
+                    )
+                    panel = [(p.id, float(p.score or 0)) for p in peers if p.score is not None]
+                    try:
+                        assert_no_panel_ties(panel)
+                    except Exception as exc:
+                        raise EventServiceError(
+                            getattr(exc, "code", "tie_not_allowed"),
+                            getattr(exc, "message", str(exc)),
+                            400,
+                        ) from exc
 
     prev = row.status
     row.status = status

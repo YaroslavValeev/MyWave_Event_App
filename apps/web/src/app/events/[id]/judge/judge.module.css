@@ -1,50 +1,51 @@
-.page {
-  padding: 1rem 0 2.5rem;
+.workPage {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 4.1rem);
+  padding: 0 0 calc(3.4rem + env(safe-area-inset-bottom));
+  overflow: hidden;
 }
 
-.hero {
-  margin: 0 0 1rem;
-  padding: 1rem 1.1rem 1.15rem;
-  border-radius: 1.15rem;
+.compactBar {
+  flex-shrink: 0;
+  display: grid;
+  gap: 0.2rem;
+  padding: 0.45rem 0.7rem 0.5rem;
+  border-radius: 0.7rem;
   background: linear-gradient(135deg, #08343c, #0f766e);
   color: #f4fffd;
+  margin: 0 0 0.4rem;
 }
 
-.kicker {
-  margin: 0 0 0.3rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #99f6e4;
-}
-
-.title {
+.compactLine {
   margin: 0;
-  color: #f4fffd;
-  font-size: clamp(1.35rem, 5vw, 1.85rem);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
 }
 
-.meta {
-  margin: 0.55rem 0 0;
-  color: color-mix(in srgb, #f4fffd 84%, #99f6e4);
+.athleteLine {
+  margin: 0;
+  font-size: clamp(1rem, 4.2vw, 1.25rem);
+  font-weight: 700;
+  line-height: 1.2;
 }
 
-.statusRow {
+.statusInline {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.75rem 0 0;
+  gap: 0.3rem;
+  align-items: center;
+  font-size: 0.75rem;
 }
 
 .pill {
   display: inline-flex;
   align-items: center;
-  min-height: 2rem;
-  padding: 0.2rem 0.7rem;
+  min-height: 1.35rem;
+  padding: 0.1rem 0.45rem;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  font-size: 0.85rem;
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .pillOk {
@@ -55,24 +56,197 @@
   background: #9a3412;
 }
 
-.panel {
-  margin: 0 0 1rem;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 1.1rem;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
+.topActions {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: 0.2rem;
 }
 
-.grid {
+.iconBtn {
+  min-height: 2rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 0.55rem;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4fffd;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.workBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 0.1rem;
+}
+
+.workForm {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.scoreRows {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.3rem;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-content: start;
 }
 
-@media (min-width: 720px) {
-  .grid2 {
-    grid-template-columns: 1fr 1fr;
-  }
+.scoreRow {
+  display: grid;
+  grid-template-columns: 1fr minmax(3.75rem, 4.75rem);
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.28rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  background: var(--surface);
+  min-height: 2.35rem;
+}
+
+.scoreLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.hintBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--teal-mid) 35%, var(--border));
+  color: var(--teal-mid, #0f766e);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  flex-shrink: 0;
+}
+
+.scoreInput {
+  width: 100%;
+  min-height: 2.1rem;
+  height: 2.1rem;
+  padding: 0.2rem 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font-size: 1.15rem;
+  text-align: center;
+  background: #fff;
+}
+
+.placementRow {
+  margin-top: 0;
+}
+
+.stickyBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.4rem 0.55rem calc(0.4rem + env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 96%, #fff);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 18px color-mix(in srgb, var(--teal-mid) 10%, transparent);
+}
+
+.saveBtn {
+  width: 100%;
+  min-height: 2.65rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.drawerBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 51;
+  max-height: min(70dvh, 28rem);
+  overflow: auto;
+  padding: 1rem 1rem calc(1rem + env(safe-area-inset-bottom));
+  border-radius: 1rem 1rem 0 0;
+  background: var(--surface);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.18);
+}
+
+.drawer h2 {
+  margin: 0 0 0.65rem;
+  font-size: 1.05rem;
+}
+
+.queueItem {
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9rem;
+}
+
+.ok {
+  color: #0f766e;
+  font-size: 0.82rem;
+  margin: 0.15rem 0;
+}
+
+.error {
+  color: #b91c1c;
+  font-size: 0.82rem;
+  margin: 0.15rem 0;
+}
+
+.muted {
+  color: var(--mist);
+  font-size: 0.78rem;
+  margin: 0 0 0.15rem;
+  line-height: 1.25;
+}
+
+.trainingWarn {
+  margin: 0.1rem 0 0;
+  font-weight: 700;
+  color: #fecaca;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.techDetails {
+  margin-top: 0.25rem;
+  font-size: 0.72rem;
+  color: color-mix(in srgb, #f4fffd 72%, #99f6e4);
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.5rem;
 }
 
 .label {
@@ -84,75 +258,126 @@
 
 .control {
   width: 100%;
-  min-height: 3rem;
-  padding: 0.7rem 0.8rem;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.65rem;
   border: 1px solid var(--border);
-  border-radius: 0.85rem;
+  border-radius: 0.75rem;
   background: #fff;
-  font-size: 1.05rem;
 }
 
-.athlete {
-  display: grid;
-  gap: 0.25rem;
+.panelLegacy {
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface);
 }
 
-.athleteName {
-  margin: 0;
-  font-size: clamp(1.4rem, 6vw, 1.9rem);
-}
+/* Dense workplace: 360×800 — all criteria + save without scroll */
+@media (max-width: 400px), (max-height: 820px) {
+  .workPage {
+    padding-bottom: calc(3.1rem + env(safe-area-inset-bottom));
+  }
 
-.next {
-  color: var(--mist);
-}
+  .compactBar {
+    padding: 0.28rem 0.5rem 0.32rem;
+    gap: 0.08rem;
+    margin-bottom: 0.28rem;
+  }
 
-.criteria {
-  display: grid;
-  gap: 0.85rem;
-}
+  .compactLine {
+    font-size: 0.72rem;
+  }
 
-.scoreInput {
-  width: 100%;
-  min-height: 3.4rem;
-  font-size: 1.45rem;
-  text-align: center;
-}
+  .athleteLine {
+    font-size: 0.9rem;
+  }
 
-.actions {
-  display: grid;
-  gap: 0.65rem;
-}
+  .topActions {
+    margin-top: 0.05rem;
+  }
 
-@media (min-width: 720px) {
-  .actions {
-    grid-template-columns: 1fr 1fr;
+  .iconBtn {
+    min-height: 1.7rem;
+    font-size: 0.68rem;
+    padding: 0.15rem 0.4rem;
+  }
+
+  .trainingWarn {
+    display: none;
+  }
+
+  .techDetails {
+    display: none;
+  }
+
+  .muted {
+    display: none;
+  }
+
+  .scoreRows {
+    gap: 0.22rem;
+  }
+
+  .scoreRow {
+    min-height: 1.85rem;
+    padding: 0.12rem 0.35rem;
+  }
+
+  .scoreInput {
+    min-height: 1.75rem;
+    height: 1.75rem;
+    font-size: 1rem;
+  }
+
+  .scoreLabel {
+    font-size: 0.74rem;
+  }
+
+  .saveBtn {
+    min-height: 2.35rem;
+    font-size: 0.88rem;
+  }
+
+  .stickyBar {
+    padding: 0.28rem 0.45rem calc(0.28rem + env(safe-area-inset-bottom));
   }
 }
 
-.bigBtn {
-  min-height: 3.2rem;
-  font-size: 1.05rem;
-}
+/* Soft keyboard: keep save in flow at bottom of resized viewport */
+@media (max-height: 520px) {
+  .compactBar {
+    padding: 0.25rem 0.45rem;
+  }
 
-.links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
+  .topActions {
+    display: none;
+  }
 
-.queueItem {
-  padding: 0.7rem 0;
-  border-bottom: 1px solid var(--border);
-}
+  .techDetails {
+    display: none;
+  }
 
-.ok {
-  color: #0f766e;
-}
+  .trainingWarn {
+    display: none;
+  }
 
-.error {
-  color: #b91c1c;
-}
+  .muted {
+    display: none;
+  }
 
-.muted {
-  color: var(--mist);
+  .scoreRow {
+    min-height: 1.85rem;
+    padding: 0.1rem 0.35rem;
+  }
+
+  .scoreInput {
+    min-height: 1.7rem;
+    height: 1.7rem;
+    font-size: 0.95rem;
+  }
+
+  .saveBtn {
+    min-height: 2.2rem;
+  }
 }

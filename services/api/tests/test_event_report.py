@@ -8,7 +8,7 @@ import httpx
 from openpyxl import load_workbook
 
 from app.services.event_report_ai import compose_ai_body, openai_chat_completions_url
-from conftest import auth_header
+from conftest import appoint_chief_judge, auth_header
 
 
 def test_openai_chat_completions_url_normalization():
@@ -63,7 +63,7 @@ def test_compose_ai_body_uses_custom_base_url(monkeypatch):
     assert calls == ["https://openrouter.ai/api/v1/chat/completions"]
 
 
-def _seed_event_with_published_result(client, slug: str = "report-cup"):
+def _seed_event_with_published_result(client, db_session, slug: str = "report-cup"):
     org = auth_header(client, f"{slug}-org@example.com", "organizer")
     part = auth_header(client, f"{slug}-athlete@example.com", "participant")
     judge = auth_header(client, f"{slug}-judge@example.com", "judge")
@@ -144,17 +144,21 @@ def _seed_event_with_published_result(client, slug: str = "report-cup"):
         headers=org,
         json={"status": "verified"},
     )
+    chief = auth_header(client, f"{slug}-chief@example.com", "chief_judge")
+    appoint_chief_judge(db_session, event_id=event_id, user_email=f"{slug}-chief@example.com")
     client.patch(
         f"/api/v1/events/{event_id}/results/{result_id}/status",
-        headers=org,
+        headers=chief,
         json={"status": "published"},
     )
 
-    return org, judge, event_id, participant_id
+    return org, judge, event_id, participant_id, chief
 
 
-def test_event_report_ai_assemble_publish_void(client):
-    org, _judge, event_id, _pid = _seed_event_with_published_result(client, "ai-cup")
+def test_event_report_ai_assemble_publish_void(client, db_session):
+    org, _judge, event_id, _pid, chief = _seed_event_with_published_result(
+        client, db_session, "ai-cup"
+    )
 
     missing = client.get(f"/api/v1/events/{event_id}/event-report", headers=org)
     assert missing.status_code == 404
@@ -187,7 +191,11 @@ def test_event_report_ai_assemble_publish_void(client):
     assert "Призёры" in template.json()["body_markdown"]
 
     client.post(f"/api/v1/events/{event_id}/event-report/assemble", headers=org, json={})
-    published = client.post(f"/api/v1/events/{event_id}/event-report/publish", headers=org)
+    # CHAMP-03.1: официальная публикация отчёта — только главный судья / platform_admin
+    blocked = client.post(f"/api/v1/events/{event_id}/event-report/publish", headers=org)
+    assert blocked.status_code == 403
+    assert blocked.json()["error"]["code"] == "official_approve_blocked"
+    published = client.post(f"/api/v1/events/{event_id}/event-report/publish", headers=chief)
     assert published.status_code == 200
     assert published.json()["status"] == "published"
 
@@ -203,10 +211,12 @@ def test_event_report_ai_assemble_publish_void(client):
     assert voided.json()["status"] == "void"
 
 
-def test_event_report_llm_disabled_when_flag_off(client, monkeypatch):
+def test_event_report_llm_disabled_when_flag_off(client, db_session, monkeypatch):
     from app.config import Settings, get_settings
 
-    org, _judge, event_id, _pid = _seed_event_with_published_result(client, "flag-cup")
+    org, _judge, event_id, _pid, _chief = _seed_event_with_published_result(
+        client, db_session, "flag-cup"
+    )
 
     monkeypatch.setenv("ENABLE_EVENT_REPORT_LLM", "0")
     get_settings.cache_clear()
@@ -228,8 +238,10 @@ def test_event_report_llm_disabled_when_flag_off(client, monkeypatch):
         get_settings.cache_clear()
 
 
-def test_event_report_excel_and_role_actions(client):
-    org, _judge, event_id, _pid = _seed_event_with_published_result(client, "xlsx-cup")
+def test_event_report_excel_and_role_actions(client, db_session):
+    org, _judge, event_id, _pid, _chief = _seed_event_with_published_result(
+        client, db_session, "xlsx-cup"
+    )
     client.post(f"/api/v1/events/{event_id}/event-report/assemble", headers=org, json={})
 
     xlsx = client.get(f"/api/v1/events/{event_id}/event-report/excel", headers=org)
@@ -254,8 +266,10 @@ def test_event_report_excel_and_role_actions(client):
     assert all(i["phase"] == "day" for i in day.json()["items"])
 
 
-def test_event_report_participant_cannot_assemble(client):
-    org, _judge, event_id, _pid = _seed_event_with_published_result(client, "nosy-cup")
+def test_event_report_participant_cannot_assemble(client, db_session):
+    org, _judge, event_id, _pid, _chief = _seed_event_with_published_result(
+        client, db_session, "nosy-cup"
+    )
     part = auth_header(client, "er-nosy@example.com", "participant")
     res = client.post(
         f"/api/v1/events/{event_id}/event-report/assemble",
@@ -265,8 +279,10 @@ def test_event_report_participant_cannot_assemble(client):
     assert res.status_code == 403
 
 
-def test_event_report_judge_cannot_publish(client):
-    org, judge, event_id, _pid = _seed_event_with_published_result(client, "judge-cup")
+def test_event_report_judge_cannot_publish(client, db_session):
+    org, judge, event_id, _pid, chief = _seed_event_with_published_result(
+        client, db_session, "judge-cup"
+    )
     assemble = client.post(
         f"/api/v1/events/{event_id}/event-report/assemble",
         headers=judge,

@@ -84,6 +84,24 @@ SoT подготовки — в Event App, не на сайте.
 
 **Run**: attempt для entry (`attempt_no`, sync status с entry при смене статуса).
 
+### SportRound (CHAMP-03, 2026-12-27)
+
+Иерархия: Event → Category (+discipline) → **SportRound** → Heat (стартовая группа) → StartListEntry → Run.
+
+| Поле | Тип | Обяз. | Описание |
+|------|-----|-------|----------|
+| id | int | ✓ | PK |
+| event_id / category_id | int | ✓ | → Event / Category |
+| discipline_code | string | | код каталога |
+| round_kind | string | ✓ | `qualification`\|`lcq`\|`quarterfinal`\|`semifinal`\|`final` |
+| code / title_ru | string | ✓ | |
+| rules_pack_id | string | ✓ | |
+| bracket_pack_id | string | | DRAFT pack №808/IWWF |
+| lcq_enabled | bool\|null | | решение главного судьи |
+| status | string | ✓ | planned\|ready\|live\|completed\|cancelled |
+
+`Heat.sport_round_id` — nullable. Legacy heats **без** круга; квалификация автоматически **не** присваивается. Новые bracket/scoring packs — status `DRAFT` до согласования ГС.
+
 ### JudgeHeatAssignment (CHAMP-01 / 0.5.23)
 
 Цепочка доступа судьи: **Judge ID → Event ID → Heat ID**.

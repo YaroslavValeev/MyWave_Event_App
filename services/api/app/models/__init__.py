@@ -34,6 +34,7 @@ from app.models.notification import Notification
 from app.models.official import Official
 from app.models.participant import Participant
 from app.models.result import Result, ResultHistory
+from app.models.sport_round import SportRound
 from app.models.training_slot import TrainingSlot
 from app.models.user import User
 
@@ -56,6 +57,7 @@ __all__ = [
     "ChecklistImportSession",
     "EventOrganizerChecklist",
     "EventOrganizerChecklistItem",
+    "SportRound",
     "Heat",
     "StartListEntry",
     "Run",

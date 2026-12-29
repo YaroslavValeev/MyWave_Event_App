@@ -20,6 +20,13 @@ class CategoryOut(BaseModel):
     created_at: datetime
 
 
+class CategoryCreate(BaseModel):
+    code: str = Field(..., min_length=1, max_length=128)
+    title: str = Field(..., min_length=1, max_length=255)
+    discipline: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
 class ParticipantOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -209,12 +216,90 @@ class ChecklistUpdate(BaseModel):
     is_done: bool
 
 
+class SportRoundOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    category_id: int
+    discipline_code: str | None = None
+    round_kind: str
+    code: str
+    title_ru: str
+    sort_order: int
+    status: str
+    rules_pack_id: str
+    bracket_pack_id: str | None = None
+    bracket_version: str | None = None
+    lcq_enabled: bool | None = None
+    notes: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class SportRoundCreate(BaseModel):
+    category_id: int
+    round_kind: str = Field(
+        ...,
+        pattern=r"^(qualification|lcq|quarterfinal|semifinal|final)$",
+    )
+    code: str = Field(..., min_length=1, max_length=64)
+    title_ru: str = Field(..., min_length=1, max_length=255)
+    rules_pack_id: str = Field(..., min_length=1, max_length=64)
+    discipline_code: str | None = Field(default=None, max_length=64)
+    sort_order: int = Field(default=0, ge=0, le=9999)
+    bracket_pack_id: str | None = Field(default=None, max_length=64)
+    bracket_version: str | None = Field(default=None, max_length=32)
+    lcq_enabled: bool | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class SportRoundListResponse(BaseModel):
+    items: list[SportRoundOut]
+    total: int
+
+
+class FormNextRoundFromPlaces(BaseModel):
+    source_sport_round_id: int
+    target_round_kind: str = Field(
+        ...,
+        pattern=r"^(qualification|lcq|quarterfinal|semifinal|final)$",
+    )
+    code: str = Field(..., min_length=1, max_length=64)
+    title_ru: str = Field(..., min_length=1, max_length=255)
+    rules_pack_id: str = Field(..., min_length=1, max_length=64)
+    bracket_pack_id: str = Field(..., min_length=1, max_length=64)
+    participant_count: int = Field(..., ge=1, le=256)
+    extra_participant_ids: list[int] = Field(default_factory=list)
+
+
+class FormNextRoundOut(BaseModel):
+    target_sport_round_id: int
+    advanced_participant_ids: list[int]
+    heat_ids: list[int]
+
+
+class BracketPlanOut(BaseModel):
+    """План кругов для N участников (DRAFT-пакеты №808 / IWWF Appendix B)."""
+
+    pack_id: str
+    participant_count: int
+    supported: bool
+    message_ru: str
+    lcq_decision_owner: str = "chief_judge"
+    lcq_optional: bool = True
+    entry: dict | None = None
+    notes: list[str] = []
+
+
 class HeatOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     event_id: int
     category_id: int | None = None
+    # CHAMP-03: null = legacy / без круга (не авто-квалификация)
+    sport_round_id: int | None = None
     code: str
     title: str
     heat_number: int
@@ -230,6 +315,7 @@ class HeatCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     heat_number: int = Field(default=1, ge=1, le=9999)
     category_id: int | None = None
+    sport_round_id: int | None = None
     scheduled_at: datetime | None = None
     notes: str | None = Field(default=None, max_length=2000)
 
