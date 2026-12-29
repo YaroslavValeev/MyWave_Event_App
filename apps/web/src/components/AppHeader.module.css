@@ -76,7 +76,7 @@
 
 .navLinkActive {
   color: var(--teal-deep);
-  background: color-mix(in srgb, var(--sand-bright) 30%, white);
+  background: color-mix(in srgb, var(--sand-bright) 30%, var(--staff-mix, white));
   border-color: var(--teal-mid);
   box-shadow: var(--shadow-sm);
   font-weight: 600;
@@ -122,7 +122,7 @@
     align-items: stretch;
     gap: 0.1rem;
     padding: 0.35rem 0.3rem calc(0.35rem + env(safe-area-inset-bottom));
-    background: color-mix(in srgb, var(--surface) 94%, white);
+    background: color-mix(in srgb, var(--surface) 94%, var(--staff-mix, white));
     border-top: 1px solid var(--border);
     box-shadow: 0 -6px 18px color-mix(in srgb, var(--teal-mid) 14%, transparent);
     overflow-x: hidden;
@@ -147,3 +147,6 @@
     font-size: 0.65rem;
   }
 }
+
+.navLinkActive { color: var(--staff-light-text, var(--teal-deep)); }
+.badge { color: var(--staff-badge-ink, white); }

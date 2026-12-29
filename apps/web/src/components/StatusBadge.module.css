@@ -84,3 +84,7 @@
   background: color-mix(in srgb, var(--danger) 10%, white);
   border-color: color-mix(in srgb, var(--danger) 40%, white);
 }
+
+.draft, .unknown { color: var(--staff-badge-ink, var(--mist)); }
+.published, .registration_open, .completed, .submitted, .pending, .planned, .scheduled { color: var(--staff-badge-ink, var(--teal-deep)); }
+.cancelled, .rejected, .void, .dns, .dnf { color: var(--staff-badge-ink, var(--danger)); }

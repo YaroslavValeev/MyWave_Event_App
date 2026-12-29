@@ -44,13 +44,13 @@
 .phase,
 .optional {
   border: 1px solid var(--teal-mid);
-  background: color-mix(in srgb, var(--sand-bright) 16%, white);
+  background: color-mix(in srgb, var(--sand-bright) 16%, var(--staff-mix, white));
   color: var(--teal-deep);
 }
 
 .required {
   border: 1px solid var(--status-pending);
-  background: color-mix(in srgb, var(--status-pending) 10%, white);
+  background: color-mix(in srgb, var(--status-pending) 10%, var(--staff-mix, white));
   color: #8a4b08;
 }
 
@@ -59,7 +59,7 @@
   padding: 0.7rem 0.85rem;
   border: 1px solid var(--status-pending);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--status-pending) 10%, white);
+  background: color-mix(in srgb, var(--status-pending) 10%, var(--staff-mix, white));
 }
 
 .nextStep {
@@ -69,7 +69,7 @@
   padding: 0.8rem 0.9rem;
   border-left: 4px solid var(--teal-mid);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--teal-mid) 8%, white);
+  background: color-mix(in srgb, var(--teal-mid) 8%, var(--staff-mix, white));
 }
 
 .nextStep span,
@@ -156,3 +156,8 @@
     grid-column: 2;
   }
 }
+
+.required { color: var(--staff-warning-text, #8a4b08); }
+.nextStep strong { color: var(--ink); }
+.task small { color: var(--staff-warning-text, var(--status-pending)); }
+.phase, .optional { color: var(--staff-light-text, var(--teal-deep)); }

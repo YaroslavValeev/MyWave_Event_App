@@ -363,3 +363,110 @@
 .guestCta {
   margin: 1.25rem 0;
 }
+
+/* Scoped staff presentation. Public/athlete event cards retain their existing theme. */
+:global(body):has(.staffWorkspace) {
+  --ink: #f6f8fc;
+  --foam: #f6f8fc;
+  --mist: #c5cddb;
+  --night: #202638;
+  --surface: #30384d;
+  --border: #566278;
+  --line: #566278;
+  --teal-deep: #35c0cd;
+  --teal-mid: #35c0cd;
+  --sand-bright: #35c0cd;
+  --danger: #ffc2bc;
+  --success: #8de6bf;
+  --status-pending: #ffc274;
+  --shadow: none;
+  --shadow-sm: 0 4px 16px rgba(0,0,0,0.15);
+  --staff-mix: #30384d;
+  --staff-light-text: #f6f8fc;
+  --staff-badge-ink: #172b40;
+  --staff-warning-text: #ffc274;
+  --staff-action-bg: #35c0cd;
+  --staff-action-fg: #102433;
+  --staff-tab-min-height: 44px;
+  --staff-success-text: #8de6bf;
+  background: #202638;
+  color: #f6f8fc;
+}
+:global(.shell):has(.staffWorkspace) { width: min(100% - 2rem, 72rem); }
+.staffWorkspace { overflow-wrap: anywhere; color-scheme: dark; padding: 0.75rem 0 2rem; }
+.staffWorkspace .eventBanner { background: #30384d; padding: 0.85rem 1rem; border-radius: 1rem; }
+.staffWorkspace .bannerTitle { font-size: clamp(1.4rem, 6vw, 1.9rem); font-weight: 760; }
+.staffWorkspace .itemDesc, .staffWorkspace .meta, .staffWorkspace .liveBar { display: block; }
+.staffWorkspace .meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.staffWorkspace .meta dd { color: #f6f8fc; }
+.staffWorkspace .liveBar { display: flex; background: #30384d; }
+.staffWorkspace .nextAction { background: #30384d; }
+.staffWorkspace .itemTitle { font-size: 1.12rem; }
+.staffWorkspace .panel, .staffWorkspace .item, .staffWorkspace .cardItem {
+  min-width: 0;
+  border-radius: 1rem;
+  box-shadow: none;
+  padding: 0.8rem 0.95rem;
+}
+.staffWorkspace .list { gap: 0.25rem; }
+.staffWorkspace .item { border-radius: 0.75rem; }
+.staffWorkspace .scoreHeadTotal, .staffWorkspace .fieldControl { font-variant-numeric: tabular-nums; }
+.staffWorkspace .fieldControl { max-width: 100%; border-color: #8799b0; }
+.staffWorkspace input:not([type=checkbox]):not([type=radio]),
+.staffWorkspace select, .staffWorkspace textarea { min-height: 44px; max-width: 100%; color-scheme: dark; }
+.staffWorkspace .actions { gap: 0.5rem; }
+.staffWorkspace .tabActive, .staffWorkspace .linkBtn {
+  background: #35c0cd;
+  color: #102433;
+  border-color: #35c0cd;
+}
+.staffWorkspace :global(.btn) { min-height: 44px; box-shadow: none; }
+.staffWorkspace :global(.btnPrimary) {
+  background: #35c0cd; border-color: #35c0cd; color: #102433;
+}
+.staffWorkspace :global(.btnPrimary):hover:not(:disabled) { background: #55d2da; color: #102433; }
+.staffWorkspace :global(.btnSecondary), .staffWorkspace :global(.btnGhost) { background: #30384d; color: #f6f8fc; border-color: #68768a; }
+.staffWorkspace :global(.btnDanger) { background: #3c2b35; color: #ffc2bc; border-color: #b07675; }
+.staffWorkspace :global(.btnDanger):hover:not(:disabled) { background: #52333e; }
+.staffWorkspace :global(.btnActive) { background: #35c0cd; color: #102433; }
+.staffWorkspace button:focus-visible, .staffWorkspace input:focus-visible,
+.staffWorkspace select:focus-visible, .staffWorkspace textarea:focus-visible,
+.staffWorkspace a:focus-visible, .staffWorkspace summary:focus-visible {
+  outline: 3px solid #35c0cd; outline-offset: 2px;
+}
+.staffWorkspace .medMiss { color: #ffc274; }
+.staffWorkspace .checklistDaylight {
+  --ink: #102f34;
+  --mist: #4d6d72;
+  --teal-deep: #0f5f59;
+  --teal-mid: #14b8a6;
+  --surface: #fff;
+  --border: #b9d6d3;
+  --danger: #b42318;
+  --success: #0f9f6e;
+  --status-pending: #d97706;
+  color: #102f34;
+  color-scheme: light;
+  background: #faf7f2;
+  border-radius: 1rem;
+  padding: 0.65rem;
+}
+.staffWorkspace .checklistDaylight select,
+.staffWorkspace .checklistDaylight input { color-scheme: light; }
+@media (max-width: 420px) {
+  .staffWorkspace .meta { gap: 0.5rem; }
+  .staffWorkspace .eventBanner, .staffWorkspace .panel, .staffWorkspace .item { padding: 0.7rem 0.8rem; }
+}
+@media (max-width: 320px) {
+  :global(.shell):has(.staffWorkspace) { width: calc(100% - 1rem); }
+  .staffWorkspace .meta { grid-template-columns: minmax(0, 1fr); }
+}
+
+.staffWorkspace .itemHead > * { min-width: 0; }
+.staffWorkspace .tab { min-height: 44px; }
+.staffWorkspace a:not([class]) { display: inline-flex; align-items: center; min-height: 44px; }
+.staffWorkspace summary { min-height: 44px; padding: 0.5rem 0; }
+.staffWorkspace .fieldControl { min-width: 0; }
+.staffWorkspace .fieldRow > * { max-width: 100%; }
+.staffWorkspace .checklistDaylight { --staff-mix: #fff; --staff-badge-ink: #172b40; --staff-light-text: #0f5f59; --staff-warning-text: #8a4b08; --staff-success-text: #08724f; }
+.staffWorkspace .checklistDaylight :global(.btnSecondary) { background: #fff; color: #172b40; border-color: #738493; }

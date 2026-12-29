@@ -156,3 +156,101 @@
 .muted {
   color: var(--mist);
 }
+
+/* Mobile identity for this legacy judge layout; do not import CHAMP-03 controls. */
+.page {
+  --judge-bg: #faf7f2;
+  --judge-surface: #fff;
+  --judge-ink: #172b40;
+  --judge-muted: #526173;
+  --judge-border: #738493;
+  --judge-line: #d3d7db;
+  --judge-ok: #136847;
+  --judge-danger: #a52620;
+  color: var(--judge-ink);
+  padding: 0.65rem 0 1.5rem;
+  overflow-wrap: anywhere;
+}
+:global(body):has(.page) { background: #faf7f2; }
+:global(.shell):has(.page) { width: min(100% - 2rem, 72rem); }
+.page .hero {
+  background: #202638;
+  color: #f6f8fc;
+  padding: 0.75rem 0.85rem;
+  margin: 0 0 0.5rem;
+  border-radius: 1rem;
+}
+.page .kicker, .page .meta { color: #c5cddb; }
+.page .title { color: #f6f8fc; font-size: clamp(1.2rem, 5vw, 1.65rem); }
+.page .statusRow { gap: 0.35rem; margin-top: 0.5rem; }
+.page .pill { padding: 0.15rem 0.5rem; }
+.page .pillOk { background: #186449; }
+.page .pillWarn { background: #92400e; }
+.page .panel {
+  background: var(--judge-surface);
+  border-color: var(--judge-line);
+  border-radius: 0.9rem;
+  padding: 0.7rem 0.85rem;
+  margin-bottom: 0.55rem;
+  box-shadow: none;
+  min-width: 0;
+}
+.page .grid, .page .actions { gap: 0.5rem; }
+.page .grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.page .label { min-width: 0; color: var(--judge-muted); }
+.page .control {
+  min-width: 0; max-width: 100%;
+  min-height: 44px;
+  background: var(--judge-bg);
+  color: var(--judge-ink);
+  border: 1px solid var(--judge-border);
+  border-radius: 0.65rem;
+  padding: 0.45rem 0.5rem;
+  font-size: 1rem;
+}
+.page .athleteName { line-height: 1.25; font-size: clamp(1.2rem, 5vw, 1.55rem); }
+.page .next, .page .muted { color: var(--judge-muted); line-height: 1.35; }
+.page .criteria { gap: 0; }
+.page .criteria .label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4rem, 5rem);
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 54px;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--judge-line);
+  color: var(--judge-ink);
+}
+.page .criteria .label:last-child { border-bottom: 0; }
+.page .scoreInput { min-height: 44px; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; padding: 0.3rem; }
+.page .ok { color: var(--judge-ok); }
+.page .error { color: var(--judge-danger); }
+.page .queueItem { border-color: var(--judge-line); font-variant-numeric: tabular-nums; }
+.page .bigBtn { min-height: 48px; white-space: normal; }
+.page :global(.btnPrimary) { background: #35c0cd; color: #102433; border-color: #2696a1; box-shadow: none; }
+.page :global(.btnPrimary):hover:not(:disabled) { background: #54cfda; color: #102433; }
+.page :global(.btnSecondary) { background: var(--judge-bg); color: var(--judge-ink); border-color: var(--judge-border); box-shadow: none; }
+.page .links a { color: var(--judge-ink); display: inline-flex; align-items: center; min-height: 44px; }
+.page button:focus-visible, .page input:focus-visible, .page select:focus-visible, .page a:focus-visible {
+  outline: 3px solid #187987; outline-offset: 2px;
+}
+@media (max-width: 350px) {
+  .page .grid2 { grid-template-columns: minmax(0,1fr); }
+  :global(.shell):has(.page) { width: calc(100% - 1rem); }
+}
+@media (prefers-color-scheme: dark) {
+  :global(body):has(.page) { background: #202638; }
+  .page {
+    --judge-bg: #202638;
+    --judge-surface: #30384d;
+    --judge-ink: #f6f8fc;
+    --judge-muted: #c5cddb;
+    --judge-border: #8799b0;
+    --judge-line: #566278;
+    --judge-ok: #8de6bf;
+    --judge-danger: #ffc2bc;
+    color-scheme: dark;
+  }
+  .page .hero { background: #30384d; }
+  .page button:focus-visible, .page input:focus-visible, .page select:focus-visible, .page a:focus-visible { outline-color: #35c0cd; }
+}

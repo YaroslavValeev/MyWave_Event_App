@@ -1050,7 +1050,7 @@ export default function EventDetailPage() {
   return (
     <>
       <AppHeader subtitle="Карточка события" />
-      <main id="main" className={styles.main}>
+      <main id="main" className={`${styles.main} ${canOrganize && detail ? styles.staffWorkspace : ""}`}>
         <p className={styles.muted}>
           <Link href="/events">← К списку событий</Link>
         </p>
@@ -1397,11 +1397,13 @@ export default function EventDetailPage() {
                   onToggle={(item) => void onToggleChecklist(item)}
                   onOpenTab={(id) => selectTab(id as TabId)}
                 />
-                <OrganizerChecklistPanel
-                  eventId={eventId}
-                  token={getStoredToken()}
-                  canModerate={canModerate}
-                />
+                <div className={styles.checklistDaylight}>
+                  <OrganizerChecklistPanel
+                    eventId={eventId}
+                    token={getStoredToken()}
+                    canModerate={canModerate}
+                  />
+                </div>
               </>
             ) : null}
 

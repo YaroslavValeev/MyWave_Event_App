@@ -28,13 +28,13 @@
 
 .phase:hover {
   color: var(--teal-deep);
-  background: color-mix(in srgb, var(--teal-mid) 8%, white);
+  background: color-mix(in srgb, var(--teal-mid) 8%, var(--staff-mix, white));
 }
 
 .phaseActive {
   color: var(--teal-deep);
   border-color: var(--teal-mid);
-  background: color-mix(in srgb, var(--sand-bright) 22%, white);
+  background: color-mix(in srgb, var(--sand-bright) 22%, var(--staff-mix, white));
   box-shadow: var(--shadow-sm);
 }
 
@@ -57,7 +57,7 @@
 }
 
 .subTab {
-  min-height: 2.4rem;
+  min-height: var(--staff-tab-min-height, 2.4rem);
   padding: 0.35rem 0.75rem;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -72,13 +72,13 @@
 
 .subTab:hover {
   color: var(--teal-deep);
-  background: color-mix(in srgb, var(--teal-mid) 8%, white);
+  background: color-mix(in srgb, var(--teal-mid) 8%, var(--staff-mix, white));
 }
 
 .subTabActive {
   color: var(--teal-deep);
   border-color: var(--teal-mid);
-  background: color-mix(in srgb, var(--teal-mid) 12%, white);
+  background: color-mix(in srgb, var(--teal-mid) 12%, var(--staff-mix, white));
   font-weight: 600;
 }
 
@@ -90,3 +90,5 @@
     display: inline;
   }
 }
+
+.phaseActive, .subTabActive { color: var(--staff-light-text, var(--teal-deep)); }
