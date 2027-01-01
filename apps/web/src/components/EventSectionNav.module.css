@@ -92,3 +92,8 @@
 }
 
 .phaseActive, .subTabActive { color: var(--staff-light-text, var(--teal-deep)); }
+
+/* Match the canonical mobile touch target without changing navigation. */
+@media (max-width: 620px) {
+  .phase, .subTab { min-height: 44px; }
+}
